@@ -14,6 +14,8 @@ import { stateDot, strategyText, manualBids, tiles, statLine, actBtn, runAction,
 import { campaignBookLinks } from '../pult.js';
 import { pultModel } from './pult.js';
 import { diagHtml } from './diagnose.js';
+import { attributionHtml, bookCampaignsHtml } from './attribution.js';
+import { campaignLanding } from '../attribution.js';
 
 const app = () => window.__app;
 const maxBid = () => Number(app().ctx().settings.direct?.maxBid) || DEFAULT_MAX_BID;
@@ -163,6 +165,8 @@ export function campaignView(a, id) {
       <div class="chart" id="dCamp"></div>
       ${incomeLink(camp, c)}
       <div class="row">${camp.state === 'SUSPENDED' ? actBtn({ do: 'resume', target: 'campaign', ids: [camp.id] }, 'Запустить кампанию', '') : camp.state === 'ON' ? actBtn({ do: 'pause', target: 'campaign', ids: [camp.id] }, 'Остановить кампанию', '') : ''}</div></div>
+    ${attributionHtml(a, camp)}
+    ${bookCampaignsHtml(a, campaignLanding(camp, main.ads))}
     <div class="card"><div class="lg-tabs an-tabs">${TABS.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="d.tab" data-k="${k}">${l}</button>`).join('')}</div>
       ${tab === 'diag' ? diagHtml(a, camp) : tab === 'audit' ? auditItemsHtml(a, camp).html : tab === 'keywords' ? keywordsTab(camp, main, stats) : tab === 'ads' ? adsTab(camp, main) : tab === 'minus' ? minusTab(camp) : tab === 'log' ? logView(a, camp.id).html.replace(/^<div class="card">|<\/div>$/g, '') : queriesTab(camp, stats)}
       <div class="row dl-row"><button class="dl" data-act="ai.dl" data-cid="${camp.id}">${ic('download')} Скачать для нейросети</button><button class="dl" data-act="go" data-to="/quality">Качество трафика</button></div></div>`,

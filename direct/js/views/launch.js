@@ -7,6 +7,9 @@ import { launchMetrics, PHASES } from '../launchcalc.js';
 import { resolvedLaunch, saveLaunch as saveL, goalSwitch } from './launchctx.js';
 import { actBtn } from './common.js';
 import { demo } from '../demo.js';
+import { bookCampaignsHtml } from './attribution.js';
+import { landingId, sameLandingCampaigns } from '../attribution.js';
+import { conversionEvidence } from '../evidence.js';
 
 const app = () => window.__app;
 const saveLaunch = (patch) => saveL(app(), app().ui.launchId, patch); // план открытой книги
@@ -28,9 +31,8 @@ export const phaseSteps = (p) => (p.steps[p.phase] || []).map((s) => ({ ...s, fl
 // условия можно использовать любую цель, созданную в Яндекс Метрике»). Размер — порядок: в Метрике это достижения целей, а не люди.
 function retargetHtml(p) {
   if (!p.lib || !p.buy) return '';
-  const n = p.mk ? Math.max(0, (p.mk.lib || 0) - (p.mk.buy || 0)) : null;
   return `<div class="card fl-panel"><details class="d-more"><summary>Догнать тех, кто добавил книгу, но не купил</summary>
-    <p class="small">Это самые тёплые читательницы: книга им уже понравилась. Реклама в сетях им напомнит о книге — особенно в старт подписки и в дни скидки.${n != null ? ` За 30 дней «${esc(p.lib.name)}» — ${num(p.mk.lib)}, «${esc(p.buy.name)}» — ${num(p.mk.buy)}: догонять есть кого (порядка ${num(n)}; в Метрике это достижения целей, а не люди — точное число покажет Директ).` : ''}</p>
+    <p class="small">Это самые тёплые читательницы: книга им уже понравилась. Реклама в сетях им напомнит о книге — особенно в старт подписки и в дни скидки. Размер аудитории проверяйте в кабинете: разность двух целей не равна числу читательниц. Цели относятся ко всем книгам автора; для конкретного романа нужен проверенный сегмент.</p>
     <div class="list fl-how">
       <div class="item"><b>1. Условие</b><div class="small">В Директе — условие ретаргетинга (в настройках группы объявлений или в разделе «Ретаргетинг и аудитории», смотря какой у вас интерфейс): цель Метрики «${esc(p.lib.name)}» за 30 дней. Если в условии можно исключить цель — исключите «${esc(p.buy.name)}», чтобы не тратиться на тех, кто уже купил.</div></div>
       <div class="item"><b>2. Кампания</b><div class="small">Отдельная кампания только в рекламной сети с этим условием, ссылка — та же страница книги на Литнете. Небольшой бюджет: аудитория маленькая, частые показы раздражают.</div></div>
@@ -61,8 +63,12 @@ export function launchView(a, id = null) {
   const main = a.snap('main') || { campaigns: [] };
   const available = (main.campaigns || []).filter((x) => x.state !== 'ARCHIVED');
   const running = !!fl.actualStart, steps = phaseSteps(p), done = steps.filter((s) => s.ok).length;
-  const xl = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: p.lib?.id });
-  const xb = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: p.buy?.id });
+  const bookId = landingId(p.bookUrl), peers = sameLandingCampaigns(bookId, main.campaigns, main.ads);
+  const otherBuy = peers.some((x) => x.id !== p.picked?.id && x.state === 'ON' && p.buy && String(x.goal) === String(p.buy.id));
+  const evidence = conversionEvidence(stats, c.today);
+  const verifiedGoal = (g) => g && evidence.ready && stats.goalIds?.map(String).includes(String(g.id)) && stats.convFrom && stats.convFrom <= fl.actualStart && stats.convTo >= c.today && p.picked?.counters?.map(String).includes(String(L.m?.counterId)) ? g.id : null;
+  const xl = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.lib) });
+  const xb = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.buy) });
   return { html: `
     ${demo.on ? '<div class="alert">Открыт пример данных: план можно заполнять, но кампании примера к нему не привязываются.</div>' : ''}
     <div class="card fl-panel">
@@ -70,7 +76,8 @@ export function launchView(a, id = null) {
       ${launchStrip(p)}
       <h3 class="fl-now">Сейчас: ${p.phase === 'prep' ? 'готовим кампанию' : p.phase === 'free' ? 'копим добавления в библиотеку' : 'продаём подписку'} <span class="small muted">${done} из ${steps.length}</span></h3>
       <div class="fl-checklist">${steps.map(stepRow).join('')}</div>
-      ${goalSwitch(p) ? `<div class="row" style="margin-top:10px">${actBtn(goalSwitch(p), `Сменить цель на «${esc(p.buy.name)}»`, 'primary')}<span class="small muted">проверь цену покупки и бюджет перед подтверждением</span></div>` : ''}
+      ${otherBuy ? '<p class="small muted">На эту книгу уже включена отдельная кампания на покупки. Не меняйте цель основной автоматически; сравните обе кампании.</p>' : ''}
+      ${!otherBuy && goalSwitch(p) ? `<div class="row" style="margin-top:10px">${actBtn(goalSwitch(p), `Сменить цель на «${esc(p.buy.name)}»`, 'primary')}<span class="small muted">проверь цену покупки и бюджет перед подтверждением</span></div>` : ''}
     </div>
     <div class="card fl-panel"><div class="row between"><h2 style="margin:0">Деньги</h2><span class="small muted">${money(p.money.budget)} ${p.money.src === 'direct' ? '· из Директа' : '· план'}</span></div>
       <div class="fl-checklist">${bc.lines.map((l) => `<div class="fl-check-item ${l.ok ? 'fl-check-done' : ''}"><span class="fl-check-icon" aria-hidden="true">${l.ok ? '✓' : '!'}</span><span>${l.k === 'month' ? `${esc(fmtMonth(l.month))}: ` : ''}${esc(l.text)}</span></div>`).join('')}</div>
@@ -92,7 +99,8 @@ export function launchView(a, id = null) {
       <select id="flCampaign" data-chg="fl.campaign"><option value="">Не выбрана</option>${available.map((x) => opt(x.id, x.name + (x.state === 'ON' ? ' · включена' : ' · не запущена'), fl.campaignId)).join('')}</select>
       <p class="small"><a href="https://direct.yandex.ru/" target="_blank" rel="noopener">Открыть Яндекс Директ ↗</a> · <button class="link" data-act="d.reload">Обновить кампании</button></p>
     </details></div>
-    <div class="card fl-panel"><h2>Цифры запуска</h2>
+    ${bookCampaignsHtml(a, bookId, { always: true })}
+    <div class="card fl-panel"><h2>Цифры выбранной кампании запуска</h2>
       ${!running ? `<p class="small">Когда включите кампанию в кабинете, отметьте день — с него считаются расход, библиотека и покупки именно этого запуска.</p>
         <form data-form="fl.launch" class="settings-form fl-form"><label>День начала показов</label><input type="date" name="actualStart" value="${c.today}" max="${c.today}" required>
         <div class="row d-save"><button class="primary" type="submit"${p.picked ? '' : ' disabled'}>Я включила рекламу</button></div></form>${p.picked ? '' : '<p class="small muted">Сначала выберите кампанию выше.</p>'}`

@@ -69,13 +69,16 @@ const stripUnified = (p) => { const x = { ...p }; delete x.UnifiedCampaignFieldN
 
 // Отчёт (Reports API): Директ может готовить его в очереди — ждём и спрашиваем снова
 // goals — номера целей Метрики (до 10): тогда в отчёте поля вида Conversions_<цель>_LSCCD
-export async function report(s, { name, type = 'CUSTOM_REPORT', fields, range = 'LAST_30_DAYS', from, to, filter, goals }, { wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export async function report(s, { name, type = 'CUSTOM_REPORT', fields, range = 'LAST_30_DAYS', from, to, filter, goals, attributionModels = ['LSCCD'], preserveMissingConversions = false }, { wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const sel = {};
   if (from && to) { sel.DateFrom = from; sel.DateTo = to; }
   if (filter) sel.Filter = filter;
   const body = { params: { SelectionCriteria: sel, FieldNames: fields, ReportName: `${name}-${Date.now()}`, ReportType: type, DateRangeType: from && to ? 'CUSTOM_DATE' : range, Format: 'TSV', IncludeVAT: 'YES', IncludeDiscount: 'NO' } };
   // LSC Яндекс с 25.06.2026 не считает — заменил на LSCCD (последний значимый переход кросс-девайс)
-  if (goals?.length) { body.params.Goals = goals.slice(0, 10).map(String); body.params.AttributionModels = ['LSCCD']; }
+  if (goals?.length) {
+    if (!Array.isArray(attributionModels) || !attributionModels.length || new Set(attributionModels).size !== attributionModels.length || attributionModels.some((m) => !['FCCD', 'LC', 'LSCCD', 'AUTO'].includes(m))) throw new Error('Неизвестная модель атрибуции.');
+    body.params.Goals = goals.slice(0, 10).map(String); body.params.AttributionModels = attributionModels;
+  }
   const extra = { processingMode: 'auto', returnMoneyInMicros: 'false', skipReportHeader: 'true', skipReportSummary: 'true' };
   let rateRetries = 0;
   for (let i = 0; i < 20; i++) {
@@ -84,9 +87,9 @@ export async function report(s, { name, type = 'CUSTOM_REPORT', fields, range = 
       const tsv = await res.text();
       const columns = (tsv.trimStart().split(/\r?\n/, 1)[0] || '').trim().split('\t');
       if (!fields.every((field) => field === 'Conversions' && goals?.length
-        ? goals.slice(0, 10).every((id) => columns.includes('Conversions_' + id + '_LSCCD'))
+        ? goals.slice(0, 10).every((id) => attributionModels.every((model) => columns.includes('Conversions_' + id + '_' + model)))
         : columns.includes(field))) throw new Error('В отчёте «' + name + '» отсутствуют запрошенные столбцы.');
-      return parseTsv(tsv);
+      return parseTsv(tsv, { preserveMissingConversions });
     }
     if (res.status === 201 || res.status === 202) { await wait(Math.min(Number(res.headers.get('retryIn')) || 5, 20) * 1000); continue; }
     let data = null;
