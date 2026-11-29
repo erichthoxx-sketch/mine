@@ -12,7 +12,7 @@ const addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 864000
 const NUMERIC = new Set(['Impressions', 'Clicks', 'Cost', 'CampaignId', 'AdGroupId', 'CriterionId', 'AdId', 'Conversions']);
 // поля по целям Метрики: Conversions_<цель>_LSC и т. п.
 const GOAL_COL = /^(Conversions|CostPerConversion|ConversionRate|Revenue|GoalsRoi)_\d+_/;
-export function parseTsv(text) {
+export function parseTsv(text, { preserveMissingConversions = false } = {}) {
   const lines = String(text || '').replace(/\r/g, '').split('\n').filter((l) => l.trim());
   if (lines.length < 2) return [];
   const head = lines[0].split('\t');
@@ -20,7 +20,7 @@ export function parseTsv(text) {
     const cells = l.split('\t'), o = {};
     head.forEach((h, i) => {
       const v = cells[i] ?? '';
-      o[h] = NUMERIC.has(h) || GOAL_COL.test(h) ? (v === '--' || v === '' ? 0 : Number(v)) : v;
+      o[h] = preserveMissingConversions && /^Conversions_\d+_/.test(h) && (v === '--' || v === '') ? null : NUMERIC.has(h) || GOAL_COL.test(h) ? (v === '--' || v === '' ? 0 : Number(v)) : v;
     });
     return o;
   });
@@ -234,7 +234,7 @@ export function aiPackage(state, { today, maxBid = DEFAULT_MAX_BID, budget, ques
   lines.push('');
   lines.push('Ты — опытный специалист по Яндекс Директу, который рекламирует книги (любовные романы на Литнете).');
   lines.push('Владелица не программист и учится: объясняй просто, по-русски, коротко. Не выдумывай данных, которых нет.');
-  lines.push('Реклама ведёт на страницу книги на Литнете. На Литнете у владелицы стоит счётчик Яндекс Метрики автора: если в данных есть goals/conversions — это конверсии по его целям (атрибуция LSC). Окупаемость по настоящим деньгам считается в приложении «Доходы» по выгрузке Литнета.');
+  lines.push('Реклама ведёт на страницу книги на Литнете. На Литнете у владелицы стоит счётчик Яндекс Метрики автора: если в данных есть goals/conversions — это конверсии по его целям (атрибуция LSCCD — последний значимый переход кросс-девайс; покупка может относиться к любой книге автора). Окупаемость по настоящим деньгам считается в приложении «Доходы» по выгрузке Литнета.');
   lines.push('Если в данных есть outageDays — это дни сбоя у Яндекса или площадки: не делай по ним выводов.');
   lines.push('');
   lines.push('Сделай: 1) короткий разбор — что работает, что сливает деньги; 2) план изменений в формате ниже.');
