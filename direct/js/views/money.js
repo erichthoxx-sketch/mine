@@ -15,6 +15,7 @@ import { conversionEvidence, missingConversionsDuringSpend } from '../evidence.j
 import { outageSet } from '../../../js/calc.js';
 import { q } from './common.js';
 import { demo } from '../demo.js';
+import { portfolioCard } from './portfolio.js';
 
 export function moneyView(a) {
   const c = a.ctx(), stats = a.snap('stats') || {}, m = metrikaOf(c) || {};
@@ -31,7 +32,7 @@ export function moneyView(a) {
       ${r.ret != null && r.buy ? `<div class="small muted">Расчетный ориентир: ${rub(r.rev, 0)} ₽ на покупки по среднему роялти всего каталога — ${r.ret.toFixed(2).replace('.', ',')} ₽ на 1 ₽ расхода. Не подтвержденная рекламная выручка.</div>` : ''}
       ${r.exp ? `<div class="small muted">добавившие в библиотеку ещё принесут ≈ ${rub(r.exp, 0)} (оценка по прошлым книгам) — с ними на 1 ₽ ≈ ${r.retExp.toFixed(2).replace('.', ',')} ₽</div>` : ''}</div>`).join('')}</div>
     <p class="small muted">Покупки — срабатывания общей цели Метрики. Среднее роялти взято из «Доходов» по всем книгам; фактическую отдачу конкретной книги можно вычислить только при наличии данных о купленном произведении и источнике заказа. Когорты ниже показывают задержку покупок, но не их сумму.</p></div>` : '';
-  const html = compareCard(a) + bookEconomicsCard(a) + dirCard + cohortCard(a) + channelCard(a) + boardCard(a);
+  const html = portfolioCard(a) + compareCard(a) + bookEconomicsCard(a) + dirCard + cohortCard(a) + channelCard(a) + boardCard(a);
   return { html: html || '<div class="card"><p class="muted">Здесь появятся деньги по рекламе, когда будет расход в Директе или реклама в «Доходах».</p></div>' };
 }
 

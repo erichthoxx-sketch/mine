@@ -25,6 +25,7 @@ import { acts, toast } from '../../../js/ui.js';
 import { syncWatch } from '../watch.js';
 import { changes } from '../../../js/ui.js';
 import { conversionEvidence } from '../evidence.js';
+import { portfolioCard } from './portfolio.js';
 
 const TONE = { good: 'up', bad: 'down', warn: 'warnc', even: '', wait: 'muted', muted: 'muted' };
 const ORDER = { idle: 0, rejected: 0, capped: 1, on: 2, soon: 3, moderation: 4, stopped: 5, draft: 6, ended: 7, archived: 8 };
@@ -149,6 +150,7 @@ export function pultView(a) {
   const rest = M.rows.filter((r) => !live.includes(r));
   return {
     html: `${!M.m?.counterId ? `<div class="alert">Подключите Метрику автора (⚙ Настройки) — без неё не видно добавлений в библиотеку и покупок, а значит, и окупаемости.</div>` : ''}
+    ${portfolioCard(a)}
     ${!demo.on ? syncStatus(a, M) : ''}
     ${todayCard(a, M, tasks, wkOpen)}
     ${live.map(card).join('') || '<div class="card"><p class="muted">Сейчас нет идущих кампаний.</p></div>'}
@@ -191,7 +193,7 @@ function queueOf(a) {
   const wbooks = c.data.w_books || [], extra = demo.on ? [] : [
     ...litTagItems({ main, code: c.settings.litTag?.code || '', late: !!litTagInfo(c.settings, c.today)?.late }),
     ...winnerQueryItems({ main, stats: a.snap('stats') || {}, goals: goalsOf(metrikaOf(c) || {}) }),
-    ...retargetItems({ main, goals: goalsOf(metrikaOf(c) || {}), saved: d.retarget || {}, buys: Object.fromEntries(pultModel(a).rows.map((r) => [r.camp.id, r.stage?.buy7 ?? 0])) }),
+    ...retargetItems({ main, goals: goalsOf(metrikaOf(c) || {}), saved: d.retarget || {}, allowNew: false, buys: Object.fromEntries(pultModel(a).rows.map((r) => [r.camp.id, r.stage?.buy7 ?? 0])) }),
     ...newAdItems({ main, bookOf: (camp) => { const b = bookOfCampaign(camp, main.ads || [], wbooks, campaignBookLinks(c)); return b ? wbooks.find((x) => x.id === b.id) : null; }, hits: (t, wb) => spoilerHits(t, spoilerList(wb)) }),
   ];
   return approvalQueue({ main, stats: a.snap('stats') || {}, on: { minus: true, places: true, fatigue: true }, today: c.today, goalActs, done: d.autoDone || [], no: d.queueNo || [], extra });
