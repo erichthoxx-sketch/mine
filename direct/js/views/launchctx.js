@@ -2,7 +2,7 @@
 // сайт (старт подписки, ссылка на Литнет), Директ (кампания и её бюджет), Метрика автора (цели и доля «библиотека → покупка»),
 // «Доходы» (доход с покупки). Общий для Рекламы, плана, конструктора и файла для нейросети.
 import { loadSite } from '../../../js/sitepub.js';
-import { addDays, buildPlan, planOverridesOf } from '../../../js/calc.js';
+import { addDays, buildPlan, planOverridesOf, outageSet } from '../../../js/calc.js';
 import { totals, convTotal } from '../dcalc.js';
 import { conversionEvidence } from '../evidence.js';
 import { launchPlan, libraryGoal, buyGoal, launchesOf, budgetCheck } from '../launchcalc.js';
@@ -10,6 +10,8 @@ import { goalTotals30, royaltyPerSale } from '../mcalc.js';
 import { metrikaOf } from './metrika.js';
 import { demo } from '../demo.js';
 import { bookOfCampaign, campaignBookLinks } from '../pult.js';
+import { campaignGoalEvidence } from '../portfolio.js';
+import { landingId, sameLandingCampaigns } from '../attribution.js';
 
 const site = { info: null, loading: false, at: 0 };
 export function siteBooks(a) {
@@ -43,10 +45,11 @@ export function resolvedLaunches(a) {
   return launchesOf(c.settings, c.data.w_books || []).map(({ id, cfg }) => {
     const fl = cfg.campaignId ? cfg : { ...cfg, campaignId: autoCamp(id) };
     const base = launchPlan(fl, common);
-    const dataValid = st && conversionEvidence(st, t).ready;
-    const buy7 = dataValid && base.picked && base.buy
-      ? convTotal(st.conv || [], addDays(t, -6), t, base.picked.id, [String(base.buy.id)]) : null;
-    const plan = { ...base, buy7, purchaseDataReady: !!dataValid };
+    const skip = outageSet(c.data.days || []), from = addDays(t, -6);
+    const dataValid = st && base.picked && campaignGoalEvidence(st, base.picked, m, base.buy?.id, from, t, t, { skip });
+    const buy7 = dataValid ? convTotal(st.conv || [], from, t, base.picked.id, [String(base.buy.id)], skip) : null;
+    const parallelBuy = !!base.buy && sameLandingCampaigns(landingId(base.bookUrl), camps, main?.ads || []).some(x => String(x.id) !== String(base.picked?.id) && x.state === 'ON' && String(x.goal) === String(base.buy.id));
+    const plan = { ...base, buy7, purchaseDataReady: !!dataValid, parallelBuy };
     return { id, fl, m, plan, budget: budgetCheck(plan, bx) };
   });
 }
@@ -66,6 +69,6 @@ export const launchGoal = (plan) => (plan.phase === 'paid' && plan.purchaseDataR
 // Смена цели допускается только после достоверных 10 покупок за 7 дней; кнопка ручная.
 export function goalSwitch(plan) {
   const k = plan?.picked, buy = plan?.buy;
-  if (!plan || plan.phase !== 'paid' || !plan.purchaseDataReady || plan.buy7 < 10 || !k || !buy || !k.goal || Number(k.goal) === Number(buy.id)) return null;
+  if (!plan || plan.parallelBuy || plan.phase !== 'paid' || !plan.purchaseDataReady || plan.buy7 < 10 || !k || !buy || !k.goal || Number(k.goal) === Number(buy.id)) return null;
   return { do: 'goal', campaign: k.id, goal: Number(buy.id), goalName: buy.name, why: 'достигнуто 10+ подтвержденных покупок за неделю; перед сменой вручную проверить цену цели и бюджет' };
 }

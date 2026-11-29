@@ -86,6 +86,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     ? weekStart(addDays(today, -29)) : weekStart(addDays(today, -89));
   const day = await report(s, { name: 'days', fields: ['Date', 'CampaignId', 'CampaignName', 'Impressions', 'Clicks', 'Cost'], from, to: today });
   const daily = mergeDaily(old?.daily || [], dailyRows(day), 400, today, from);
+  const spendFrom = old?.spendFrom && old.spendTo >= addDays(from, -1) && old.spendFrom < from ? [old.spendFrom, addDays(today,-400)].sort().at(-1) : from;
   // по объявлениям и площадкам (поиск / сети) — чтобы заметить выгорание; сбой здесь не ломает загрузку
   let adDaily = old?.adDaily || [], adGoalsAt = null;
   try {
@@ -202,7 +203,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
   const at = new Date().toISOString();
   await putSnap(app, [
     { id: 'main', at, sandbox: !!s.direct?.sandbox, campaigns, groups, keywords, ads },
-    { id: 'stats', at, daily, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, keywordGoalsReady, queryGoalsReady, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
+    { id: 'stats', at, daily, spendFrom, spendTo: today, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, keywordGoalsReady, queryGoalsReady, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
   ]);
 }
 

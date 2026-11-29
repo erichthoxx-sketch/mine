@@ -1,11 +1,12 @@
 // Сравнение по запросу: не замедляет обычную синхронизацию и не меняет настройки рекламы.
 import { esc, acts } from '../../../js/ui.js';
 import { rub, num, fmtShort } from '../../../js/format.js';
-import { addDays } from '../../../js/calc.js';
+import { addDays, outageSet } from '../../../js/calc.js';
 import { report } from '../api.js';
 import { totals, convTotal } from '../dcalc.js';
 import { goalsOf } from '../pult.js';
 import { conversionEvidence } from '../evidence.js';
+import { campaignGoalEvidence } from '../portfolio.js';
 import { metrikaOf } from './metrika.js';
 import { demo } from '../demo.js';
 import { ATTRIBUTION_MODELS, compareAttribution, campaignLanding, sameLandingCampaigns, repeatedTags } from '../attribution.js';
@@ -75,7 +76,7 @@ export function bookCampaignsHtml(a, bookId, { always = false } = {}) {
   const from = addDays(c.today, -29), to = c.today, ev = conversionEvidence(stats, to);
   const rows = camps.map((camp) => {
     const spend = totals(stats.daily || [], from, to, camp.id), g = goalsOf(m || {}, camp);
-    const known = (id) => ev.ready && !counters(camp, m) && stats.goalIds?.map(String).includes(String(id)) && stats.convFrom && stats.convFrom <= from && stats.convTo >= to;
+    const known = (id) => campaignGoalEvidence(stats, camp, m || {}, id, from, to, to, { skip: outageSet(c.data.days || []) });
     const count = (id) => id && known(id) ? convTotal(stats.conv || [], from, to, camp.id, [id]) : null;
     const lib = count(g.lib), buy = count(g.buy[0]);
     const goal = (m?.goals || []).find((x) => String(x.id) === String(camp.goal))?.name || 'цель не определена';
@@ -85,7 +86,7 @@ export function bookCampaignsHtml(a, bookId, { always = false } = {}) {
   return '<div class="card"><h2>Кампании одной книги</h2><p class="small muted">Из вашего кабинета · 30 дней, включая неполный сегодняшний. Найдены по точному номеру книги в ссылках объявлений.</p>' +
     '<p><b>Общий расход: ' + money(sum) + '</b> с НДС</p><div class="list">' + rows.map(({ camp, spend, lib, buy, goal }) =>
     '<div class="item"><div class="row between"><b>' + esc(camp.name) + '</b><span>' + money(spend.cost) + '</span></div><div class="small muted">' + esc(goal) + ' · ' + (camp.state === 'ON' ? 'включена' : 'не включена') + (camp.budget?.kind === 'week' ? ' · лимит ' + money(camp.budget.amount) + '/нед. без НДС' : '') + '</div><div class="small">Библиотеки: ' + val(lib) + ' · Покупки LSCCD: ' + val(buy) + (buy > 0 ? ' · цена цели ' + money(spend.cost / buy) : '') + '</div></div>').join('') + '</div>' +
-    (dup.length ? '<p class="small warnc">Одинаковая метка Литнета у нескольких кампаний. Используйте отдельную метку для каждой, чтобы сравнивать источники.</p>' : '') +
+    (dup.length ? '<p class="small warnc">Одинаковая метка Литнета у нескольких кампаний: по ней их не различить. Если это общая авторская метка «Мой Литнет», сохраните её и разделите источники по ID Директа и отдельным utm_campaign.</p>' : '') +
     (camps.filter((x) => x.state === 'ON').length > 1 ? '<p class="small warnc">Несколько кампаний включены: возможны общие аудитории и перераспределение показов. Это не доказательство конкуренции. Прирост роялти одной книги нельзя целиком приписать каждой кампании.</p>' : '') +
     '<p class="small muted">Покупки — цели автора, не подтверждённые покупки именно этой книги. Чужой кабинет Литнета здесь не виден; фактические расходы и роялти сверяются в «Доходах».</p></div>';
 }

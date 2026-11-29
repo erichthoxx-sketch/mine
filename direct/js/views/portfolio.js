@@ -1,0 +1,47 @@
+// Личный бюджет на месяц: ручные лимиты, фактический расход из API, без управления ставками.
+import { esc, forms, changes, toast, N } from '../../../js/ui.js';
+import { rub, num, fmtMonth } from '../../../js/format.js';
+import { addMonths, outageSet } from '../../../js/calc.js';
+import { normalizePortfolio, portfolioSummary, amountOrNull } from '../portfolio.js';
+import { metrikaOf } from './metrika.js';
+import { demo } from '../demo.js';
+const cash = v => v == null ? '—' : rub(v, 0);
+const app = () => window.__app;
+export function portfolioOf(a, month = null) {
+  const c = a.ctx(), current = c.today.slice(0,7), next = addMonths(current,1);
+  const selected = [current,next].includes(month || a.ui.portfolioMonth) ? (month || a.ui.portfolioMonth) : current;
+  return portfolioSummary({ month: selected, today: c.today, plan: c.settings.direct?.portfolio?.[selected],
+    stats: a.snap('stats') || {}, campaigns: a.snap('main')?.campaigns || [], metrika: metrikaOf(c) || {}, skip: outageSet(c.data.days || []) });
+}
+export function portfolioCard(a) {
+  if (demo.on || a.ctx().settings.direct?.sandbox) return '';
+  const c = a.ctx(), current = c.today.slice(0,7), next = addMonths(current,1), p = portfolioOf(a);
+  const options = [current,next].map(m=>'<option value="'+m+'"'+(m===p.month?' selected':'')+'>'+esc(fmtMonth(m))+'</option>').join('');
+  const input = (name,v,placeholder='') => '<input name="'+esc(name)+'" type="number" min="0" max="100000000" step="1" value="'+esc(v ?? '')+'" placeholder="'+placeholder+'">';
+  const show = p.rows.filter(r=>r.cost>0 || r.cap!=null || (r.state && r.state!=='ARCHIVED' && r.state!=='ENDED'));
+  const line = (r) => '<div class="item"><div class="row between"><b>'+esc(r.name)+'</b><span>'+cash(r.cost)+'</span></div><div class="small muted">'+esc(r.goal || 'Цель не определена')+' · покупки: '+(r.buy==null?'—':num(r.buy))+(r.cpaBuy!=null?' · '+cash(r.cpaBuy)+' за цель':'')+'</div><label class="small">Лимит этой кампании на месяц, ₽</label>'+input('cap_'+r.id,r.cap,'не задан')+
+    (r.status==='limit'?'<p class="small warnc">Лимит достигнут: проверьте расход и примите решение в Директе.</p>':r.remaining!=null?'<p class="small muted">Остаток лимита: '+cash(r.remaining)+'</p>':'')+'</div>';
+  return '<div class="card"><div class="row between"><h2 style="margin:0">Бюджет под контролем</h2><select aria-label="Месяц бюджета" data-chg="portfolio.month">'+options+'</select></div>'+
+    '<p class="small muted">Месячный план, не баланс Яндекса. Расходы своего Директа с НДС; бюджет Литнета — отдельно, по вашему плану, не фактический расход.</p>'+
+    '<div class="tiles d-tiles"><div><div class="k">Свой расход</div><div class="v">'+cash(p.spent)+'</div><div class="s">'+(p.future?'месяц впереди':p.evidence.ready?'по отчёту, включая сегодня':'последние доступные данные')+'</div></div><div><div class="k">Остаток своего лимита</div><div class="v">'+cash(p.remaining)+'</div></div><div><div class="k">Свободный резерв</div><div class="v">'+cash(p.reserve)+'</div></div><div><div class="k">Весь план</div><div class="v">'+cash(p.resource)+'</div></div></div>'+
+    (!p.evidence.ready?'<p class="small warnc">'+esc(p.evidence.reason)+' Обновите Директ: остаток не считаем по неполным данным.</p>':'')+
+    (p.overallocated || p.reserve<0 || p.remaining<0?'<p class="small warnc">План превышен или распределено больше лимита. Не пополняйте кабинет автоматически.</p>':'')+
+    '<form class="settings-form" data-form="portfolio.save" data-month="'+p.month+'"><div class="f2"><div><label>Свой Директ, ₽</label>'+input('own',p.own,'15000')+'</div><div><label>Литнет / другие подрядчики, ₽</label>'+input('external',p.external,'25000')+'</div></div>'+
+    '<details class="d-more"><summary>Распределить по кампаниям</summary><div class="list">'+(show.length?show.map(line).join(''):'<p class="small muted">Новые кампании появятся после обновления Директа. Пока деньги остаются в резерве.</p>')+'</div></details>'+
+    '<div class="row d-save"><button type="submit">Сохранить план</button></div></form><p class="small muted">Лимиты здесь — контрольные, не ограничения показа. Реальный бюджет меняется только в Яндекс Директе. Покупки — цели автора, не продажи конкретной книги.</p></div>';
+}
+changes['portfolio.month'] = (v) => { const a=app(); a.ui.portfolioMonth=v; a.rerender(); };
+forms['portfolio.save'] = async (fd, el) => {
+  const a=app(), c=a.ctx(), month=el.dataset.month, current=c.today.slice(0,7);
+  if (demo.on || c.settings.direct?.sandbox || ![current,addMonths(current,1)].includes(month)) return false;
+  const d=c.settings.direct || {}, prior=normalizePortfolio(d.portfolio?.[month]), allocations={...prior.allocations};
+  const get = k => {const raw=fd.get(k); const v=amountOrNull(raw); if (String(raw??'').trim() && v==null) throw Error('Введите неотрицательную сумму'); return v;};
+  let own,external;
+  try {
+    own=get('own'); external=get('external');
+    for (const k of fd.keys()) if (/^cap_\d+$/.test(k)) {const v=get(k),id=k.slice(4); if(v==null) delete allocations[id]; else allocations[id]=v;}
+  } catch(e) {toast(e.message);return false;}
+  if (own!=null && Object.values(allocations).reduce((a,n)=>a+n,0)>own) {toast('Сумма лимитов кампаний больше месячного бюджета.');return false;}
+  await a.store.saveSettings({direct:{...d,portfolio:{...(d.portfolio||{}),[month]:{own,external,allocations}}}});
+  toast('План сохранён. Реклама не менялась.');
+};
