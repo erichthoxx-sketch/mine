@@ -10,7 +10,7 @@ import { metrikaOf } from './metrika.js';
 import { resolvedLaunches } from './launchctx.js';
 import { adEvents } from '../adcontext.js';
 import { royaltyPerSale } from '../mcalc.js';
-import { portfolioOf } from './portfolio.js';
+import { portfolioOf, weeklyPortfolioOf } from './portfolio.js';
 
 const app = () => window.__app;
 const plan = { text: '', actions: [], errors: [], pick: [], done: {} };
@@ -52,7 +52,7 @@ export function packageText(a, question = '', { cid = null } = {}) {
       spend: spendAdvice({ camp, daily: stats.daily || [], conv: stats.conv || [], today: t, goals: m?.main || null, skip, value }) })) } : {}),
     // что происходило: главы (Мастерская), сбои, старт и конец рекламы («Доходы») — чтобы не путать причины
     context30: adEvents({ days: c.data.days || [], wbooks: c.data.w_books || [], campaigns: c.data.campaigns || [], from: addDays(t, -29), to: addDays(t, 30) }),
-    ...(c.settings.direct?.sandbox || !c.settings.directToken ? {} : { portfolio: [portfolioOf(a,t.slice(0,7)), ...(Object.keys(d.portfolio || {}).filter(k=>k>t.slice(0,7)).sort().slice(0,1).map(k=>portfolioOf(a,k)))] }),
+    ...(c.settings.direct?.sandbox || !c.settings.directToken ? {} : { weeklyPortfolio: [weeklyPortfolioOf(a,addDays(t,-((new Date(t+'T00:00:00Z').getUTCDay()+6)%7))), weeklyPortfolioOf(a,addDays(t,7-((new Date(t+'T00:00:00Z').getUTCDay()+6)%7)))], portfolio: [portfolioOf(a,t.slice(0,7)), ...(Object.keys(d.portfolio || {}).filter(k=>k>t.slice(0,7)).sort().slice(0,1).map(k=>portfolioOf(a,k)))] }),
     conversionReport: { attribution: 'LSCCD', loadedAt: stats.mAt || null, error: stats.mErr || null, from: stats.convFrom || null, to: stats.convTo || null, goalIds: stats.goalIds || [], note: 'Покупки — общая цель автора; не складывать с AUTO. Расход с НДС.' },
     outageDays: [...outageSet(c.data.days || [])].filter((x) => x >= addDays(t, -29)).sort(),
     recentChanges: logOf(a).slice().sort((x, y) => y.at.localeCompare(x.at)).slice(0, 20).map((x) => ({ at: x.at.slice(0, 10), what: x.text, why: x.why, ok: x.ok })),
