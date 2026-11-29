@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { portfolioSummary, campaignGoalEvidence, normalizePortfolio } from '../direct/js/portfolio.js';
+import { portfolioSummary, weeklyPortfolioSummary, campaignGoalEvidence, normalizePortfolio } from '../direct/js/portfolio.js';
 import { retargetItems } from '../direct/js/autorules.js';
 const today='2026-12-10', now=Date.parse(today+'T12:00:00Z');
 const metrika={counterId:1,goals:[{id:2,name:'Покупка книги'},{id:3,name:'В библиотеку'}],main:[2]};
@@ -34,4 +34,14 @@ test('Перерасход и лишнее распределение не пр�
 test('Общая цель автора не создает новые аудитории без проверенного сегмента',()=>{
  const main={campaigns:[{id:1,state:'ON',goal:2,strategy:{network:'ON'}}],groups:[{id:9,cid:1}]};
  assert.deepEqual(retargetItems({main,goals:{lib:'3',buy:['2']},allowNew:false,buys:{1:20}}),[]);
+});
+
+test('Неделя с понедельника по воскресенье, включая границу месяца; следующий период без старого расхода',()=>{
+ const x=weeklyPortfolioSummary({...args,week:'2026-11-30',plan:{own:2000,allocations:{1:1000}},campaigns:[{...campaigns[0],budget:{kind:'week',amount:1000}},campaigns[1]]});
+ assert.equal(x.end,'2026-12-06');assert.equal(x.spent,1100);assert.equal(x.remaining,900);assert.equal(x.rows.find(r=>r.id==='1').directWeeklyLimit,1220);assert.equal(x.reserve,700);
+ const next=weeklyPortfolioSummary({...args,week:'2026-12-14',plan:{own:2000}});assert.equal(next.spent,0);assert.equal(next.remaining,2000);assert.equal(next.reserve,2000);
+ assert.throws(()=>weeklyPortfolioSummary({...args,week:'2026-12-01'}),/понедельника/);
+});
+test('Недельный остаток не выдается при неполном отчете',()=>{
+ const x=weeklyPortfolioSummary({...args,week:'2026-12-07',stats:{...stats,spendFrom:today},plan:{own:1000}});assert.equal(x.remaining,null);assert.equal(x.reserve,null);
 });
