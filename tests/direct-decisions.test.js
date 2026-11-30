@@ -40,3 +40,15 @@ test('единая проверка блокирует оптимизацию п
  assert.equal(decisionAllowsReview(D,r,[{cid:1,ok:true,do:'goal',at:'2026-11-24T10:00:00Z'}],today),false);
  assert.equal(decisionAllowsReview({...D,items:[{cid:null,priority:0}]},r,[],today),false);
 });
+
+
+test('read-only selected goal advice survives missing unrelated purchase report',()=>{
+ const daily=[{cid:1,date:'2026-11-18',cost:50,clicks:100,impr:1000},{cid:1,date:'2026-11-25',cost:80,clicks:100,impr:1000}],conv=[{cid:1,date:'2026-11-18',conv:{11:10}},{cid:1,date:'2026-11-25',conv:{11:10}}];
+ const r={...row(lib),convReady:false};const D=build({rows:[r],stats:{...stats,daily,conv,convTo:'2026-11-25',convMissing:[{cid:1,goal:'22',date:'2026-11-25'}]}});
+ const x=D.items.find(x=>x.cid===1);assert.equal(x.title,'Разобрать рост цены цели');assert.equal(x.evidence.delta,60);assert.match(x.reason,/клики/);
+ assert.equal(decisionAllowsReview(D,r,[],today),false);
+});
+test('selected goal incomplete or changed prevents historical week advice',()=>{
+ const r=row(lib),D=build({rows:[r],stats:{...stats,convMissing:[{cid:1,goal:'11',date:'2026-11-25'}]}});
+ assert.equal(D.items.find(x=>x.cid===1).title,'Дождаться полных данных');
+});

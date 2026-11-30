@@ -18,7 +18,7 @@ export function renderDecisionCard(D) {
   const line=x=>'<div class="item"><div class="row between"><b class="'+(x.priority===0?'down':x.priority===1?'warnc':'')+'">'+esc(x.title)+'</b>'+
     (x.cid!=null?'<button class="small-btn" data-act="go" data-to="/c/'+esc(x.cid)+'">Кампания</button>':'')+'</div>'+
     (x.name?'<div class="small muted">'+esc(x.name)+'</div>':'')+'<p class="small" style="margin:4px 0">'+esc(x.reason)+'</p>'+
-    (x.evidence?'<div class="small muted">7 полных дней · '+esc(x.evidence.metric)+': '+num(x.evidence.count)+' · цена '+cash(x.evidence.cpa)+(x.evidence.target!=null?' / цель '+cash(x.evidence.target)+' с НДС':'')+'</div>':'')+'</div>';
+    (x.evidence?'<div class="small muted">7 полных дней · '+esc(x.evidence.metric)+': '+num(x.evidence.count)+' · цена '+cash(x.evidence.cpa)+(x.evidence.target!=null?' / цель '+cash(x.evidence.target)+' с НДС':'')+(x.evidence.delta!=null&&x.evidence.before?.count>=5&&x.evidence.count>=5?' · раньше '+rub(x.evidence.before.cpa,2)+' · '+(x.evidence.delta>0?'+':'')+x.evidence.delta+'%':'')+'</div>':'')+'</div>';
   const status={wait:'Наблюдение',unknown:'Недостаточно надежных данных',mixed:'Несколько изменений: отдельно не оценить',few:'Мало событий',observed:'Наблюдаемая динамика (не доказательство причинности)'};
   const reviews=D.reviews.map(x=>'<div class="item"><b>'+esc(x.title)+'</b><div class="small muted">'+esc(status[x.status])+(x.status==='wait'?' до '+fmtShort(x.ready):'')+'</div>'+
     (x.before&&x.after?'<div class="small">'+esc(x.metric)+': '+cash(x.before.cpa)+' → '+cash(x.after.cpa)+' · событий '+num(x.before.count)+' → '+num(x.after.count)+(x.delta!=null?' · '+(x.delta>0?'+':'')+x.delta+'%':'')+'</div>':'')+'</div>').join('');
