@@ -10,7 +10,9 @@ export function decisionsOf(a,M) {
 }
 export function decisionCard(a,M,D=null) {
   if(demo.on || M.c.settings.direct?.sandbox || a.ui.busy || M.stats.detailsPending || !M.stats.spendTo || M.stats.spendTo<M.c.today) return '';
-  return renderDecisionCard(D || decisionsOf(a,M));
+  const data=D||decisionsOf(a,M);
+  if(!data.pace&&!data.parallel.length&&!data.reviews.length&&data.items.every(x=>x.priority===0&&/учет цели|отчет о расходах/.test(x.title)))return '';
+  return renderDecisionCard(data);
 }
 export function renderDecisionCard(D) {
   const line=x=>'<div class="item"><div class="row between"><b class="'+(x.priority===0?'down':x.priority===1?'warnc':'')+'">'+esc(x.title)+'</b>'+
