@@ -29,7 +29,7 @@ export function visibleMetrics({stats={},camp={},metrika={},goals={},today,skip=
       const count=convTotal(stats.conv||[],from,to,camp.id,[goal],skip), t=spend(from,to);
       return {count,from,to,cpa:t&&count>0?t.cost/count:null,issue:null};
     }
-    const rows=(stats.conv||[]).filter(r=>String(r.cid)===String(camp.id)&&r.date>=from30&&r.date<=today&&Object.hasOwn(r.conv||{},String(goal))&&Number.isFinite(r.conv[String(goal)])&&r.conv[String(goal)]>=0);
+    const rows=(stats.conv||[]).filter(r=>String(r.cid)===String(camp.id)&&r.date>=from30&&r.date<=today&&Object.hasOwn(r.conv||{},String(goal))&&Number.isFinite(r.conv[String(goal)])&&r.conv[String(goal)]>=0&&!(stats.convMissing||[]).some(m=>String(m.cid)===String(camp.id)&&String(m.goal)===String(goal)&&m.date===r.date));
     // A saved positive event is useful even if the latest attempt failed. No missing value is treated as zero.
     if(goal&&rows.length) {
       const dates=rows.map(r=>r.date).sort();
