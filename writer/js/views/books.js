@@ -20,7 +20,8 @@ import { publisherCard, svcInfo, manuscriptInfo } from './pubfiles.js';
 import { bookAiCard } from './bookai.js';
 import { ownTasks, bookOfTask, addOwnTask, tdText } from '../../../js/tdtasks.js';
 import { isOpen, ideaTitle } from '../ideacalc.js';
-import { titleRequests } from '../docedit.js';
+import { syncQueue, sameSnapshot } from '../chapter-sync.js';
+import { chapterFormatRequests } from '../docedit.js';
 import { contestCard } from './plan.js';
 import { resizeImage } from '../../../js/img.js';
 import { bookSeg } from './legend.js';
@@ -331,44 +332,44 @@ export function bookPage(a, id) {
 // 4 — текст версии делится по названиям вкладок; начало месяца и недели записываются в историю книги
 export const GAINS_V = 5; // 5 — запасной подсчёт по заголовкам глав, если в старых версиях нет названий вкладок
 const COUNT_RULE = 5; // 4 — объём = только рукопись: «Пролог», «Глава …», «Эпилог» (без «От автора», промтов и черновиков); 5 — прирост без промтов
-let lastTitles = 0; // сколько названий глав выровняли при последнем обновлении
-const bookRefreshes = new Map();
-// Один пересчёт на книгу. Ручной запрос после фонового получает свежую версию,
-// автоматические запросы объединяются и не перезаписывают друг друга.
+const bookRefreshes = syncQueue(), historyRefreshes = syncQueue(), formatRefreshes = syncQueue();
+// Сначала список глав, отдельно оформление и история версий.
 export async function refreshOne(a, b, force = false) {
   if (!b?.fileId) return false;
-  const previous = bookRefreshes.get(b.id);
-  if (previous) {
-    if (!force) return previous;
-    try { await previous; } catch { /* ручной повтор */ }
-    return refreshOne(a, a.ctx().wbooksById[b.id] || b, true);
-  }
-  const task = refreshBook(a, a.ctx().wbooksById[b.id] || b, force);
-  bookRefreshes.set(b.id, task);
-  try { return await task; }
-  finally { if (bookRefreshes.get(b.id) === task) bookRefreshes.delete(b.id); }
+  return bookRefreshes.run(b.id, () => refreshBook(a, a.ctx().wbooksById[b.id] || b, force), { force });
 }
 async function refreshBook(a, b, force) {
-  const c = a.ctx();
+  const c = a.ctx(), uid = a.store.user?.uid;
   const meta = await drive.fileMeta(b.fileId);
   const ruleChanged = (b.countRule || 1) < COUNT_RULE;
-  const regain = (b.gainsV || 0) < GAINS_V; // пересчитать прирост по версиям заново (подсчёт поменялся)
-  if (!force && !ruleChanged && !regain && b.titlesV === 2 && meta.modifiedTime === b.modifiedTime && (b.history || {})[c.today] != null && b.dayStart?.date === c.today && b.dayStart.v === 2 && b.weekStart?.date === c.today && b.monthStart?.date === c.today && b.histFilled && (meta.mimeType !== drive.MIME.doc || (b.svc && (b.tabs || []).some((t) => 'lead' in t)))) return false;
-  // названия глав в самом Документе — к одному виду (только если какое-то оформлено иначе)
-  let titles = 0, doc = null;
-  if (meta.mimeType === drive.MIME.doc) {
-    try { doc = await drive.getDoc(b.fileId); const reqs = titleRequests(doc); if (reqs.length) { doc = null; // Документ поменялся — для подсчёта возьмём заново
-      await drive.docUpdate(b.fileId, reqs); titles = reqs.filter((x) => x.updateParagraphStyle).length; } }
-    catch (e) { if (force) toast('Названия глав не выровнялись: ' + (e.message || e)); } // при ручном обновлении — честно говорим
-  }
-  lastTitles = titles;
+  const regain = (b.gainsV || 0) < GAINS_V;
+  const same = meta.modifiedTime === b.modifiedTime && !ruleChanged && Array.isArray(b.tabs) && b.tabs.length &&
+    (b.history || {})[c.today] != null && Number.isFinite(Date.parse(b.countedAt)) && Date.now() - Date.parse(b.countedAt) < 120000;
+  if (!force && same) return false;
+  const doc = meta.mimeType === drive.MIME.doc ? await drive.getChapterDoc(b.fileId) : null;
   const r = doc ? charsFromDocsJson(doc) : await drive.countFile(meta);
-  // правило подсчёта поменялось (теперь только Пролог/Главы/Эпилог) — прежние цифры несравнимы, начинаем историю заново
-  // при пересчёте прироста старая история (посчитанная прежним способом) тоже заменяется
-  const history = ruleChanged || regain ? { [c.today]: r.total } : recordProgress(b.history, c.today, r.total);
-  // шаг 1: знаки и главы сохраняем сразу — они видны, даже если история версий долгая или недоступна
-  const base = { ...b, title: b.title || meta.name, chars: r.total, tabs: r.tabs, modifiedTime: meta.modifiedTime, webViewLink: meta.webViewLink, mimeType: meta.mimeType, countedAt: new Date().toISOString(), history, countRule: COUNT_RULE, titlesV: 2, ...(r.svc ? { svc: r.svc } : {}), ...(r.svc?.synopsis ? { synopsis: r.svc.synopsis } : {}) }; // синопсис из вкладки Документа — один на всю Мастерскую
-  await a.store.patch('w_books', b.id, { ...(b.title ? {} : { title: meta.name }), chars: r.total, tabs: r.tabs, modifiedTime: meta.modifiedTime, webViewLink: meta.webViewLink, mimeType: meta.mimeType, countedAt: base.countedAt, history, countRule: COUNT_RULE, titlesV: 2, ...(r.svc ? { svc: r.svc } : {}), ...(r.svc?.synopsis ? { synopsis: r.svc.synopsis } : {}) });
+  const cur = a.ctx().wbooksById[b.id];
+  if (!cur || cur.fileId !== b.fileId || a.store.user?.uid !== uid) throw Error('Книга или аккаунт изменились. Обновите заново.');
+  // История прогресса сохраняется отдельно; не сбрасываем ранее записанные даты при повторном чтении глав.
+  const history = recordProgress(ruleChanged ? {} : cur.history, c.today, r.total);
+  const base = { ...cur, title: cur.title || meta.name, chars: r.total, tabs: r.tabs, modifiedTime: meta.modifiedTime, webViewLink: meta.webViewLink, mimeType: meta.mimeType, countedAt: new Date().toISOString(), history, countRule: COUNT_RULE, ...(r.svc ? { svc: r.svc } : {}), ...(r.svc?.synopsis ? { synopsis: r.svc.synopsis } : {}) };
+  await a.store.patch('w_books', b.id, { ...(cur.title ? {} : { title: meta.name }), chars: r.total, tabs: r.tabs, modifiedTime: meta.modifiedTime, webViewLink: meta.webViewLink, mimeType: meta.mimeType, countedAt: base.countedAt, history, countRule: COUNT_RULE, ...(r.svc ? { svc: r.svc } : {}), ...(r.svc?.synopsis ? { synopsis: r.svc.synopsis } : {}) });
+  // Возвращаем прежнее автооформление, но уже после записи списка глав.
+  // Ревизия защищает от изменений, сделанных автором после чтения.
+  if (doc?.revisionId && (force || !/^\/ed\//.test(a.ui?.route || ''))) {
+    const format = formatRefreshes.run(b.id, async () => {
+      if (a.store.user?.uid !== uid || a.ctx().wbooksById[b.id]?.fileId !== b.fileId) return;
+      const reqs = chapterFormatRequests(doc);
+      if (reqs.length) await drive.docUpdate(b.fileId, reqs, { revisionId: doc.revisionId });
+    }).catch(e => { console.warn('Оформление глав:', e); if (force) toast('Главы загружены, оформление не обновилось: ' + e.message); });
+    if (force) await format;
+  }
+  // Только после сохранения списка глав; отдельная очередь не блокирует следующие чтения.
+  if (!historyRefreshes.has(b.id)) historyRefreshes.run(b.id, () => refreshHistory(a, cur, base, meta, r, doc, history, ruleChanged, regain, c, uid)).catch(e => console.warn('История версий:', e));
+  return true;
+}
+async function refreshHistory(a, b, base, meta, r, doc, history, ruleChanged, regain, c, uid) {
+  const isCurrent = () => a.store.user?.uid === uid && sameSnapshot(a.ctx().wbooksById[b.id], base);
   // шаг 2: начало дня / недели / месяца и (один раз) история за 2 недели — по версиям документа
   // правило подсчёта поменялось — начало дня/недели/месяца и историю за 2 недели пересчитываем заново по версиям
   let dayStart = !ruleChanged && !regain && b.dayStart && b.dayStart.date === c.today && b.dayStart.v === 2 ? b.dayStart : null;
@@ -396,12 +397,11 @@ async function refreshBook(a, b, force) {
     // начало месяца и недели — прямо в историю: «за месяц» верно и в дни, когда Диск не открыт
     if (monthStart.chars != null) h2[addDays(mFrom, -1)] = monthStart.chars;
     if (weekStart.chars != null && h2[addDays(wFrom, -1)] == null) h2[addDays(wFrom, -1)] = weekStart.chars;
-    const cur = a.ctx().wbooksById[b.id] || base;
+    if (!isCurrent()) return;
     // «как посчитано»: с какой версией Документа сравнили начало месяца и каким способом
     const gainsDiag = { at: new Date().toISOString(), revs: diag.revs ?? null, first: diag.first || '', month: diag.at?.[mFrom] || null, extra, err: gerr };
     await a.store.patch('w_books', b.id, { history: h2, dayStart, weekStart, monthStart, histFilled: filled, gainsV: gainsOk ? GAINS_V : 0, gainsDiag });
-  } else if (filled !== !!b.histFilled || regain) await a.store.patch('w_books', b.id, { histFilled: filled, gainsV: GAINS_V });
-  return true;
+  } else if (isCurrent() && (filled !== !!b.histFilled || regain)) await a.store.patch('w_books', b.id, { histFilled: filled, gainsV: GAINS_V });
 }
 // идёт ли сейчас обновление книг с Диска (на Главной — «считаю…», второй раз не запускаем)
 export const refreshing = { on: false };
@@ -447,8 +447,8 @@ acts['wbook.how'] = (d) => {
     <p class="small muted">«За месяц» = сколько знаков рукописи (Пролог, Главы, Эпилог) сейчас минус сколько было в последней версии Документа до 1-го числа. Версии берутся из истории Google Документа.</p>`, null);
   return false;
 };
-acts['wbook.refresh'] = async () => { try { await drive.ensureToken(); } catch (e) { toast(e.message); return; } if (!refreshing.on) toast('Пересчитываю по истории Документа — это может занять минуту'); await refreshAll(app()); loadArchive(true); app().rerender(); }; // заодно проверить архив — доступ к Диску уже свежий
-acts['wbook.refreshOne'] = async (d) => { try { await drive.ensureToken(); toast('Обновляю…'); await refreshOne(app(), app().ctx().wbooksById[d.id], true); toast(lastTitles ? `Обновлено · названия глав в Документе выровнены: ${lastTitles}` : 'Обновлено'); } catch (e) { toast('Не получилось: ' + e.message); } };
+acts['wbook.refresh'] = async () => { try { await drive.ensureToken(); } catch (e) { toast(e.message); return; } if (!refreshing.on) toast('Обновляю список глав; история считается отдельно'); await refreshAll(app()); loadArchive(true); app().rerender(); }; // заодно проверить архив — доступ к Диску уже свежий
+acts['wbook.refreshOne'] = async (d) => { try { await drive.ensureToken(); toast('Обновляю…'); await refreshOne(app(), app().ctx().wbooksById[d.id], true); toast('Главы обновлены. История прогресса считается отдельно.'); } catch (e) { toast('Не получилось: ' + e.message); } };
 acts['drive.connect'] = async () => {
   try { await drive.connect(); toast('Google Диск подключён'); refreshAll(app(), { quiet: true }); } catch (e) { toast(e.message); }
 };

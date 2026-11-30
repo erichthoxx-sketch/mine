@@ -148,7 +148,7 @@ export const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toS
 
 // Автообновление: если на сайте вышла новая версия, а браузер показывает старую из памяти — перезагружаем.
 // Версия зашита в адрес скриптов (папка vXXXXXXXX), её сравниваем со свежей страницей.
-export function watchForUpdates() {
+export function watchForUpdates({ pollMs = 0 } = {}) {
   try { sessionStorage.removeItem('staleReload'); } catch { /* ок */ } // приложение загрузилось — счётчик перезагрузок с нуля
   const mine = /\/v([0-9a-f]{8})\//.exec(import.meta.url)?.[1];
   if (!mine) return; // локальная проверка — без версий
@@ -174,6 +174,7 @@ export function watchForUpdates() {
     return !!(document.querySelector('dialog[open]') || (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))));
   };
   check();
+  if (pollMs > 0) setInterval(() => { if (document.visibilityState === 'visible') check(); }, pollMs);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
   window.addEventListener('hashchange', () => { if (pending) setTimeout(check, 300); });
 }

@@ -2,7 +2,8 @@
 // шрифт, жирный/курсив/подчёркнутый/зачёркнутый). Пишем здесь — черновик на устройстве, сохраняем в Документ по кнопке
 // (Ctrl+S) или автоматически. Инструменты писателя: типографика («ёлочки», тире), поиск и замена, режим фокуса,
 // статистика (слова, знаки, а.л., за сессию), переход между главами.
-import { esc, acts, toast, ask, openSheet } from '../../../js/ui.js';
+import { esc, acts, toast, ask, openSheet, copyRich } from '../../../js/ui.js';
+import { chapterFromExport } from '../chapter-export.js';
 import { fmtDate, num, plural } from '../../../js/format.js';
 import { ic } from '../../../js/icons.js';
 import * as drive from '../drive.js';
@@ -17,6 +18,8 @@ import { toggleWatermarkHighlights, clearWatermarkHighlights, updateWatermarkVis
 const app = () => window.__app;
 let ed = null; // { key, bookId, title, tabId, status, html, baseText, dirty, savedAt, err, draft, named, startChars }
 const draftKey = (k) => 'ed:' + k;
+// Последняя подтверждённая копия только для чтения, отдельно от черновиков.
+const previewKey = (b, title) => 'ed-preview:' + JSON.stringify([app()?.store?.user?.uid || '', b.fileId, title]);
 const ls = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* память недоступна */ } },
@@ -115,7 +118,10 @@ async function pullFresh(b) {
     const doc = await drive.getChapterDoc(b.fileId), tab = findTab(doc, ed.tabId || ed.title);
     const content = tab ? tab.documentTab?.body?.content : (doc.tabs ? null : doc.body?.content);
     if (!content || ed !== current || ed.saving) return;
-    if (blocksText(contentToBlocks(content)) === ed.baseText) return;
+    const nextBlocks = contentToBlocks(content), nextText = blocksText(nextBlocks);
+    const nextNamed = tab ? namedStylesOf(tab) : {}, nextBase = nextNamed.NORMAL_TEXT?.run?.z || 12;
+    if (nextText === ed.baseText && blocksToHtml(nextBlocks, nextNamed, nextBase) === ed.html) return;
+    if (ed.dirty && nextText === ed.baseText) return; // не заменяем несохранённый текст при изменении только оформления
     if (ed.dirty) { ed.conflict = true; const st = document.getElementById('edstat'); if (st) st.textContent = 'глава менялась в Документе — сохраните вручную'; return; }
     await load(current.key, b, current.title, { doc });
   } catch { /* нет сети — в следующий раз */ }
@@ -124,14 +130,45 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
   if (document.visibilityState !== 'visible' || !ed || !/^\/ed\//.test(app()?.ui?.route || '')) return;
   const b = app().ctx().wbooksById[ed.bookId]; if (b) { pullAt = 0; pullFresh(b); }
 });
+// Резервный текст доступен через Drive, даже если тяжёлый запрос Docs завис.
+// Не выдаём экспорт без tabId и стилей за редактируемый оригинал.
+async function exportPreview(current, b) {
+  if (ed !== current || current.status === 'ready') return;
+  const meta = (b.tabs || []).find(t => t.title === current.title);
+  if (!meta?.lead || !Number.isSafeInteger(meta.chars)) return;
+  current.exportLoading = true;
+  try {
+    const raw = await drive.exportChapterText(b.fileId);
+    const text = chapterFromExport(raw, meta);
+    if (!text) throw Error('Не удалось однозначно сверить главу с последней синхронизацией.');
+    if (ed !== current) return;
+    if (!current.preview || blocksText(current.preview.blocks || []) !== text) {
+      const blocks = text.split('\n').map((t,i) => ({
+        st: i===0 ? {n:'HEADING_1',a:'CENTER',sa:0,sb:18} : {sa:i===1?0:12,sb:12},
+        runs: t ? [{t,b:i===0,...(i===0?{z:14}:{})}] : []
+      }));
+      current.preview = {blocks, named:{}, base:11, tabId:current.preview?.tabId || meta.tabId || '', at:new Date().toISOString(), source:'export'};
+    }
+  } catch(e) { if (ed === current) current.exportErr = e.message || String(e); }
+  finally {
+    if (ed === current) {
+      current.exportLoading = false;
+      if (app().ui.route.startsWith('/ed/')) app().rerender();
+    }
+  }
+}
 // ---------- загрузка главы ----------
 async function load(key, b, title, { authorize = false, doc = null } = {}) {
-  const current = { key, bookId: b.id, title, status: 'loading' };
+  const current = { key, bookId: b.id, title, status: 'loading', preview: ls.get(previewKey(b, title)) };
   ed = current;
+  let reserveTimer;
   try {
     if (authorize) await drive.ensureToken();
     if (ed !== current) return;
-    doc ||= await drive.getChapterDoc(b.fileId);
+    if (!doc) {
+      reserveTimer = setTimeout(() => { void exportPreview(current, b); }, 4000);
+      doc = await drive.getChapterDoc(b.fileId);
+    }
     if (ed !== current) return;
     const tab = findTab(doc, title);
     const content = tab ? tab.documentTab?.body?.content : (doc.tabs ? null : doc.body?.content);
@@ -140,13 +177,17 @@ async function load(key, b, title, { authorize = false, doc = null } = {}) {
     const blocks = contentToBlocks(content), base = named.NORMAL_TEXT?.run?.z || 12;
     const draft = ls.get(draftKey(key));
     const text = blocksText(blocks);
+    const html = blocksToHtml(blocks, named, base);
+    ls.set(previewKey(b, title), { blocks, named, base, tabId: tab?.tabProperties?.tabId || '', at: new Date().toISOString() });
+    pullAt = Date.now(); // первый рендер не запускает повторную загрузку всей книги
     ed = { key, bookId: b.id, title, tabId: tab?.tabProperties?.tabId || '', status: 'ready', named, base, font: named.NORMAL_TEXT?.run?.f || '',
-      html: blocksToHtml(blocks, named, base), baseText: text, dirty: false, startChars: textStats(blocks).chars,
+      html, baseText: text, dirty: false, startChars: textStats(blocks).chars,
       draft: draft && draft.text !== text ? draft : null };
   } catch (e) {
     if (ed !== current) return;
-    ed = { ...current, status: 'error', auth: e instanceof drive.NeedAuth, err: e.message };
-  }
+    Object.assign(current, { status: 'error', auth: e instanceof drive.NeedAuth, err: e.message });
+    if (!current.auth && !current.exportLoading && !current.preview && !current.exportErr) void exportPreview(current, b);
+  } finally { clearTimeout(reserveTimer); }
   if (app().ui.route.startsWith('/ed/')) app().rerender();
 }
 
@@ -158,12 +199,15 @@ export function editorView(a, bookId, title) {
   else pullFresh(b);
   const eb = a.ui.edBack || '', backTo = eb.startsWith('/legend/') ? 'К Легенде' : eb.startsWith('/mk/') ? 'К маркетингу' : 'К книге';
   const back = `<a class="btn back" href="#" data-act="ed.back" data-id="${b.id}">← ${backTo}</a>`;
-  const google = b.fileId ? `<a class="btn" href="https://docs.google.com/document/d/${encodeURIComponent(b.fileId)}/edit" target="_blank" rel="noopener noreferrer">Открыть в Google Документах</a>` : '';
-  if (ed.status === 'loading') return { html: `<p>${back}</p><div class="card"><p class="muted" role="status">Загружаю «${esc(title)}» из Google Документа…</p>${google}</div>` };
+  const tabId = ed.tabId || ed.preview?.tabId || '';
+  const google = b.fileId ? `<a class="btn" href="https://docs.google.com/document/d/${encodeURIComponent(b.fileId)}/edit${tabId ? '?tab=' + encodeURIComponent(tabId) : ''}" target="_blank" rel="noopener noreferrer">Открыть в Google Документах</a>` : '';
+  const preview = ed.preview?.blocks ? `<div class="ed-paper"><p class="small muted">${ed.preview.source === 'export' ? 'Текст из резервной выгрузки Google Диска. Оригинальные стили недоступны; редактирование в Документах.' : 'Последняя загруженная копия · только чтение до связи с Google'}</p><button class="btn" data-act="ed.copyPreview">Скопировать текст главы</button><div class="editor" style="--ed-zoom:${pref('zoom', 1)}">${blocksToHtml(ed.preview.blocks, ed.preview.named, ed.preview.base)}</div></div>` : '';
+  const diagnostic = `<p class="small muted">Версия ${esc(window.__V || 'локальная')} · ${ed.exportLoading ? 'Читаю резервную выгрузку Диска…' : ed.exportErr ? 'Резервная выгрузка: ' + esc(ed.exportErr) : ed.preview?.source === 'export' ? 'Резервный текст загружен' : 'Основной источник: Google Docs API'}</p>`;
+  if (ed.status === 'loading') return { html: `<p>${back}</p><div class="card"><p class="muted" role="status">Загружаю «${esc(title)}» из Google Документа…</p><div class="row"><button data-act="ed.reload">Повторить загрузку</button>${google}</div>${diagnostic}</div>${preview}` };
   if (ed.status === 'error') {
     const detail = ed.auth ? 'Обновите доступ к Google, чтобы открыть главу.' : ed.err;
     return { html: `<p>${back}</p><div class="card"><p role="alert">Не получилось открыть главу. ${esc(detail)}</p>
-      <div class="row"><button class="primary" data-act="ed.reload">${ed.auth ? 'Подключить Google и открыть главу' : 'Попробовать ещё раз'}</button>${google}</div></div>` };
+      <div class="row"><button class="primary" data-act="ed.reload">${ed.auth ? 'Подключить Google и открыть главу' : 'Попробовать ещё раз'}</button>${google}</div>${diagnostic}</div>${preview}` };
   }
   const chs = chapterList(b).map((t) => t.title), i = chs.indexOf(title);
   const prev = i > 0 ? chs[i - 1] : null, next = i >= 0 && i < chs.length - 1 ? chs[i + 1] : null;
@@ -294,7 +338,7 @@ async function save({ auto = false } = {}) {
   try {
     if (!auto) await drive.ensureToken();
     // перед записью — свежая версия: если главу правили в Документе после открытия — спрашиваем (авто — не трогаем)
-    const doc = await drive.getDoc(b.fileId);
+    const doc = await drive.getChapterDoc(b.fileId);
     const tab = findTab(doc, ed.tabId || ed.title);
     const content = tab ? tab.documentTab?.body?.content : doc.body?.content;
     if (!content) throw new Error('вкладка главы не найдена');
@@ -303,7 +347,7 @@ async function save({ auto = false } = {}) {
       if (auto) { ed.saving = false; ed.conflict = true; const st = document.getElementById('edstat'); if (st) st.textContent = 'глава менялась в Документе — сохраните вручную'; return; }
       if (!(await ask('Эту главу изменили в Google Документе после того, как вы её открыли здесь. Сохранить вашу версию поверх?', 'Сохранить поверх'))) { ed.saving = false; setStatus(); return; }
     }
-    await drive.docUpdate(b.fileId, saveRequests(blocks, ed.tabId, contentEnd(content)));
+    await drive.docUpdate(b.fileId, saveRequests(blocks, ed.tabId, contentEnd(content)), { revisionId: doc.revisionId });
     ed.baseText = blocksText(blocks); ed.html = el.innerHTML; ed.dirty = false; ed.conflict = false;
     ed.savedAt = new Date().toTimeString().slice(0, 5);
     ls.del(draftKey(ed.key));
@@ -311,7 +355,7 @@ async function save({ auto = false } = {}) {
     try { const { refreshOne } = await import('./books.js'); await refreshOne(app(), app().ctx().wbooksById[b.id], true); } catch { /* не страшно */ }
     // обновление книги само выравнивает строку с названием главы в Документе — запоминаем главу такой, какой она стала,
     // иначе следующее автосохранение решит, что главу правили в Документе, и остановится («сохраните вручную»)
-    try { const d2 = await drive.getDoc(b.fileId), t2 = findTab(d2, ed.tabId || ed.title), c2 = t2 ? t2.documentTab?.body?.content : d2.body?.content; if (c2) ed.baseText = blocksText(contentToBlocks(c2)); } catch { /* в следующий раз */ }
+    try { const d2 = await drive.getChapterDoc(b.fileId), t2 = findTab(d2, ed.tabId || ed.title), c2 = t2 ? t2.documentTab?.body?.content : d2.body?.content; if (c2 && !ed.dirty) { ed.baseText = blocksText(contentToBlocks(c2)); } } catch { /* в следующий раз */ }
   } catch (e) { if (!auto) toast('Не сохранилось: ' + e.message + ' Текст остался в черновике на устройстве.'); }
   ed.saving = false; setStatus();
 }
@@ -555,9 +599,13 @@ acts['ch.add'] = async (d) => {
 };
 acts['ed.goto'] = (d) => { clearFind(); app().go(`/ed/${ed.bookId}/${encodeURIComponent(d.t)}`); };
 acts['ed.back'] = (d) => { const to = app().ui.edBack; app().ui.edBack = ''; app().go(to || '/book/' + d.id); }; // из Легенды или Маркетинга — обратно туда
+acts['ed.copyPreview'] = async () => {
+  if (ed?.preview?.blocks && await copyRich(blocksText(ed.preview.blocks))) toast('Текст главы скопирован');
+  return false;
+};
 acts['ed.reload'] = () => {
   const a = app(), b = ed && a.ctx().wbooksById[ed.bookId];
-  if (!b || ed.status !== 'error') return false;
+  if (!b || !['error', 'loading'].includes(ed.status)) return false;
   load(ed.key, b, ed.title, { authorize: true });
   a.rerender();
   return false;

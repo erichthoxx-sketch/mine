@@ -111,3 +111,19 @@ test('глава через строку: пустые абзацы между �
   const ok = [P('А'), P('Б'), P(''), P('***'), P(''), P('В'), P('Г'), P('Д')];
   assert.equal(squeezeBlank(ok).n, 0);
 });
+
+
+import { chapterFormatRequests } from '../writer/js/docedit.js';
+test('Форматирование главы возвращает интервалы и заголовок, не заменяя текст', () => {
+  let i=1;
+  const lines=['Глава 19\n','\n','Первый\n','\n','Второй\n','\n','Третий\n','\n','Четвёртый\n','\n','Пятый\n'];
+  const content=lines.map(s=>{const e=P(i,i+s.length,[R(s)],{namedStyleType:'NORMAL_TEXT'});i+=s.length;return e;});
+  const doc={tabs:[{tabProperties:{tabId:'19',title:'Глава 19'},documentTab:{body:{content}}}]};
+  const req=chapterFormatRequests(doc);
+  assert.equal(req.filter(x=>x.deleteContentRange).length,5);
+  assert.ok(req.some(x=>x.updateParagraphStyle?.paragraphStyle?.spaceBelow?.magnitude===12));
+  assert.ok(req.some(x=>x.updateParagraphStyle?.paragraphStyle?.alignment==='CENTER'));
+  assert.ok(req.some(x=>x.updateTextStyle?.textStyle?.fontSize?.magnitude===14));
+  assert.equal(req.some(x=>x.insertText),false);
+  assert.ok(req.filter(x=>x.deleteContentRange).every(x=>x.deleteContentRange.range.endIndex-x.deleteContentRange.range.startIndex===1));
+});

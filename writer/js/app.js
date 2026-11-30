@@ -168,8 +168,8 @@ window.addEventListener('online', render); window.addEventListener('offline', re
 
 installHandlers(() => render());
 // пока открыт редактор главы или правка не сохранена — новая версия приложения не перезагружает страницу
-window.__keepPage = () => /^\/ed\//.test(app.ui?.route || '') || editorDirty();
-watchForUpdates();
+window.__keepPage = () => (/^\/ed\//.test(app.ui?.route || '') && !!document.getElementById('ed')) || editorDirty();
+watchForUpdates({ pollMs: 15000 });
 try { sessionStorage.removeItem('staleReload'); } catch { /* нет доступа к памяти браузера */ }
 applyTheme();
 // меню слева на компьютере: свёрнутое (только иконки) или полное — запоминаем
@@ -302,7 +302,7 @@ store.init().then(() => {
     const m = /^\/book\/([^/]+)$/.exec(ui.route || '');
     return m ? store.data.w_books.find(x => x.id === decodeURIComponent(m[1])) : null;
   };
-  let activeRequest = null;
+  const activeRequests = new Map();
   const updateActiveBook = async () => {
     const b = activeBook();
     if (!store.user || !b?.fileId || document.visibilityState !== 'visible') return;
@@ -313,12 +313,12 @@ store.init().then(() => {
       }
     };
     if (!drive.hasFreshToken()) { setStatus('Доступ Google истёк · нажмите ↻ · '); return; }
-    if (!navigator.onLine || activeRequest) return;
+    if (!navigator.onLine || activeRequests.has(b.id)) return;
     const request = refreshOne(app, b);
-    activeRequest = request;
+    activeRequests.set(b.id, request);
     try { await request; setStatus(''); }
     catch (e) { setStatus('Не обновилось · нажмите ↻ · '); console.warn('Обновление книги:', e); }
-    finally { if (activeRequest === request) activeRequest = null; }
+    finally { if (activeRequests.get(b.id) === request) activeRequests.delete(b.id); }
   };
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
@@ -326,6 +326,7 @@ store.init().then(() => {
     else if (!/^\/(?:ed|blog)\//.test(ui.route || '') && drive.hasFreshToken()) refreshAll(app, { quiet: true }).catch(() => {});
   });
   setInterval(updateActiveBook, 30000);
+  updateActiveBook();
   window.addEventListener('online', updateActiveBook);
   // При открытии книги восстанавливаем доступ прямо в пользовательском нажатии.
   document.addEventListener('click', (e) => {
