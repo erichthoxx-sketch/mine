@@ -50,3 +50,24 @@ test('Неполный ответ не заменяет список глав; �
   const before={fileId:'x',modifiedTime:'1',countedAt:'2'};
   assert.equal(sameSnapshot({...before},before),true);assert.equal(sameSnapshot({...before,countedAt:'3'},before),false);
 });
+
+
+test('Редактор и синхронизация используют один запрос, 429 повторяется, после завершения чтение свежее', async (t) => {
+  globalThis.location = { hostname: 'example.invalid' };
+  globalThis.localStorage = { getItem: () => JSON.stringify({ access_token: 'test', exp: Date.now() + 30000 }) };
+  t.after(() => { delete globalThis.location; delete globalThis.localStorage; });
+  const drive = await import('../writer/js/drive.js');
+  const doc = { documentId: 'shared', tabs: [{tabProperties:{tabId:'19'},documentTab:{body:{content:[]}}}] };
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    if (calls === 1) return Response.json({ error: { message: 'Rate limited' } }, { status: 429 });
+    return Response.json(doc);
+  });
+  const [a, b] = await Promise.all([drive.getChapterDoc('shared'), drive.getChapterDoc('shared')]);
+  assert.deepEqual(a, doc);
+  assert.deepEqual(b, doc);
+  assert.equal(calls, 2);
+  await drive.getChapterDoc('shared');
+  assert.equal(calls, 3);
+});

@@ -324,7 +324,7 @@ export async function fileBlob(file) {
 }
 
 // ---------- редактор главы: прочитать документ со вкладками и записать вкладку ----------
-export async function getDoc(id, { timeout = 20000, fields = '' } = {}) {
+export async function getDoc(id, { timeout = 60000, fields = '' } = {}) {
   if (isLocalDev) return mock.doc(id);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -339,23 +339,38 @@ export async function getDoc(id, { timeout = 20000, fields = '' } = {}) {
   }
 }
 // Редактору нужны текст, индексы и стили, а не все объекты/настройки документа.
-const CHAPTER_FIELDS = 'documentId,revisionId,body(content),namedStyles,tabs(tabProperties,documentTab(body(content),namedStyles),childTabs)';
-export async function getChapterDoc(id, { timeout = 20000, retryTimeout = 35000 } = {}) {
-  try {
-    return assertReadableDoc(await getDoc(id, { timeout, fields: CHAPTER_FIELDS }));
-  } catch (e) {
-    // Только повтор чтения, не записи. Ошибки авторизации и доступа не маскируем.
-    if (e instanceof NeedAuth) throw e;
-    if (/Google Диск: 400\b|неполный/.test(e.message)) return assertReadableDoc(await getDoc(id, { timeout: retryTimeout }));
-    if (e instanceof TypeError || /не ответили вовремя|Google Диск: 5\d\d\b/.test(e.message)) {
-      return assertReadableDoc(await getDoc(id, { timeout: retryTimeout, fields: CHAPTER_FIELDS }));
+const CHAPTER_FIELDS = 'documentId,title,revisionId,body(content),namedStyles,tabs(tabProperties,documentTab(body(content),namedStyles),childTabs)';
+const chapterReads = new Map();
+const temporaryReadError = (e) => e instanceof TypeError || /не ответили вовремя|Google Диск: (?:429|5\d\d)\b/.test(e.message || '');
+async function readChapterDoc(id, timeout, retryTimeout) {
+  let fields = CHAPTER_FIELDS;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return assertReadableDoc(await getDoc(id, { timeout: attempt ? retryTimeout : timeout, fields }));
+    } catch (e) {
+      if (e instanceof NeedAuth || attempt) throw e;
+      if (/Google Диск: 400\b|неполный/.test(e.message)) fields = '';
+      else if (!temporaryReadError(e)) throw e;
     }
-    throw e;
   }
+}
+// Редактор и синхронизация используют один текущий запрос, но не кешируют старый документ.
+export async function getChapterDoc(id, { timeout = 45000, retryTimeout = 90000 } = {}) {
+  const key = JSON.stringify([id, timeout, retryTimeout]);
+  if (chapterReads.has(key)) return chapterReads.get(key);
+  const task = readChapterDoc(id, timeout, retryTimeout);
+  chapterReads.set(key, task);
+  try { return await task; }
+  finally { if (chapterReads.get(key) === task) chapterReads.delete(key); }
+}
+function invalidateChapterReads(id) {
+  for (const key of chapterReads.keys()) if (JSON.parse(key)[0] === id) chapterReads.delete(key);
 }
 export async function docUpdate(id, requests) {
   if (isLocalDev) return mock.update(id, requests);
-  return (await gfetch(`https://docs.googleapis.com/v1/documents/${id}:batchUpdate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requests }) })).json();
+  invalidateChapterReads(id);
+  try { return await (await gfetch(`https://docs.googleapis.com/v1/documents/${id}:batchUpdate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requests }) })).json(); }
+  finally { invalidateChapterReads(id); }
 }
 
 // новая вкладка документа (глава): возвращает её tabId
