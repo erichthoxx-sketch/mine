@@ -23,7 +23,10 @@ test('Редактор запрашивает сокращённый докум�
   const doc = { documentId: 'test', tabs: [{ tabProperties: { tabId: '18', title: 'Глава 18' }, documentTab: { body: { content: [] }, namedStyles: {} } }] };
   let calls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
-    assert.match(new URL(url).searchParams.get('fields'), /^documentId,title,revisionId,tabs\(tabProperties,documentTab\(body\(content\),namedStyles\),childTabs\)$/);
+    const fields = new URL(url).searchParams.get('fields');
+    assert.match(fields, /^documentId,title,revisionId,tabs\(/);
+    assert.match(fields, /textRun\(content,textStyle\(bold,italic,underline,strikethrough,weightedFontFamily,fontSize,foregroundColor\)\)/);
+    assert.match(fields, /namedStyles\(styles\(/);
     if (++calls === 1) return { ok: true, json: () => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })) };
     return Response.json(doc);
   });
@@ -70,4 +73,14 @@ test('Редактор и синхронизация используют оди
   assert.equal(calls, 2);
   await drive.getChapterDoc('shared');
   assert.equal(calls, 3);
+});
+
+
+test('Тайм-аут завершает чтение даже если транспорт не реагирует на AbortSignal', async (t) => {
+  globalThis.location = {hostname:'example.invalid'};
+  globalThis.localStorage = {getItem:()=>JSON.stringify({access_token:'test',exp:Date.now()+30000})};
+  t.after(()=>{delete globalThis.location;delete globalThis.localStorage;});
+  const drive = await import('../writer/js/drive.js');
+  t.mock.method(globalThis,'fetch',async()=>new Promise(()=>{}));
+  await assert.rejects(drive.getDoc('never',{timeout:10}),/не ответили вовремя/);
 });

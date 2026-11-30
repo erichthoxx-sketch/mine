@@ -17,6 +17,8 @@ import { toggleWatermarkHighlights, clearWatermarkHighlights, updateWatermarkVis
 const app = () => window.__app;
 let ed = null; // { key, bookId, title, tabId, status, html, baseText, dirty, savedAt, err, draft, named, startChars }
 const draftKey = (k) => 'ed:' + k;
+// Последняя подтверждённая копия только для чтения, отдельно от черновиков.
+const previewKey = (b, title) => 'ed-preview:' + JSON.stringify([app()?.store?.user?.uid || '', b.fileId, title]);
 const ls = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* память недоступна */ } },
@@ -129,7 +131,7 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
 });
 // ---------- загрузка главы ----------
 async function load(key, b, title, { authorize = false, doc = null } = {}) {
-  const current = { key, bookId: b.id, title, status: 'loading' };
+  const current = { key, bookId: b.id, title, status: 'loading', preview: ls.get(previewKey(b, title)) };
   ed = current;
   try {
     if (authorize) await drive.ensureToken();
@@ -143,8 +145,11 @@ async function load(key, b, title, { authorize = false, doc = null } = {}) {
     const blocks = contentToBlocks(content), base = named.NORMAL_TEXT?.run?.z || 12;
     const draft = ls.get(draftKey(key));
     const text = blocksText(blocks);
+    const html = blocksToHtml(blocks, named, base);
+    ls.set(previewKey(b, title), { blocks, named, base, tabId: tab?.tabProperties?.tabId || '', at: new Date().toISOString() });
+    pullAt = Date.now(); // первый рендер не запускает повторную загрузку всей книги
     ed = { key, bookId: b.id, title, tabId: tab?.tabProperties?.tabId || '', status: 'ready', named, base, font: named.NORMAL_TEXT?.run?.f || '',
-      html: blocksToHtml(blocks, named, base), baseText: text, dirty: false, startChars: textStats(blocks).chars,
+      html, baseText: text, dirty: false, startChars: textStats(blocks).chars,
       draft: draft && draft.text !== text ? draft : null };
   } catch (e) {
     if (ed !== current) return;
@@ -161,12 +166,14 @@ export function editorView(a, bookId, title) {
   else pullFresh(b);
   const eb = a.ui.edBack || '', backTo = eb.startsWith('/legend/') ? 'К Легенде' : eb.startsWith('/mk/') ? 'К маркетингу' : 'К книге';
   const back = `<a class="btn back" href="#" data-act="ed.back" data-id="${b.id}">← ${backTo}</a>`;
-  const google = b.fileId ? `<a class="btn" href="https://docs.google.com/document/d/${encodeURIComponent(b.fileId)}/edit" target="_blank" rel="noopener noreferrer">Открыть в Google Документах</a>` : '';
-  if (ed.status === 'loading') return { html: `<p>${back}</p><div class="card"><p class="muted" role="status">Загружаю «${esc(title)}» из Google Документа…</p>${google}</div>` };
+  const tabId = ed.tabId || ed.preview?.tabId || '';
+  const google = b.fileId ? `<a class="btn" href="https://docs.google.com/document/d/${encodeURIComponent(b.fileId)}/edit${tabId ? '?tab=' + encodeURIComponent(tabId) : ''}" target="_blank" rel="noopener noreferrer">Открыть в Google Документах</a>` : '';
+  const preview = ed.preview?.blocks ? `<div class="ed-paper"><p class="small muted">Последняя загруженная копия · только чтение до связи с Google</p><div class="editor" style="--ed-zoom:${pref('zoom', 1)}">${blocksToHtml(ed.preview.blocks, ed.preview.named, ed.preview.base)}</div></div>` : '';
+  if (ed.status === 'loading') return { html: `<p>${back}</p><div class="card"><p class="muted" role="status">Загружаю «${esc(title)}» из Google Документа…</p><div class="row"><button data-act="ed.reload">Повторить загрузку</button>${google}</div><p class="small muted">Версия ${esc(window.__V || 'локальная')}</p></div>${preview}` };
   if (ed.status === 'error') {
     const detail = ed.auth ? 'Обновите доступ к Google, чтобы открыть главу.' : ed.err;
     return { html: `<p>${back}</p><div class="card"><p role="alert">Не получилось открыть главу. ${esc(detail)}</p>
-      <div class="row"><button class="primary" data-act="ed.reload">${ed.auth ? 'Подключить Google и открыть главу' : 'Попробовать ещё раз'}</button>${google}</div></div>` };
+      <div class="row"><button class="primary" data-act="ed.reload">${ed.auth ? 'Подключить Google и открыть главу' : 'Попробовать ещё раз'}</button>${google}</div></div>${preview}` };
   }
   const chs = chapterList(b).map((t) => t.title), i = chs.indexOf(title);
   const prev = i > 0 ? chs[i - 1] : null, next = i >= 0 && i < chs.length - 1 ? chs[i + 1] : null;
@@ -560,7 +567,7 @@ acts['ed.goto'] = (d) => { clearFind(); app().go(`/ed/${ed.bookId}/${encodeURICo
 acts['ed.back'] = (d) => { const to = app().ui.edBack; app().ui.edBack = ''; app().go(to || '/book/' + d.id); }; // из Легенды или Маркетинга — обратно туда
 acts['ed.reload'] = () => {
   const a = app(), b = ed && a.ctx().wbooksById[ed.bookId];
-  if (!b || ed.status !== 'error') return false;
+  if (!b || !['error', 'loading'].includes(ed.status)) return false;
   load(ed.key, b, ed.title, { authorize: true });
   a.rerender();
   return false;

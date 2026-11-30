@@ -327,19 +327,26 @@ export async function fileBlob(file) {
 export async function getDoc(id, { timeout = 60000, fields = '' } = {}) {
   if (isLocalDev) return mock.doc(id);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    const response = await gfetch(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(id)}?includeTabsContent=true${fields ? '&fields=' + encodeURIComponent(fields) : ''}`, { signal: controller.signal });
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('Google Документы не ответили вовремя.'));
+    }, timeout);
+  });
+  const read = async () => {
+    const response = await gfetch(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(id)}?includeTabsContent=true${fields ? '&fields=' + encodeURIComponent(fields) : ''}`, { signal: controller.signal, cache: 'no-store' });
     return await response.json();
-  } catch (e) {
+  };
+  try { return await Promise.race([read(), deadline]); }
+  catch (e) {
     if (controller.signal.aborted) throw new Error('Google Документы не ответили вовремя.');
     throw e;
-  } finally {
-    clearTimeout(timer);
-  }
+  } finally { clearTimeout(timer); }
 }
 // Редактору нужны текст, индексы и стили, а не все объекты/настройки документа.
-const CHAPTER_FIELDS = 'documentId,title,revisionId,tabs(tabProperties,documentTab(body(content),namedStyles),childTabs)';
+const CHAPTER_FIELDS = 'documentId,title,revisionId,tabs(tabProperties,documentTab(body(content(startIndex,endIndex,paragraph(paragraphStyle(namedStyleType,alignment,indentFirstLine,indentStart,spaceAbove,spaceBelow,lineSpacing),elements(startIndex,endIndex,textRun(content,textStyle(bold,italic,underline,strikethrough,weightedFontFamily,fontSize,foregroundColor)),inlineObjectElement)),table,tableOfContents,sectionBreak)),namedStyles(styles(namedStyleType,paragraphStyle(namedStyleType,alignment,indentFirstLine,indentStart,spaceAbove,spaceBelow,lineSpacing),textStyle(bold,italic,underline,strikethrough,weightedFontFamily,fontSize,foregroundColor)))),childTabs)';
+const FULL_TAB_FIELDS = 'documentId,title,revisionId,tabs(tabProperties,documentTab(body(content),namedStyles),childTabs)';
 const chapterReads = new Map();
 const temporaryReadError = (e) => e instanceof TypeError || /не ответили вовремя|Google Диск: (?:429|5\d\d)\b/.test(e.message || '');
 async function readChapterDoc(id, timeout, retryTimeout) {
@@ -349,13 +356,13 @@ async function readChapterDoc(id, timeout, retryTimeout) {
       return assertReadableDoc(await getDoc(id, { timeout: attempt ? retryTimeout : timeout, fields }));
     } catch (e) {
       if (e instanceof NeedAuth || attempt) throw e;
-      if (/Google Диск: 400\b|неполный/.test(e.message)) fields = '';
+      if (/Google Диск: 400\b|неполный/.test(e.message)) fields = FULL_TAB_FIELDS;
       else if (!temporaryReadError(e)) throw e;
     }
   }
 }
 // Редактор и синхронизация используют один текущий запрос, но не кешируют старый документ.
-export async function getChapterDoc(id, { timeout = 45000, retryTimeout = 90000 } = {}) {
+export async function getChapterDoc(id, { timeout = 15000, retryTimeout = 25000 } = {}) {
   const key = JSON.stringify([id, timeout, retryTimeout]);
   if (chapterReads.has(key)) return chapterReads.get(key);
   const task = readChapterDoc(id, timeout, retryTimeout);

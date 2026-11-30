@@ -168,8 +168,8 @@ window.addEventListener('online', render); window.addEventListener('offline', re
 
 installHandlers(() => render());
 // пока открыт редактор главы или правка не сохранена — новая версия приложения не перезагружает страницу
-window.__keepPage = () => /^\/ed\//.test(app.ui?.route || '') || editorDirty();
-watchForUpdates();
+window.__keepPage = () => (/^\/ed\//.test(app.ui?.route || '') && !!document.getElementById('ed')) || editorDirty();
+watchForUpdates({ pollMs: 15000 });
 try { sessionStorage.removeItem('staleReload'); } catch { /* нет доступа к памяти браузера */ }
 applyTheme();
 // меню слева на компьютере: свёрнутое (только иконки) или полное — запоминаем
