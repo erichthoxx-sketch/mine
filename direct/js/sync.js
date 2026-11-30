@@ -22,7 +22,7 @@ async function getSafe(s, service, full, basic) {
   try { return await call(s, service, 'get', full, 2, undefined, V); } catch (e) { if (e.transient || e.code === 53 || e.code === 58 || e.code === 513 || !basic) throw e; return call(s, service, 'get', basic, 2, undefined, V); }
 }
 
-export async function refresh(app, { onStep = () => {} } = {}) {
+export async function refresh(app, { onStep = () => {}, forceDetails = true } = {}) {
   const s = app.ctx().settings, user = app.store.user?.uid;
   if (isDemo()) { await putSnap(app, [...demoSnapshot(todayISO()), demoMetrikaSnap(todayISO()), demoSiteSnap(todayISO())]); return; }
   const today = todayISO();
@@ -88,23 +88,41 @@ export async function refresh(app, { onStep = () => {} } = {}) {
   await putSnap(app,[{...previousMain,id:'main',at:coreAt,sandbox:!!s.direct?.sandbox,campaigns,groups:previousMain.groups||[],keywords:previousMain.keywords||[],ads:previousMain.ads||[]}]);
   await publishCore();
   let conv = old?.conv || [], mErr='', mAt=old?.mAt||null, convFrom=old?.convFrom||null, convTo=old?.convTo||null;
-  let convMissing=old?.convMissing||[];
-  if (old?.goalIds?.join(',')!==goalIds.join(',')) {conv=[];convFrom=null;convTo=null;mAt=null;convMissing=[];}
+  let convMissing=old?.convMissing||[], measuredGoalIds=old?.goalIds||[];
+  const sameGoals=[...measuredGoalIds].map(String).sort().join(',')===[...goalIds].sort().join(',');
   if(goalIds.length && cids.length) {
     try {
       onStep('Цели рекламы…');
-      const cfrom=convFrom&&convTo>=addDays(today,-28)?addDays(today,-29):addDays(today,-89);
+      const cfrom=sameGoals&&convFrom&&convTo>=addDays(today,-28)?addDays(today,-29):addDays(today,-89);
       const raw=await report(s,{name:'conv',fields:['Date','CampaignId','Conversions'],from:cfrom,to:today,goals:goalIds,preserveMissingConversions:true});
       // Missing cells in an unrelated campaign/goal must not block all other measurements.
       const missing=raw.flatMap(r=>goalIds.filter(id=>!Object.keys(r).some(k=>k.startsWith('Conversions_'+id+'_')&&Number.isFinite(r[k])&&r[k]>=0)).map(goal=>({cid:r.CampaignId,date:r.Date,goal})));
-      const prior=old?.goalIds?.join(',')===goalIds.join(',')?(old.convMissing||[]):[];
+      const prior=sameGoals?(old?.convMissing||[]):[];
       convMissing=[...prior.filter(r=>r.date<cfrom&&r.date>=addDays(today,-400)),...missing];
-      conv=mergeDaily(conv,convRows(raw),400,today,cfrom);
-      convFrom=convFrom&&convTo>=addDays(cfrom,-1)&&convFrom<cfrom?[convFrom,addDays(today,-400)].sort().at(-1):cfrom;
-      convTo=today;mAt=new Date().toISOString();
+      conv=mergeDaily(sameGoals?conv:[],convRows(raw),400,today,cfrom);
+      convFrom=sameGoals&&convFrom&&convTo>=addDays(cfrom,-1)&&convFrom<cfrom?[convFrom,addDays(today,-400)].sort().at(-1):cfrom;
+      convTo=today;mAt=new Date().toISOString();measuredGoalIds=goalIds;
     } catch(e){mErr=e.message||String(e);}
-  } else {conv=[];convFrom=null;convTo=null;mAt=null;}
-  await publishCore({conv,mErr,mAt,convFrom,convTo,goalIds,convMissing});
+  } else {mErr='Нет выбранных целей или активных кампаний.';}
+  await publishCore({conv,mErr,mAt,convFrom,convTo,goalIds:measuredGoalIds,convMissing});
+  // Доходы не зависят от загрузки подробных отчетов. Не пишем в неполную базу.
+  let incomeAt=old?.incomeAt||null,incomeError='';
+  const sendIncome=async (ads, linkNew=false)=>{
+    if(s.direct?.sandbox)return;
+    try {
+      assertCurrent();
+      if(app.store.mode==='firebase'&&['campaigns','reports','sales','w_books'].some(k=>!app.store.loaded?.[k])) throw Error('Ожидается загрузка общей базы.');
+      const links=linkNew?await autoLinkIncome(app,campaigns,ads,daily):app.ctx().settings.direct?.links||{};
+      assertCurrent();await pushToIncome(app,daily,links,from);
+      incomeAt=new Date().toISOString();incomeError='';
+    } catch(e){incomeError=e.message||String(e);}
+  };
+  await sendIncome(previousMain.ads||[]);
+  const detailDue=forceDetails||old?.spendTo!==today||campaigns.some(c=>!previousMain.campaigns?.some(p=>p.id===c.id))||!old?.detailsAt||Date.now()-Date.parse(old.detailsAt)>=60*60000||!sameGoals||!!old?.detailsError;
+  if(!detailDue){
+    await publishCore({conv,mErr,mAt,convFrom,convTo,goalIds:measuredGoalIds,convMissing,incomeAt,incomeError,detailsPending:false,detailsError:old?.detailsError||'',detailsAt:old.detailsAt,queryGoalsReady:!mErr&&!!old.queryGoalsReady,keywordGoalsReady:!mErr&&!!old.keywordGoalsReady,adGoalsAt:old.adGoalsAt||null});
+    return;
+  }
   let groups = [], keywords = [], ads = [], detailsError='';
   try { if (cids.length) {
     onStep('Группы и фразы…');
@@ -220,19 +238,12 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     m.counterId !== current.direct?.metrika?.counterId) {
     throw new Error('Настройки подключения изменились во время загрузки. Обновите данные ещё раз.');
   }
-  let incomeAt = old?.incomeAt || null, incomeError = '';
-  if (!s.direct?.sandbox) {
-    try {
-      const links = await autoLinkIncome(app, campaigns, ads, daily);
-      await pushToIncome(app, daily, links, from);
-      incomeAt = new Date().toISOString();
-    } catch (e) { incomeError = e.message || String(e); }
-  }
+  await sendIncome(ads,!detailsError);
   assertCurrent();
   const at = coreAt;
   await putSnap(app, [
     { id: 'main', at, sandbox: !!s.direct?.sandbox, campaigns, groups, keywords, ads },
-    { id: 'stats', at, daily, spendFrom, spendTo: today, detailsPending:false, detailsError, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, convMissing, keywordGoalsReady, queryGoalsReady, queryProtected, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
+    { id: 'stats', at, daily, spendFrom, spendTo: today, detailsPending:false, detailsError, detailsAt:new Date().toISOString(), adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds:measuredGoalIds, convMissing, keywordGoalsReady, queryGoalsReady, queryProtected, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
   ]);
 }
 
@@ -288,6 +299,8 @@ export async function pushToIncome(app, daily, links = app.ctx().settings.direct
       r.spend += x.cost; r.dailySpend[x.date] = x.cost; r.impressions += x.impr; r.clicks += x.clicks;
     }
     for (const r of Object.values(weeks)) {
+      if(replaceFrom&&r.start<replaceFrom)continue;
+      if(c.data.reports.some(x=>x.id===reportId(incomeId,r.start)&&x.src!=='direct'))continue;
       if (!r.spend && !r.impressions && !c.data.reports.some((x) => x.id === reportId(incomeId, r.start) && x.src === 'direct')) continue;
       items.push({ id: reportId(incomeId, r.start), campaignId: incomeId, start: r.start, end: r.end, spend: Math.round(r.spend * 100) / 100, impressions: r.impressions, clicks: r.clicks, dailySpend: r.dailySpend, src: 'direct' });
     }
@@ -380,8 +393,8 @@ function patchSnap(main, a, negatives) {
 
 // ---------- Метрика сама по себе (работает, даже пока Директ не подключён или отказывает) ----------
 // d_snap/mk: по дням за 8 недель, источники, детальные источники, устройства, страницы входа — за 30 дней
-export async function refreshMetrika(app) {
-  const s = app.ctx().settings, m = s.direct?.metrika;
+export async function refreshMetrika(app, {forceDetails=true}={}) {
+  const s = app.ctx().settings, m = s.direct?.metrika, user=app.store.user?.uid;
   if (isDemo()) { await putSnap(app, [demoMetrikaSnap(todayISO())]); return; }
   if (!m?.counterId || !s.directToken) return;
   const goals = (m.goals || []).map((g) => g.id).slice(0, 10);
@@ -397,10 +410,12 @@ export async function refreshMetrika(app) {
   const prior=snap(app,'mk')||{};
   const sameCounter=String(prior.counterId)===String(m.counterId);
   const base=sameCounter?prior:{};
-  const user=app.store.user?.uid;
   const check=()=>{const current=app.ctx().settings;if(user!==app.store.user?.uid||s.directToken!==current.directToken||m.counterId!==current.direct?.metrika?.counterId||JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[]))throw Error('Настройки Метрики изменились.');};
   check();
-  if(daily!==null) await putSnap(app,[{...base,id:'mk',at:new Date().toISOString(),counterId:m.counterId,goals,daily,errors:[]}]);
+  const at=daily!==null?new Date().toISOString():base.at||null;
+  const sameGoals=JSON.stringify((base.goals||[]).map(String).sort())===JSON.stringify(goals.map(String).sort());
+  if(daily!==null) await putSnap(app,[{...(sameGoals?base:{}),id:'mk',at,counterId:m.counterId,goals,daily,errors:[]}]);
+  if(!forceDetails && sameGoals && base.detailsAt && Date.now()-Date.parse(base.detailsAt)<60*60000 && daily!==null)return;
   const sources = await get('ym:s:lastTrafficSource', d30, 20);
   const engines = await get('ym:s:lastSourceEngine', d30, 30);
   const devices = await get('ym:s:deviceCategory', d30, 10);
@@ -414,8 +429,9 @@ export async function refreshMetrika(app) {
   let perm = null;
   try { perm = (await metrika(s, `management/v1/counter/${m.counterId}`, {})).counter?.permission || null; } catch { /* не важно */ }
   check();
-  const old = base;
-  await putSnap(app, [{ id: 'mk', at: daily!==null?new Date().toISOString():old.at||null, counterId: m.counterId, goals, perm: perm ?? old.perm ?? null, daily: daily ?? old.daily ?? [], sources: sources ?? old.sources ?? [], engines: engines ?? old.engines ?? [], devices: devices ?? old.devices ?? [], hours: hours ?? old.hours ?? [], pages: pages ?? old.pages ?? [], utm: utm ?? old.utm ?? [], litref: litref ?? old.litref ?? [], errors }]);
+  if(daily===null){await putSnap(app,[{...base,id:'mk',counterId:m.counterId,errors}]);return;}
+  const old = sameGoals?base:{};
+  await putSnap(app, [{ id: 'mk', at, detailsAt:errors.length?old.detailsAt||null:new Date().toISOString(), counterId: m.counterId, goals, perm: perm ?? old.perm ?? null, daily: daily ?? old.daily ?? [], sources: sources ?? old.sources ?? [], engines: engines ?? old.engines ?? [], devices: devices ?? old.devices ?? [], hours: hours ?? old.hours ?? [], pages: pages ?? old.pages ?? [], utm: utm ?? old.utm ?? [], litref: litref ?? old.litref ?? [], errors }]);
 }
 
 // Сайт автора: свой счётчик Метрики (тот же вход Яндекса). Цели сайта находятся по идентификаторам read, subscribe…
