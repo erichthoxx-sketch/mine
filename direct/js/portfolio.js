@@ -26,14 +26,22 @@ export function spendEvidence(stats = {}, from, to, { now = Date.now(), today } 
   if (today && stats.spendTo > today) return { ready: false, reason: 'Даты отчёта не согласованы.' };
   return { ready: true, reason: '' };
 }
-export function campaignGoalEvidence(stats = {}, camp = {}, metrika = {}, goal, from, to, today, { skip = null, now = Date.now() } = {}) {
-  return !!goal && !!metrika.counterId && Array.isArray(camp.counters) &&
-    camp.counters.map(String).includes(String(metrika.counterId)) &&
-    conversionEvidence(stats, today, { now, scoped:true }).ready &&
-    stats.goalIds?.map(String).includes(String(goal)) === true &&
-    !!stats.convFrom && stats.convFrom <= from && !!stats.convTo && stats.convTo >= to &&
-    !(stats.convMissing||[]).some(r=>String(r.cid)===String(camp.id)&&String(r.goal)===String(goal)&&r.date>=from&&r.date<=to) &&
-    !missingConversionsDuringSpend(stats.daily || [], from, to, skip, camp.id);
+// null means the requested goal and period are confirmed.
+export function campaignGoalIssue(stats = {}, camp = {}, metrika = {}, goal, from, to, today, { skip = null, now = Date.now() } = {}) {
+  if(!goal) return 'Цель не определена';
+  if(!metrika.counterId) return 'Счётчик Метрики не выбран';
+  if(!Array.isArray(camp.counters)) return 'API не вернул список счётчиков кампании';
+  if(!camp.counters.map(String).includes(String(metrika.counterId))) return 'Счётчик автора не привязан к кампании';
+  const ev=conversionEvidence(stats,today,{now,scoped:true});
+  if(!ev.ready) return ev.reason;
+  if(!stats.goalIds?.map(String).includes(String(goal))) return 'Цель отсутствует в отчёте';
+  if(!stats.convFrom||stats.convFrom>from||!stats.convTo||stats.convTo<to) return 'Нет отчёта за весь период';
+  if((stats.convMissing||[]).some(r=>String(r.cid)===String(camp.id)&&String(r.goal)===String(goal)&&r.date>=from&&r.date<=to)) return 'Яндекс вернул неполные значения этой цели';
+  if(missingConversionsDuringSpend(stats.daily||[],from,to,skip,camp.id)) return 'В периоде отмечен сбой учёта';
+  return null;
+}
+export function campaignGoalEvidence(stats = {}, camp = {}, metrika = {}, goal, from, to, today, opts={}) {
+  return campaignGoalIssue(stats,camp,metrika,goal,from,to,today,opts)===null;
 }
 export function portfolioSummary({ month, today, plan = {}, stats = {}, campaigns = [], metrika = {}, skip = null, now = Date.now() }) {
   if (!validMonth(month)) throw new Error('Некорректный месяц');

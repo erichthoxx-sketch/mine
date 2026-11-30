@@ -61,7 +61,7 @@ export function diagHtml(a, camp) {
   const decision=decisionsOf(a,M).items.find(x=>String(x.cid)===String(camp.id));
   const summary=decision?`<p class="small"><b>${esc(decision.title)}</b> · ${esc(decision.reason)}</p>`:'';
   const button = `<div class="row" style="margin-bottom:10px"><button class="primary" data-act="dg.recommend" data-cid="${camp.id}">Предложить изменения</button></div>`;
-  if (row && !row.convReady) return summary + button + '<p class="muted">Для диагноза нужен свежий отчёт по целям кампании. Расход и клики показаны в карточке выше.</p>';
+  if (row && !row.convReady) {const v=row.visible;const t=v?.d30||v?.historical; return (t?`<p class="small">${esc(t.from)} — ${esc(t.to)} · расход <b>${rub(t.cost,0)}</b> · ${num(t.impr)} показов · ${num(t.clicks)} кликов · CTR ${t.ctr!=null?pc(t.ctr):'—'} · CPC ${t.cpc!=null?rub(t.cpc,2):'—'}</p>`:'')+`<p class="small muted">Библиотеки: ${v?.lib.count!=null?num(v.lib.count):esc(v?.lib.issue||'нет отчёта')}. Покупки: ${v?.buy.count!=null?num(v.buy.count):esc(v?.buy.issue||'нет отчёта')}.</p>`+button;}
   const D = diagOf(a, camp, row);
   if (!D) return '<p class="muted">Нет данных по кампании.</p>';
   const u = D.unit;

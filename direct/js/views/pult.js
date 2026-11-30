@@ -30,6 +30,7 @@ import { portfolioCard } from './portfolio.js';
 import { decisionCard, decisionsOf } from './decisions.js';
 import { decisionAllowsReview, goalKind } from '../decisions.js';
 import { convTotal } from '../dcalc.js';
+import {visibleMetrics} from '../visible-metrics.js';
 import { logOf } from '../demo.js';
 
 const TONE = { good: 'up', bad: 'down', warn: 'warnc', even: '', wait: 'muted', muted: 'muted' };
@@ -64,7 +65,7 @@ export function pultModel(a) {
     const wb = book ? (c.data.w_books || []).find((x) => x.id === book.id) : null, sbk = book && !demo.on ? siteBooks(a).find((x) => String(x.title || '').toLowerCase() === String(book.title || '').toLowerCase()) : null;
     const subStart = wb?.subStart || sbk?.startDate || '';
     const stage = campaignStage(camp, { econ, st, goals, conv, today: t, subStart, perSale, skip, convVerified: verified, wk: wk0 });
-    return { camp, goals, book, st, econ, perSale, stage, subStart, convReady: verified && econ.usable, pay: campaignPayback(camp, { daily, conv, today: t, goals, perSale, libValue: econ.libValue, skip, convVerified: lifetimeVerified }), wk: wk0, lev: campaignLevers(camp, st, { ...econ, libValue: null }, wk0, { ads, daily, today: t }), alerts: campaignAlerts(camp, st, econ, { daily, conv, today: t, goals }) };
+    return { camp, goals, book, st, econ, perSale, stage, subStart, visible: demo.on ? null : visibleMetrics({stats,camp,metrika:m,goals,today:t,skip}), convReady: verified && econ.usable, pay: campaignPayback(camp, { daily, conv, today: t, goals, perSale, libValue: econ.libValue, skip, convVerified: lifetimeVerified }), wk: wk0, lev: campaignLevers(camp, st, { ...econ, libValue: null }, wk0, { ads, daily, today: t }), alerts: campaignAlerts(camp, st, econ, { daily, conv, today: t, goals }) };
   }).sort((x, y) => (ORDER[x.st.key] ?? 9) - (ORDER[y.st.key] ?? 9));
   return { c, main, stats, m, rows, conversionEvidence: ev };
 }
@@ -105,23 +106,26 @@ export function readyGoalActs(a) {
   return acts0.filter(x=>{const r=rows.find(y=>y.camp.id===x.campaign), goal=r?.goals.buy[0]; return r?.stage?.key==='switch' && goalKind(r)==='lib' && decisionAllowsReview(D,r,log,M.c.today) && !paired.has(String(x.campaign)) && goal && campaignGoalEvidence(M.stats,r.camp,M.m,goal,from,to,M.c.today,{skip}) && spendEvidence(M.stats,from,to,{today:M.c.today}).ready && convTotal(M.stats.conv||[],from,to,r.camp.id,[goal],skip)>=NEED_BUYS;});
 }
 function card(r, decision = null) {
-  const { camp, book, st, econ: e, wk, lev, pay } = r;
+  const { camp, book, st, econ: e, wk, lev, pay, visible:v } = r;
+  const period=x=>x ? x.from.slice(8)+'.'+x.from.slice(5,7)+'–'+x.to.slice(8)+'.'+x.to.slice(5,7) : '';
+  const targetSub=x=>x?.count!=null ? period(x)+(x.cpa!=null?' · '+money(x.cpa)+' за цель':'') : esc(x?.issue || 'нет отчёта');
   const tile = (k, v, s = '') => `<div><div class="k">${k}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
   return `<div class="card pult-c"><div class="row between"><a href="#" data-act="go" data-to="/c/${camp.id}"><h2 style="margin:0">${esc(book?.title ? `«${book.title}»` : camp.name)}</h2></a><span class="small ${TONE[st.tone]}">● ${esc(st.text)}</span></div>
     ${book?.title ? `<div class="small muted">${esc(camp.name)}</div>` : ''}
     ${goalKind(r)==='buy' ? '<p class="small muted">Стратегия: покупка</p>' : goalKind(r)==='lib' ? '<p class="small muted">Стратегия: библиотека</p>' : '<p class="small muted">Цель стратегии не подтверждена</p>'}
     ${!decision ? diagStrip(window.__app, r) : ''}
     <div class="tiles d-tiles">
-      ${tile('Сегодня', money(e.today.cost), `за 7 дней ${money(e.d7.cost)}`)}
-      ${wk ? tile('Неделя', `${money(wk.spent)}`, `из ${money(wk.limit)}`) : tile('30 дней', money(e.d30.cost), `кликов ${num(e.d30.clicks)}`)}
-      ${tile('В библиотеку', e.lib30 == null ? '—' : num(e.lib30), e.cpaLib != null ? `по ${money(e.cpaLib)}${goalKind(r)==='lib' && e.target ? ` · цель ${money(e.target)} без НДС` : ''}` : 'за 30 дней')}
-      ${tile('Покупки', e.buy30 == null ? '—' : num(e.buy30), e.cpaBuy != null ? `по ${money(e.cpaBuy)}${goalKind(r)==='buy' && e.target ? ` · цель ${money(e.target)} без НДС` : ''}` : 'за 30 дней')}
+      ${tile('Сегодня', money(v?v.today?.cost:e.today.cost), v&&!v.today?'нет свежего отчёта':`за 7 дней ${money(v?v.d7?.cost:e.d7.cost)}`)}
+      ${wk ? tile('Неделя', money(v?v.week?.cost:wk.spent), `из ${money(wk.limit)}`) : tile('30 дней', money(v?v.d30?.cost:e.d30.cost), `кликов ${num(v?v.d30?.clicks:e.d30.clicks)}`)}
+      ${v ? tile('В библиотеку',num(v.lib.count),targetSub(v.lib)) : tile('В библиотеку',num(e.lib30),e.cpaLib!=null?'по '+money(e.cpaLib):'за 30 дней')}
+      ${v ? tile('Покупки',num(v.buy.count),targetSub(v.buy)) : tile('Покупки',num(e.buy30),e.cpaBuy!=null?'по '+money(e.cpaBuy):'за 30 дней')}
     </div>
-    ${wk ? `<div class="progress ${wk.share >= 0.9 ? 'warn' : ''}"><i style="width:${Math.min(100, wk.share * 100).toFixed(1)}%"></i></div>` : ''}
-    <p class="small ${TONE[e.verdict.kind]}" style="margin:10px 0 0">${esc(e.verdict.text.charAt(0).toUpperCase() + e.verdict.text.slice(1))}${e.revenue != null && e.buy30 ? ` · расчет роялти по событиям покупки ≈ ${money(e.revenue)} (не подтвержденные продажи книги)` : ''}</p>
+    ${wk && (!v||v.week) ? `<div class="progress ${wk.share >= 0.9 ? 'warn' : ''}"><i style="width:${Math.min(100, wk.share * 100).toFixed(1)}%"></i></div>` : ''}
+    ${v&&(v.d30||v.historical)?(()=>{const t=v.d30||v.historical;return `<p class="small muted">${period(t)} · расход ${money(t.cost)} · показов ${num(t.impr)} · кликов ${num(t.clicks)} · CTR ${t.ctr!=null?num(t.ctr*100,1)+' %':'—'} · клик ${t.cpc!=null?rub(t.cpc,2):'—'}</p>`;})():''}
+    <p class="small ${TONE[e.verdict.kind]}" style="margin:10px 0 0">${esc(v&&!r.convReady?'Окупаемость не рассчитана: не все показатели подтверждены.':e.verdict.text.charAt(0).toUpperCase() + e.verdict.text.slice(1))}${e.revenue != null && e.buy30 ? ` · расчет роялти по событиям покупки ≈ ${money(e.revenue)} (не подтвержденные продажи книги)` : ''}</p>
     ${e.libValue != null && r.perSale ? `<p class="small muted" style="margin:4px 0 0">≈ ${money(e.libValue)} за добавление — это оценка, а не деньги этой кампании: среднее роялти по книге × ${Math.round(e.libShare * 100)} % купивших в течение 30 дней после добавления. Учтены читательницы, пришедшие на эту книгу из кампании. Цель покупки может относиться и к другой книге автора.</p>` : ''}
     ${pay && pay.total != null ? `<p class="small" style="margin:6px 0 0"><b>С начала (${pay.days} дн.):</b> потрачено ${money(pay.cost)} · расчетный эквивалент роялти ${money(pay.back || 0)} → <span class="muted">события покупки любой книги: на 1 ₽ ≈ ${pay.ret.toFixed(2).replace('.', ',')} ₽ (оценка по средней цене продажи, не прибыль)</span></p>` : ''}
-    ${decision ? `<p class="small muted" style="margin:8px 0">${esc(decision.title)}</p>` : r.stage ? stageHtml(r) : ''}
+    ${decision ? '' : r.stage ? stageHtml(r) : ''}
     ${!decision && lev?.forecast ? `<p class="small muted" style="margin:4px 0 0">При таком темпе за неделю: ≈ ${num(Math.round(lev.forecast.lib))} добавлений за ${money(lev.forecast.cost)}${lev.forecast.royalty != null ? ` → ожидаемое роялти ≈ ${money(lev.forecast.royalty)}` : ''}</p>` : ''}
     ${!decision && lev?.levers.length ? `<div class="pult-lev"><div class="small muted" style="margin:12px 0 2px">Как заработать больше</div>${more('lev-' + camp.id, lev.levers.map((x, i) => `<div class="item"><b>${i + 1}. ${esc(x.title)}</b><div class="small muted">${esc(x.how)}</div></div>`), 2)}</div>` : ''}
     <div class="row dl-row"><button class="dl" data-act="go" data-to="/c/${camp.id}">Открыть кампанию</button>${book?.id ? `<button class="dl" data-act="go" data-to="/book/${esc(book.id)}">Книга</button>` : ''}</div></div>`;
@@ -133,13 +137,13 @@ function syncStatus(a, M) {
   const time = (iso) => iso ? new Date(iso).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'ожидает загрузки';
   const lastSale = sales.reduce((last, row) => row.date > last ? row.date : last, '');
   const lines = [
-    ['Расход', d.lastError ? d.lastError.text : time(stats.at)],
+    ['Расход', (d.lastError ? d.lastError.text+' · ' : '') + time(stats.at) + (stats.spendTo?' · по '+stats.spendTo:'')],
     ['Цели рекламы', M.conversionEvidence.ready ? time(stats.mAt) : M.conversionEvidence.reason],
     ['Метрика автора', d.metrikaError || mk?.errors?.[0] || time(mk?.at)],
     ['Передача в «Доходы»', stats.incomeError || (d.sandbox ? 'Песочница' : time(stats.incomeAt))],
     ['Продажи из «Доходов»', lastSale ? 'последняя дата продаж ' + lastSale.split('-').reverse().join('.') : 'нет загруженных продаж'],
   ];
-  return `<details class="card"><summary>Синхронизация данных${a.ui.busy ? ' · обновляется' : ''}</summary><div class="list">${lines.map(([name, value]) => `<div class="item"><b>${esc(name)}</b><div class="small muted">${esc(value)}</div></div>`).join('')}</div></details>`;
+  return `<details class="card"${!M.conversionEvidence.ready&&!a.ui.busy?' open':''}><summary>Синхронизация данных${a.ui.busy ? ' · обновляется' : ''}</summary><div class="list">${lines.map(([name, value]) => `<div class="item"><b>${esc(name)}</b><div class="small muted">${esc(value)}</div></div>`).join('')}</div></details>`;
 }
 
 export function pultView(a) {
