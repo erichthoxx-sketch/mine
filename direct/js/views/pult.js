@@ -27,6 +27,9 @@ import { changes } from '../../../js/ui.js';
 import { conversionEvidence } from '../evidence.js';
 import { spendEvidence, campaignGoalEvidence } from '../portfolio.js';
 import { portfolioCard } from './portfolio.js';
+import { decisionCard, decisionsOf } from './decisions.js';
+import { observationUntil } from '../decisions.js';
+import { logOf } from '../demo.js';
 
 const TONE = { good: 'up', bad: 'down', warn: 'warnc', even: '', wait: 'muted', muted: 'muted' };
 const ORDER = { idle: 0, rejected: 0, capped: 1, on: 2, soon: 3, moderation: 4, stopped: 5, draft: 6, ended: 7, archived: 8 };
@@ -96,8 +99,8 @@ export function readyGoalActs(a) {
   if (demo.on) return [];
   let acts0 = []; try { acts0 = resolvedLaunches(a).map((L) => goalSwitch(L.plan)).filter(Boolean); } catch { return []; }
   if (!acts0.length) return [];
-  const rows = pultModel(a).rows;
-  return acts0.filter((x) => { const r = rows.find((y) => y.camp.id === x.campaign); return r?.stage?.key === 'switch' && r.stage.buy7 >= NEED_BUYS; });
+  const M = pultModel(a), rows = M.rows, D = decisionsOf(a,M), paired = new Set(D.parallel.flatMap(g=>g.campaigns.map(x=>String(x.cid))));
+  return acts0.filter((x) => { const r = rows.find((y) => y.camp.id === x.campaign); const until=r&&observationUntil(r,logOf(a)||[],M.c.today); return r?.stage?.key === 'switch' && r.stage.buy7 >= NEED_BUYS && until && until<=M.c.today && !paired.has(String(x.campaign)) && D.portfolio.evidence.ready && !D.items.some(i=>i.priority===0&&(i.cid==null||String(i.cid)===String(x.campaign))); });
 }
 function card(r) {
   const { camp, book, st, econ: e, wk, lev, pay } = r;
@@ -143,7 +146,7 @@ export function pultView(a) {
   // требует внимания: состояние кампаний, цена цели, площадки-сливы, потом общие подсказки (минус-слова, фразы без покупок, выгорание…)
   const alerts = M.rows.flatMap((r) => r.alerts).map((x) => `<div class="item"><b class="${TONE[x.tone]}">${esc(x.title)}</b><div class="small muted">${esc(x.how)}</div></div>`);
   const flags = qualityAlerts(placementRows(stats.placementErr || !M.conversionEvidence.ready ? [] : stats.placements || [], main.campaigns || []), { maxItems: 3 })
-    .map((x) => `<div class="item"><b>Площадка ${esc(x.place)}: отказы ${Math.round(x.bounce)} %</b><div class="small muted">${num(x.clicks)} кликов, ${rub(x.cost, 0)} за 30 дней. Если по ней нет добавлений — исключите её в кабинете Директа: настройки кампании → «Запрещённые площадки».</div></div>`);
+    .map((x) => `<div class="item"><b>Площадка ${esc(x.place)}: отказы ${Math.round(x.bounce)} %</b><div class="small muted">${num(x.clicks)} кликов, ${rub(x.cost, 0)} за 30 дней. Высокие отказы сами по себе не доказывают неэффективность. Проверьте полные цели в разделе предложений кампании.</div></div>`);
   // «Требует внимания» — только то, где нужно действие; удачные фразы — не тревога
   // метка «Мой Литнет»: за 2 дня до конца срока (меняется одной кнопкой в Мастерской → Сайт — сразу и на сайте, и в Директе)
   const lt = litTagInfo(c.settings, c.today);
@@ -157,6 +160,7 @@ export function pultView(a) {
     html: `${!M.m?.counterId ? `<div class="alert">Подключите Метрику автора (⚙ Настройки) — без неё не видно добавлений в библиотеку и покупок, а значит, и окупаемости.</div>` : ''}
     ${portfolioCard(a)}
     ${!demo.on ? syncStatus(a, M) : ''}
+    ${decisionCard(a, M)}
     ${todayCard(a, M, tasks, wkOpen)}
     ${live.map(card).join('') || '<div class="card"><p class="muted">Сейчас нет идущих кампаний.</p></div>'}
     ${rest.length ? `<div class="card"><h2>Остальные кампании</h2><div class="list">${rest.map((r) => `<a class="item" href="#" data-act="go" data-to="/c/${r.camp.id}"><div class="row between"><b>${esc(r.camp.name)}</b><span class="small muted">${esc(r.st.text)}</span></div>${r.econ.d30.cost ? `<div class="small muted">за 30 дней ${money(r.econ.d30.cost)}${r.econ.lib30 ? ` · в библиотеку ${num(r.econ.lib30)}` : ''}</div>` : ''}</a>`).join('')}</div></div>` : ''}
@@ -174,14 +178,14 @@ function todayCard(a, M, tasks, wkOpen) {
   const keys = q.map((x) => { const t = String(x.text || ''), i = t.indexOf(': '); return (i > 0 ? t.slice(i + 2) : t).slice(0, 40); }).filter((k) => k.length >= 12);
   const starterQ = q.some((x) => /базовые минус-слова/i.test(x.text || ''));
   tasks = tasks.filter((h) => { const t = plain(h); return !keys.some((k) => t.includes(k)) && !(starterQ && /нет стартовых минус-слов/i.test(t)); });
-  const steps = M.rows.filter((r) => r.stage?.next && !['draft', 'ended', 'stopped'].includes(r.st.key)).map((r) => {
+  const steps = M.rows.filter((r) => r.stage?.next && !['draft', 'ended', 'stopped'].includes(r.st.key) && (demo.on || M.c.settings.direct?.sandbox)).map((r) => {
     const act = r.stage.next.act === 'goal' ? ready.find((x) => x.campaign === r.camp.id) : null;
     return `<div class="item"><div class="row between" style="gap:12px;align-items:flex-start"><div style="min-width:0"><span class="small muted">${esc(r.book?.title ? `«${r.book.title}»` : r.camp.name)} · ${esc(r.stage.title.toLowerCase())}</span><div><b>${esc(r.stage.next.what)}</b></div><div class="small muted">${esc(r.stage.next.why)}</div></div>${act ? actBtn(act, 'Сменить цель', 'primary') : ''}</div></div>`;
   });
   const week = wkOpen ? [`<div class="item"><div class="row between" style="gap:12px"><div><b>Разобрать неделю</b><div class="small muted">Итог против прошлой недели, воронка, объявления, запросы, площадки — и что поменять</div></div><button class="small-btn" data-act="go" data-to="/week">Открыть</button></div></div>`] : [];
   const n = week.length + steps.length + tasks.length + q.length;
   const sec = (t) => `<div class="mk-sub">${t}</div>`;
-  return `<div class="card" id="pq"><div class="row between"><h2 style="margin:0">Что сделать сегодня</h2><span class="small muted">${n ? num(n) : 'всё спокойно'}</span></div>
+  return `<div class="card" id="pq"><div class="row between"><h2 style="margin:0">Задачи и предложения</h2><span class="small muted">${n ? num(n) : 'всё спокойно'}</span></div>
     ${!n ? '<p class="small muted" style="margin:8px 0 0">Ничего срочного. Приложение само проверяет кампании при каждом обновлении — раз в 15 минут, пока открыто.</p>' : ''}
     ${week.length || steps.length ? sec('Шаги кампаний') + `<div class="list">${[...week, ...steps].join('')}</div>` : ''}
     ${tasks.length ? sec('Требует внимания') + `<div class="list">${more('pult-todo', tasks, 4)}</div>` : ''}
