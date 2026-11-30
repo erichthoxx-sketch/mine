@@ -107,18 +107,18 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
   await publishCore({conv,mErr,mAt,convFrom,convTo,goalIds:measuredGoalIds,convMissing});
   // Доходы не зависят от загрузки подробных отчетов. Не пишем в неполную базу.
   let incomeAt=old?.incomeAt||null,incomeError='';
-  const sendIncome=async ads=>{
+  const sendIncome=async (ads, linkNew=false)=>{
     if(s.direct?.sandbox)return;
     try {
       assertCurrent();
       if(app.store.mode==='firebase'&&['campaigns','reports','sales','w_books'].some(k=>!app.store.loaded?.[k])) throw Error('Ожидается загрузка общей базы.');
-      const links=await autoLinkIncome(app,campaigns,ads,daily);
+      const links=linkNew?await autoLinkIncome(app,campaigns,ads,daily):app.ctx().settings.direct?.links||{};
       assertCurrent();await pushToIncome(app,daily,links,from);
       incomeAt=new Date().toISOString();incomeError='';
     } catch(e){incomeError=e.message||String(e);}
   };
   await sendIncome(previousMain.ads||[]);
-  const detailDue=forceDetails||!old?.detailsAt||Date.now()-Date.parse(old.detailsAt)>=60*60000||!sameGoals||!!old?.detailsError;
+  const detailDue=forceDetails||old?.spendTo!==today||campaigns.some(c=>!previousMain.campaigns?.some(p=>p.id===c.id))||!old?.detailsAt||Date.now()-Date.parse(old.detailsAt)>=60*60000||!sameGoals||!!old?.detailsError;
   if(!detailDue){
     await publishCore({conv,mErr,mAt,convFrom,convTo,goalIds:measuredGoalIds,convMissing,incomeAt,incomeError,detailsPending:false,detailsError:old?.detailsError||'',detailsAt:old.detailsAt,queryGoalsReady:!mErr&&!!old.queryGoalsReady,keywordGoalsReady:!mErr&&!!old.keywordGoalsReady,adGoalsAt:old.adGoalsAt||null});
     return;
@@ -238,7 +238,7 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
     m.counterId !== current.direct?.metrika?.counterId) {
     throw new Error('Настройки подключения изменились во время загрузки. Обновите данные ещё раз.');
   }
-  await sendIncome(ads);
+  await sendIncome(ads,!detailsError);
   assertCurrent();
   const at = coreAt;
   await putSnap(app, [
@@ -414,7 +414,7 @@ export async function refreshMetrika(app, {forceDetails=true}={}) {
   check();
   const at=daily!==null?new Date().toISOString():base.at||null;
   const sameGoals=JSON.stringify((base.goals||[]).map(String).sort())===JSON.stringify(goals.map(String).sort());
-  if(daily!==null) await putSnap(app,[{...base,id:'mk',at,counterId:m.counterId,goals,daily,errors:[]}]);
+  if(daily!==null) await putSnap(app,[{...(sameGoals?base:{}),id:'mk',at,counterId:m.counterId,goals,daily,errors:[]}]);
   if(!forceDetails && sameGoals && base.detailsAt && Date.now()-Date.parse(base.detailsAt)<60*60000 && daily!==null)return;
   const sources = await get('ym:s:lastTrafficSource', d30, 20);
   const engines = await get('ym:s:lastSourceEngine', d30, 30);
@@ -429,6 +429,7 @@ export async function refreshMetrika(app, {forceDetails=true}={}) {
   let perm = null;
   try { perm = (await metrika(s, `management/v1/counter/${m.counterId}`, {})).counter?.permission || null; } catch { /* не важно */ }
   check();
+  if(daily===null){await putSnap(app,[{...base,id:'mk',counterId:m.counterId,errors}]);return;}
   const old = sameGoals?base:{};
   await putSnap(app, [{ id: 'mk', at, detailsAt:errors.length?old.detailsAt||null:new Date().toISOString(), counterId: m.counterId, goals, perm: perm ?? old.perm ?? null, daily: daily ?? old.daily ?? [], sources: sources ?? old.sources ?? [], engines: engines ?? old.engines ?? [], devices: devices ?? old.devices ?? [], hours: hours ?? old.hours ?? [], pages: pages ?? old.pages ?? [], utm: utm ?? old.utm ?? [], litref: litref ?? old.litref ?? [], errors }]);
 }
