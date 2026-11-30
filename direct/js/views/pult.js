@@ -139,7 +139,7 @@ function syncStatus(a, M) {
   const lastSale = sales.reduce((last, row) => row.date > last ? row.date : last, '');
   const lines = [
     ['Расход', (d.lastError ? d.lastError.text+' · ' : '') + time(stats.at) + (stats.spendTo?' · по '+stats.spendTo:'')],
-    ['Цели рекламы', M.conversionEvidence.ready ? time(stats.mAt) : M.conversionEvidence.reason],
+    ['Цели рекламы', time(stats.mAt)+(stats.convTo?' · по '+stats.convTo:'')+(M.conversionEvidence.ready?'':' · '+M.conversionEvidence.reason)],
     ['Метрика автора', d.metrikaError || mk?.errors?.[0] || time(mk?.at)],
     ['Передача в «Доходы»', stats.incomeError || (d.sandbox ? 'Песочница' : time(stats.incomeAt))],
     ['Продажи из «Доходов»', lastSale ? 'последняя дата продаж ' + lastSale.split('-').reverse().join('.') : 'нет загруженных продаж'],
