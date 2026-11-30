@@ -17,7 +17,7 @@ const VERD = { cut: ['утечка', 'down'], boost: ['работает лучш
 // диагноз кампании по её строке Пульта (там уже книга, цели, ценность добавления)
 export function diagOf(a, camp, row = null) {
   const r = row || pultModel(a).rows.find((x) => x.camp.id === camp.id);
-  if (!r) return null;
+  if (!r || !r.convReady) return null;
   const stats = a.snap('stats') || {}, main = a.snap('main') || {}, c = a.ctx();
   return diagnose({
     camp, daily: stats.daily || [], conv: r.convReady ? stats.conv || [] : [], adDaily: r.convReady ? stats.adDaily || [] : [], ads: main.ads || [],
@@ -61,12 +61,12 @@ export function diagHtml(a, camp) {
   const D = diagOf(a, camp, row);
   if (!D) return '<p class="muted">Нет данных по кампании.</p>';
   const u = D.unit;
-  const head = `<div class="dg-head"><div class="dg-score dg-${D.grade}">${D.score ?? '…'}</div><div><div class="dg-grade">${esc(D.gradeText)} ${q('score')}</div>
+  const head = `<div class="dg-head"><div class="dg-score dg-${D.grade}">${D.score ?? '…'}</div><div><div class="dg-grade">${esc(D.gradeText)} ${q('score')}</div><div class="small muted">${D.financialStatus === 'unknown' ? 'Окупаемость не подтверждена' : 'Экономика добавлений — расчетная, не фактическая прибыль'}</div>
     ${D.why.length ? D.why.map((x) => `<p class="small" style="margin:2px 0 0">${esc(x)}</p>`).join('') : `<p class="small muted" style="margin:2px 0 0">${esc(D.neck.text)}</p>`}</div></div>`;
   const econ = D.enough ? `<h3>Экономика одного добавления</h3>
     <div class="tiles dg-econ"><div><div class="k">Стоит ${q('cpaLib')}</div><div class="v">${rub(u.cpa, 0)}</div><div class="s">${num(u.lib)} добавл. за 30 дней</div></div>
-      <div><div class="k">Приносит ${q('libValue')}</div><div class="v">${u.libValue != null ? '≈ ' + rub(u.libValue, 0) : '—'}</div><div class="s">${u.libValue != null ? 'роялти × доля, кто потом покупает' : 'нужна Метрика автора и продажи'}</div></div>
-      <div><div class="k">${u.margin == null ? 'Покупок с рекламы' : (u.margin >= 1 ? 'Запас' : 'Перерасход') + ' ' + q('margin')}</div><div class="v ${u.margin == null ? '' : u.margin >= 1 ? 'up' : 'down'}">${u.margin == null ? num(u.buy) : pc(Math.abs(u.margin - 1))}</div><div class="s">${u.margin == null ? 'за 30 дней' : u.margin >= 1 ? 'добавление окупается' : 'каждое добавление в минусе'}</div></div></div>
+      <div><div class="k">Расчетная ценность ${q('libValue')}</div><div class="v">${u.libValue != null ? '≈ ' + rub(u.libValue, 0) : '—'}</div><div class="s">${u.libValue != null ? 'роялти × доля, кто потом покупает' : 'нужна Метрика автора и продажи'}</div></div>
+      <div><div class="k">${u.margin == null ? 'Покупок с рекламы' : (u.margin >= 1 ? 'Запас' : 'Перерасход') + ' ' + q('margin')}</div><div class="v ${u.margin == null ? '' : u.margin >= 1 ? 'up' : 'down'}">${u.margin == null ? num(u.buy) : pc(Math.abs(u.margin - 1))}</div><div class="s">${u.margin == null ? 'за 30 дней' : u.margin >= 1 ? 'расчетная ценность выше цены' : 'расчетная ценность ниже цены'}</div></div></div>
     ${u.maxCpc != null ? `<p class="small" style="margin:8px 0 0">Точка безубыточности ${q('breakeven')}: при нынешней доле добавлений клик может стоить до <b>${rub(u.maxCpc, 1)}</b> (сейчас ${rub(u.cpc, 1)}); при нынешней цене клика из 100 кликов должны добавлять <b>${pc(u.needCr)}</b> (сейчас ${pc(u.cr)}).</p>` : ''}` : '';
   const funnel = `<h3>Воронка: неделя против трёх до неё ${q('funnel')}</h3><div class="dg-funnel">${D.funnel.map((x) => `<div class="dg-fs"><div class="small muted">${x.label}</div><b>${x.fmt(x.now)}</b><div class="small ${x.tone === 'bad' ? 'down' : x.tone === 'good' ? 'up' : 'muted'}">${x.d == null ? 'не с чем сравнить' : `${sign(x.d)} · было ${x.fmt(x.was)}`}</div></div>`).join('')}</div>`;
   const neck = `<div class="dg-neck dg-${D.neck.k}"><div class="small muted">Узкое место ${q('neck')}</div><b>${esc(D.neck.title)}</b><p class="small" style="margin:4px 0 0">${esc(D.neck.text)}</p><p class="small" style="margin:6px 0 0"><b>Что сделать:</b> ${esc(D.neck.fix)}</p></div>`;
@@ -91,7 +91,7 @@ function duelHtml(T) {
 // шпаргалка: в каком порядке читать диагноз (для быстрого обучения)
 const GUIDE = [
   ['Оценка', 'Общая картина за 30 дней. Не реагируйте на один день — смотрите, куда она движется от недели к неделе.'],
-  ['Экономика', 'Главный вопрос: добавление стоит меньше, чем приносит? Если да — кампания в плюсе, даже когда покупок пока мало. Если нет — смотрите точку безубыточности: какой должна быть цена клика или доля добавлений.'],
+  ['Экономика', 'Главный вопрос: добавление стоит меньше, чем приносит? Если да — расчетная экономика добавления положительна, но прибыль кампании еще не подтверждена. Если нет — смотрите точку безубыточности: какой должна быть цена клика или доля добавлений.'],
   ['Воронка и узкое место', 'Где именно просело: реже кликают (объявления), реже добавляют (страница книги), дороже клик (конкуренция). Чините одно узкое место за раз и ждите неделю.'],
   ['График', 'Помогло ли изменение: риски — ваши правки. Первые 5–7 дней после правки стратегия переучивается, цена скачет — это нормально.'],
   ['Разрезы', 'Куда утекают деньги: площадки и объявления можно отключить здесь, ставки по полу, возрасту и устройствам — в кабинете Директа.'],

@@ -21,7 +21,7 @@ export function segRows(raw = []) {
     return {
       cid: r.CampaignId, net: r.AdNetworkType === 'AD_NETWORK' ? 'n' : 's', dev: r.Device || 'UNKNOWN', gen: r.Gender || 'UNKNOWN', age: r.Age || 'UNKNOWN',
       impr: +r.Impressions || 0, clicks: +r.Clicks || 0, cost: Math.round((+r.Cost || 0) * 100) / 100,
-      ...(cols.length ? { goals: Object.fromEntries(cols.map((k) => [k.split('_')[1], +r[k] || 0]).filter(([, v]) => v > 0)) } : {}),
+      ...(cols.length ? { goals: Object.fromEntries(cols.filter((k) => r[k] != null && String(r[k]).trim() !== '' && Number.isFinite(Number(r[k])) && Number(r[k]) >= 0).map((k) => [k.split('_')[1], Number(r[k])])) } : {}),
     };
   });
 }
@@ -117,16 +117,18 @@ export function diagnose({ camp, daily = [], conv = [], adDaily = [], ads = [], 
     return { ...x, d, tone: bad ? 'bad' : good ? 'good' : '' };
   });
   // разрезы
-  const sg = segments.filter((x) => x.cid === cid);
+  const sg0 = segments.filter((x) => x.cid === cid);
+  const sg = libIds.length && sg0.every((x) => Object.hasOwn(x.goals || {}, libIds[0]) && Number.isFinite(x.goals[libIds[0]])) ? sg0 : [];
   // объявления считаем, только если Директ отдал по ним цели (иначе «0 добавлений» — не правда, а пустота)
-  const ad30 = adDaily.filter((x) => x.cid === cid && x.date >= f30 && x.goalMeasured);
+  const adWindow = adDaily.filter((x) => x.cid === cid && x.date >= f30 && x.date <= today);
+  const ad30 = libIds.length && adWindow.every((x) => x.goalMeasured && Object.hasOwn(x.goals || {}, libIds[0]) && Number.isFinite(x.goals[libIds[0]])) ? adWindow : [];
   const groups = {
     net: breakdown((ad30.length ? sumBy(ad30, 'net', libIds) : sumBy(sg, 'net', libIds)).map((x) => ({ ...x, label: SEG_LABEL.net[x.k] || x.k }))),
     dev: breakdown(sumBy(sg, 'dev', libIds).map((x) => ({ ...x, label: SEG_LABEL.dev[x.k] || x.k }))),
     gen: breakdown(sumBy(sg, 'gen', libIds).map((x) => ({ ...x, label: SEG_LABEL.gen[x.k] || x.k }))),
     age: breakdown(sumBy(sg, 'age', libIds).map((x) => ({ ...x, label: SEG_LABEL.age[x.k] || x.k }))),
     ad: !ad30.length ? [] : breakdown(sumBy(ad30, 'aid', libIds).map((x) => { const a = ads.find((y) => String(y.id) === String(x.k)); return { ...x, label: a ? a.title || `Объявление ${x.k}` : `Объявление ${x.k}`, gid: a?.gid }; })),
-    place: breakdown(places.filter((x) => x.cid === cid && x.network === 'network').map((x) => ({ k: x.place, label: x.place, impr: x.impr, clicks: x.clicks, cost: x.cost, lib: x.conv || 0, bounce: x.bounce }))).slice(0, 12),
+    place: breakdown(places.filter((x) => x.cid === cid && x.network === 'network' && x.goalsMeasured === true).map((x) => ({ k: x.place, label: x.place, impr: x.impr, clicks: x.clicks, cost: x.cost, lib: x.conv || 0, bounce: x.bounce }))).slice(0, 12),
   };
   if (!sg.length) { delete groups.dev; delete groups.gen; delete groups.age; }
   const adAll = adDaily.filter((x) => x.cid === cid && x.date >= f30), campAds = ads.filter((a) => a.cid == null || a.cid === cid);
@@ -144,9 +146,9 @@ export function diagnose({ camp, daily = [], conv = [], adDaily = [], ads = [], 
   else if (unit.margin != null && unit.margin < 1) neck = { k: 'econ', title: 'Добавление дороже, чем приносит', text: `Добавление стоит ${rub(unit.cpa)}, а приносит в среднем ≈ ${rub(libValue)}.`, fix: unit.maxCpc != null ? `Чтобы выйти в плюс: либо клик не дороже ${rub(unit.maxCpc)} (сейчас ${rub(unit.cpc)}), либо из 100 кликов добавлять ${pct(unit.needCr)} (сейчас ${pct(unit.cr)}). Быстрее всего — убрать дорогие разрезы ниже.` : 'Убрать дорогие разрезы ниже.' };
   else if (Object.values(groups).flat().some((x) => x.verdict === 'cut')) {
     const lk = Object.entries(groups).flatMap(([g, l]) => l.filter((x) => x.verdict === 'cut').map((x) => ({ g, ...x }))).sort((a, b) => b.effect - a.effect);
-    neck = { k: 'leak', title: 'Часть денег утекает', text: `Воронка ровная, но ${lk.slice(0, 3).map((x) => `«${x.label}» (${SEG_NAME[x.g].toLowerCase()})`).join(', ')} добавляют заметно реже остальных.`, fix: `Урезать ставки на них — это сбережёт ≈ ${rub(lk.reduce((a, x) => a + x.effect, 0))} в неделю без потери добавлений. Подробно — в «Плане на неделю».` };
+    neck = { k: 'leak', title: 'Часть денег утекает', text: `Воронка ровная, но ${lk.slice(0, 3).map((x) => `«${x.label}» (${SEG_NAME[x.g].toLowerCase()})`).join(', ')} добавляют заметно реже остальных.`, fix: `Проверьте сначала один сегмент: самый большой отдельный расчетный потенциал — ≈ ${rub(lk[0].effect)} в неделю. Разрезы пересекаются, суммы не складываются; сохранение объема добавлений не гарантировано.` };
   }
-  else neck = { k: 'none', title: 'Узкого места не видно', text: 'Все шаги воронки на своём уровне или лучше.', fix: 'Кампания работает ровно: можно осторожно добавить бюджет (не больше +20 % в неделю) и следить за ценой добавления.' };
+  else neck = { k: 'none', title: 'Узкого места не видно', text: 'Все шаги воронки на своём уровне или лучше.', fix: 'По воронке явных причин для вмешательства нет. Не увеличивать бюджет только по этой оценке: сначала проверить экономику, цель стратегии и недельный лимит.' };
   // оценка 0–100: экономика 45, динамика 20, чистота трафика 15, объём для обучения 10, бюджет 10
   let score = null, grade = 'wait';
   const leaks = Object.values(groups).flat().filter((x) => x.verdict === 'cut');
@@ -162,11 +164,11 @@ export function diagnose({ camp, daily = [], conv = [], adDaily = [], ads = [], 
     score = Math.max(0, Math.min(100, Math.round(econ + trend + clean + volume + budget)));
     grade = score >= 75 ? 'good' : score >= 55 ? 'ok' : score >= 35 ? 'weak' : 'bad';
   }
-  const GRADE = { good: 'Работает хорошо', ok: 'Работает, есть что улучшить', weak: 'Работает слабо', bad: 'Сливает деньги', wait: 'Оценка появится позже' };
+  const GRADE = { good: 'Привлечение работает хорошо', ok: 'Есть что улучшить', weak: 'Привлечение работает слабо', bad: 'Слабые показатели привлечения', wait: 'Оценка появится позже' };
   // главное словами
   const why = [];
   if (enough) {
-    if (unit.margin != null) why.push(unit.margin >= 1 ? `Добавление стоит ${rub(unit.cpa)} и приносит ≈ ${rub(libValue)} — запас ${pct(unit.margin - 1)}.` : `Добавление стоит ${rub(unit.cpa)}, а приносит ≈ ${rub(libValue)} — каждое в минусе на ${rub(unit.cpa - libValue)}.`);
+    if (unit.margin != null) why.push(unit.margin >= 1 ? `Добавление стоит ${rub(unit.cpa)} и приносит ≈ ${rub(libValue)} — расчетный запас ${pct(unit.margin - 1)}.` : `Добавление стоит ${rub(unit.cpa)}, а приносит ≈ ${rub(libValue)} — расчетный дефицит ${rub(unit.cpa - libValue)}.`);
     else why.push(`Добавление стоит ${rub(unit.cpa)}; сколько оно приносит, станет видно по продажам и Метрике автора.`);
     if (by.cpa.d != null && Math.abs(by.cpa.d) >= 0.15) why.push(`За последнюю неделю добавление ${by.cpa.d < 0 ? 'подешевело' : 'подорожало'} на ${pct(Math.abs(by.cpa.d))}.`);
     if (leaks.length) why.push(`Есть утечки: ${leaks.slice(0, 3).map((x) => x.label).join(', ')}.`);
@@ -175,8 +177,8 @@ export function diagnose({ camp, daily = [], conv = [], adDaily = [], ads = [], 
   const plan = [];
   for (const [g, list] of Object.entries(groups)) for (const x of list) {
     if (x.verdict === 'cut') plan.push({ g, kind: 'cut', key: x.k, label: x.label, gid: x.gid, rub: x.effect, text: g === 'place' ? `Исключить площадку «${x.label}»` : g === 'ad' ? `Остановить объявление «${x.label}»` : `${SEG_NAME[g]}: «${x.label}» — ${x.lib ? 'ставку −50 %' : 'исключить (−100 %)'}`,
-      why: `${rub(x.cost)} за 30 дней, добавлений ${x.lib}${x.cpa ? ` по ${rub(x.cpa)}` : ''} — дороже обычного; сэкономит ≈ ${rub(x.effect)} в неделю`, where: g === 'place' || g === 'ad' ? 'app' : 'cabinet' });
-    if (x.verdict === 'boost') plan.push({ g, kind: 'boost', key: x.k, label: x.label, rub: x.effect * (unit.cpa || 0), text: `${SEG_NAME[g]}: «${x.label}» — ставку +20 %`, why: `добавление по ${rub(x.cpa)} против ${rub(unit.cpa)} в среднем; ≈ +${Math.max(1, r0(x.effect))} добавл. в неделю`, where: g === 'ad' || g === 'place' ? '' : 'cabinet' });
+      why: `${rub(x.cost)} за 30 дней, добавлений ${x.lib}${x.cpa ? ` по ${rub(x.cpa)}` : ''} — дороже обычного; отдельный расчетный потенциал ≈ ${rub(x.effect)} в неделю (не складывать с другими разрезами)`, where: g === 'place' || g === 'ad' ? 'app' : 'cabinet' });
+    if (x.verdict === 'boost') plan.push({ g, kind: 'boost', key: x.k, label: x.label, rub: x.effect * (unit.cpa || 0), text: `${SEG_NAME[g]}: «${x.label}» — ставку +20 %`, why: `добавление по ${rub(x.cpa)} против ${rub(unit.cpa)} в среднем; гипотеза: ≈ +${Math.max(1, r0(x.effect))} добавл. в неделю`, where: g === 'ad' || g === 'place' ? '' : 'cabinet' });
   }
   plan.sort((a, b) => b.rub - a.rub);
   if (neck.k === 'ctr') plan.unshift({ kind: 'ads', text: 'Добавить 1–2 новых объявления', why: neck.text, rub: 0, where: 'cabinet' });
@@ -188,5 +190,5 @@ export function diagnose({ camp, daily = [], conv = [], adDaily = [], ads = [], 
     trend.push({ date: d, cpa: l >= 2 ? w.cost / l : null, lib: l, cost: w.cost });
   }
   const marks = (log || []).filter((x) => String(x.cid) === String(cid) && x.ok !== false && x.at && x.at.slice(0, 10) >= addDays(today, -59)).map((x) => ({ date: x.at.slice(0, 10), text: x.text || x.why || '' }));
-  return { score, grade, gradeText: GRADE[grade], why, unit, funnel, neck, groups, plan: plan.slice(0, 8), trend, marks, enough, ran, duel };
+  return { score, grade, gradeText: GRADE[grade], financialStatus: unit.margin == null ? 'unknown' : 'estimated', why, unit, funnel, neck, groups, plan: plan.slice(0, 8), trend, marks, enough, ran, duel };
 }

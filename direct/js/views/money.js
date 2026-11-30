@@ -57,7 +57,7 @@ export function compareCard(a) {
   const c = a.ctx();
   let direct = [];
   try {
-    direct = pultModel(a).rows.map((r) => { const D = diagOf(a, r.camp, r); return D && { id: r.camp.id, name: r.camp.name, book: r.book?.title || '', cost: D.unit.cost, score: D.score, grade: D.grade, share: D.unit.margin, cpa: D.unit.cpa, enough: D.enough, live: r.st.key === 'on' || r.st.key === 'capped' }; }).filter(Boolean);
+    direct = pultModel(a).rows.map((r) => { const D = diagOf(a, r.camp, r); return { id: r.camp.id, name: r.camp.name, book: r.book?.title || '', cost: D?.unit.cost ?? r.econ.d30.cost, score: D?.score ?? null, grade: D?.grade ?? 'wait', share: D?.unit.margin ?? null, cpa: D?.unit.cpa ?? null, enough: D?.enough ?? false, live: r.st.key === 'on' || r.st.key === 'capped' }; }).filter(Boolean);
   } catch (e) { console.error(e); }
   const income = demo.on ? [] : adBoard(c.data, c.settings, c.today);
   const { rows, verdict } = compareRows({ direct, income, partners: (c.data.w_links || []).filter((x) => x.kind === 'target') });
