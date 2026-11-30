@@ -128,7 +128,8 @@ export function diagnose({ camp, daily = [], conv = [], adDaily = [], ads = [], 
     gen: breakdown(sumBy(sg, 'gen', libIds).map((x) => ({ ...x, label: SEG_LABEL.gen[x.k] || x.k }))),
     age: breakdown(sumBy(sg, 'age', libIds).map((x) => ({ ...x, label: SEG_LABEL.age[x.k] || x.k }))),
     ad: !ad30.length ? [] : breakdown(sumBy(ad30, 'aid', libIds).map((x) => { const a = ads.find((y) => String(y.id) === String(x.k)); return { ...x, label: a ? a.title || `Объявление ${x.k}` : `Объявление ${x.k}`, gid: a?.gid }; })),
-    place: breakdown(places.filter((x) => x.cid === cid && x.network === 'network' && x.goalsMeasured === true).map((x) => ({ k: x.place, label: x.place, impr: x.impr, clicks: x.clicks, cost: x.cost, lib: x.conv || 0, bounce: x.bounce }))).slice(0, 12),
+    // Placement rows aggregate all goals; they cannot establish library CPA. The separate quality report still displays them.
+    place: [],
   };
   if (!sg.length) { delete groups.dev; delete groups.gen; delete groups.age; }
   const adAll = adDaily.filter((x) => x.cid === cid && x.date >= f30), campAds = ads.filter((a) => a.cid == null || a.cid === cid);

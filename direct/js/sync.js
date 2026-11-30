@@ -6,6 +6,7 @@ import { MICRO, dailyRows, mergeDaily, adRows, mergeAdDaily, toRequest, resultOf
 import { demoSnapshot, demoMetrikaSnap, demoSiteSnap, isDemo, snap, putSnap, putLog } from './demo.js';
 import { todayISO, addDays, weekStart, bookIdFor } from '../../js/calc.js';
 import { segRows } from './diagnose.js';
+import { requireGoalCoverage } from './dcalc.js';
 import { matchingSaleName } from './bookeconomics.js';
 import { bookOfCampaign, campaignBookLinks } from './pult.js';
 import { SESSION_METRICS, goalMetric, mkRows, SITE_COUNTER, siteGoalIds } from './mcalc.js';
@@ -95,7 +96,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     const adFields = ['Date', 'CampaignId', 'AdId', 'AdNetworkType', 'Impressions', 'Clicks', 'Cost'];
     let adReport;
     if (goalIds.length) {
-      try { adReport = await report(s, { name: 'ads-goals', fields: [...adFields, 'Conversions'], goals: goalIds, from: afrom, to: today }); adGoalsAt = new Date().toISOString(); }
+      try { adReport = await report(s, { name: 'ads-goals', fields: [...adFields, 'Conversions'], goals: goalIds, preserveMissingConversions: true, from: afrom, to: today }); adGoalsAt = new Date().toISOString(); }
       catch (e) { if (e.transient) throw e; adReport = await report(s, { name: 'ads', fields: adFields, from: afrom, to: today }); }
     } else adReport = await report(s, { name: 'ads', fields: adFields, from: afrom, to: today });
     adDaily = mergeAdDaily(adDaily, adRows(adReport), 120, today, afrom);
@@ -121,7 +122,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
       // Сначала пытаемся получить конверсии по каждой площадке; если API их не даёт,
       // показываем старый отчёт, но НЕ разрешаем автоматическое исключение.
       if (goalIds.length) {
-        try { placements = await report(s, { name: 'traffic-placements-goals', fields: [...baseFields, 'Conversions'], goals: goalIds, from: addDays(today, -29), to: today }); }
+        try { placements = await report(s, { name: 'traffic-placements-goals', fields: [...baseFields, 'Conversions'], goals: goalIds, preserveMissingConversions: true, from: addDays(today, -29), to: today }); }
         catch (e) {
           if (e.transient) throw e;
           placements = await report(s, { name: 'traffic-placements', fields: baseFields, from: addDays(today, -29), to: today });
@@ -145,7 +146,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     try {
       onStep('Кто кликает: устройства, пол, возраст…');
       const f = ['CampaignId', 'AdNetworkType', 'Device', 'Gender', 'Age', 'Impressions', 'Clicks', 'Cost'];
-      const raw = goalIds.length ? await report(s, { name: 'segments-goals', fields: [...f, 'Conversions'], goals: goalIds, from: addDays(today, -29), to: today })
+      const raw = goalIds.length ? await report(s, { name: 'segments-goals', fields: [...f, 'Conversions'], goals: goalIds, preserveMissingConversions: true, from: addDays(today, -29), to: today })
         : await report(s, { name: 'segments', fields: f, from: addDays(today, -29), to: today });
       segments = segRows(raw); segAt = new Date().toISOString(); segErr = '';
     } catch (e) { segErr = e.message || String(e); console.warn('сегменты:', e); }
@@ -161,7 +162,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     try {
       onStep('Покупки по целям Метрики…');
       const cfrom = convFrom && convTo >= addDays(today, -28) ? addDays(today, -29) : addDays(today, -89);
-      conv = mergeDaily(conv, convRows(await report(s, { name: 'conv', fields: ['Date', 'CampaignId', 'Conversions'], from: cfrom, to: today, goals: goalIds })), 400, today, cfrom);
+      conv = mergeDaily(conv, convRows(requireGoalCoverage(await report(s, { name: 'conv', fields: ['Date', 'CampaignId', 'Conversions'], from: cfrom, to: today, goals: goalIds, preserveMissingConversions: true }), goalIds)), 400, today, cfrom);
       convFrom = convFrom && convTo >= addDays(cfrom, -1) && convFrom < cfrom ? convFrom : cfrom;
       convTo = today;
       mAt = new Date().toISOString();

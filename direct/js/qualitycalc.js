@@ -35,7 +35,7 @@ export function placementRows(raw = [], campaigns = []) {
     v.cost += Math.max(0, numeric(row.Cost) ?? 0);
     const goalKeys = Object.keys(row).filter((k) => CONVERSION_COL.test(k));
     // При отсутствии колонок нельзя считать 0 конверсий доказанным нулём.
-    v.goalsMeasured = v.goalsMeasured && goalKeys.length > 0;
+    v.goalsMeasured = v.goalsMeasured && goalKeys.length > 0 && goalKeys.every(k => numeric(row[k]) != null && numeric(row[k]) >= 0);
     for (const k of goalKeys) v.conv += Math.max(0, numeric(row[k]) ?? 0);
     const bounce = numeric(row.BounceRate);
     if (bounce != null && bounce >= 0 && bounce <= 100 && clicks > 0) {

@@ -94,3 +94,13 @@ test('Исправление отчёта на ноль удаляет стар�
   const fresh = convRows([{ Date: '2026-11-08', CampaignId: 7, Conversions_21_LSCCD: 0 }]);
   assert.deepEqual(mergeDaily(old, fresh, 400, '2026-11-10', '2026-11-01'), [old[0]]);
 });
+
+test('неполные ячейки конверсий не заменяют подтвержденную историю нулями', async () => {
+  const { parseTsv, requireGoalCoverage, adRows } = await import('../direct/js/dcalc.js');
+  const rows = parseTsv('Date\tCampaignId\tConversions_21_LSCCD\tConversions_22_LSCCD\n2026-11-08\t7\t0\t--', { preserveMissingConversions: true });
+  assert.equal(rows[0].Conversions_21_LSCCD, 0);
+  assert.equal(rows[0].Conversions_22_LSCCD, null);
+  assert.throws(() => requireGoalCoverage(rows, ['21', '22']), /неполные/);
+  assert.doesNotThrow(() => requireGoalCoverage(rows, ['21']));
+  assert.equal(adRows(rows)[0].goalMeasured, false);
+});
