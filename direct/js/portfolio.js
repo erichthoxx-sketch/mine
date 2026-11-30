@@ -29,7 +29,7 @@ export function spendEvidence(stats = {}, from, to, { now = Date.now(), today } 
 export function campaignGoalEvidence(stats = {}, camp = {}, metrika = {}, goal, from, to, today, { skip = null, now = Date.now() } = {}) {
   return !!goal && !!metrika.counterId && Array.isArray(camp.counters) &&
     camp.counters.map(String).includes(String(metrika.counterId)) &&
-    conversionEvidence(stats, today, { now }).ready &&
+    conversionEvidence(stats, today, { now, scoped:true }).ready &&
     stats.goalIds?.map(String).includes(String(goal)) === true &&
     !!stats.convFrom && stats.convFrom <= from && !!stats.convTo && stats.convTo >= to &&
     !(stats.convMissing||[]).some(r=>String(r.cid)===String(camp.id)&&String(r.goal)===String(goal)&&r.date>=from&&r.date<=to) &&

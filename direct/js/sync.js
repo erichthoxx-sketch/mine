@@ -77,14 +77,19 @@ export async function refresh(app, { onStep = () => {} } = {}) {
       s.direct?.clientLogin!==current.direct?.clientLogin || s.direct?.proxy!==current.direct?.proxy ||
       m.counterId!==current.direct?.metrika?.counterId || JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[])) throw Error('Подключение изменилось во время загрузки.');
   };
+  const coreAt=new Date().toISOString();
   const publishCore = async (patch={}) => {
     assertCurrent();
-    await putSnap(app,[{...old,id:'stats',at:new Date().toISOString(),daily,spendFrom,spendTo:today,
-      mErr:'Обновление отчета по целям',queryGoalsReady:false,keywordGoalsReady:false,adGoalsAt:null,...patch}]);
+    await putSnap(app,[{...old,id:'stats',at:coreAt,daily,spendFrom,spendTo:today,
+      mErr:'Обновление отчета по целям',queryGoalsReady:false,keywordGoalsReady:false,adGoalsAt:null,detailsPending:true,...patch}]);
   };
+  const previousMain=snap(app,'main')||{};
+  assertCurrent();
+  await putSnap(app,[{...previousMain,id:'main',at:coreAt,sandbox:!!s.direct?.sandbox,campaigns,groups:previousMain.groups||[],keywords:previousMain.keywords||[],ads:previousMain.ads||[]}]);
   await publishCore();
   let conv = old?.conv || [], mErr='', mAt=old?.mAt||null, convFrom=old?.convFrom||null, convTo=old?.convTo||null;
-  if (old?.goalIds?.join(',')!==goalIds.join(',')) {conv=[];convFrom=null;convTo=null;mAt=null;}
+  let convMissing=old?.convMissing||[];
+  if (old?.goalIds?.join(',')!==goalIds.join(',')) {conv=[];convFrom=null;convTo=null;mAt=null;convMissing=[];}
   if(goalIds.length && cids.length) {
     try {
       onStep('Цели рекламы…');
@@ -93,14 +98,14 @@ export async function refresh(app, { onStep = () => {} } = {}) {
       // Missing cells in an unrelated campaign/goal must not block all other measurements.
       const missing=raw.flatMap(r=>goalIds.filter(id=>!Object.keys(r).some(k=>k.startsWith('Conversions_'+id+'_')&&Number.isFinite(r[k])&&r[k]>=0)).map(goal=>({cid:r.CampaignId,date:r.Date,goal})));
       const prior=old?.goalIds?.join(',')===goalIds.join(',')?(old.convMissing||[]):[];
-      var convMissing=[...prior.filter(r=>r.date<cfrom&&r.date>=addDays(today,-400)),...missing];
+      convMissing=[...prior.filter(r=>r.date<cfrom&&r.date>=addDays(today,-400)),...missing];
       conv=mergeDaily(conv,convRows(raw),400,today,cfrom);
       convFrom=convFrom&&convTo>=addDays(cfrom,-1)&&convFrom<cfrom?[convFrom,addDays(today,-400)].sort().at(-1):cfrom;
       convTo=today;mAt=new Date().toISOString();
     } catch(e){mErr=e.message||String(e);}
   } else {conv=[];convFrom=null;convTo=null;mAt=null;}
-  await publishCore({conv,mErr,mAt,convFrom,convTo,goalIds,convMissing:convMissing||old?.convMissing||[]});
-  let groups = [], keywords = [], ads = [];
+  await publishCore({conv,mErr,mAt,convFrom,convTo,goalIds,convMissing});
+  let groups = [], keywords = [], ads = [], detailsError='';
   try { if (cids.length) {
     onStep('Группы и фразы…');
     groups = ((await getSafe(s, 'adgroups', { SelectionCriteria: { CampaignIds: cids }, FieldNames: ['Id', 'Name', 'CampaignId', 'NegativeKeywords'] },
@@ -117,7 +122,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     ads = (ar.Ads || []).map((a) => ({ id: a.Id, gid: a.AdGroupId, cid: a.CampaignId, state: a.State, status: a.Status, note: a.StatusClarification || '',
       title: a.TextAd?.Title || '', title2: a.TextAd?.Title2 || '', text: a.TextAd?.Text || '', href: a.TextAd?.Href || '' }));
   }
-  } catch(e) { console.warn('Группы и объявления:',e); const prev=snap(app,'main')||{}; groups=prev.groups||[];keywords=prev.keywords||[];ads=prev.ads||[]; }
+  } catch(e) { detailsError=e.message||String(e); console.warn('Группы и объявления:',e); const prev=snap(app,'main')||{}; groups=prev.groups||[];keywords=prev.keywords||[];ads=prev.ads||[]; }
   assertCurrent();
   await putSnap(app,[{id:'main',at:new Date().toISOString(),sandbox:!!s.direct?.sandbox,campaigns,groups,keywords,ads}]);
   // по объявлениям и площадкам (поиск / сети) — чтобы заметить выгорание; сбой здесь не ломает загрузку
@@ -224,10 +229,10 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     } catch (e) { incomeError = e.message || String(e); }
   }
   assertCurrent();
-  const at = new Date().toISOString();
+  const at = coreAt;
   await putSnap(app, [
     { id: 'main', at, sandbox: !!s.direct?.sandbox, campaigns, groups, keywords, ads },
-    { id: 'stats', at, daily, spendFrom, spendTo: today, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, convMissing:convMissing||old?.convMissing||[], keywordGoalsReady, queryGoalsReady, queryProtected, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
+    { id: 'stats', at, daily, spendFrom, spendTo: today, detailsPending:false, detailsError, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, convMissing, keywordGoalsReady, queryGoalsReady, queryProtected, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
   ]);
 }
 
@@ -392,7 +397,8 @@ export async function refreshMetrika(app) {
   const prior=snap(app,'mk')||{};
   const sameCounter=String(prior.counterId)===String(m.counterId);
   const base=sameCounter?prior:{};
-  const check=()=>{const current=app.ctx().settings;if(s.directToken!==current.directToken||m.counterId!==current.direct?.metrika?.counterId||JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[]))throw Error('Настройки Метрики изменились.');};
+  const user=app.store.user?.uid;
+  const check=()=>{const current=app.ctx().settings;if(user!==app.store.user?.uid||s.directToken!==current.directToken||m.counterId!==current.direct?.metrika?.counterId||JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[]))throw Error('Настройки Метрики изменились.');};
   check();
   if(daily!==null) await putSnap(app,[{...base,id:'mk',at:new Date().toISOString(),counterId:m.counterId,goals,daily,errors:[]}]);
   const sources = await get('ym:s:lastTrafficSource', d30, 20);

@@ -222,7 +222,7 @@ store.init().then(async () => {
   await syncDemo();
   render();
   // свежие данные — сами: при открытии и раз в 15 минут, пока приложение открыто (и при возвращении во вкладку)
-  const stale = () => { const at=app.snap('stats')?.at, mk=app.snap('mk')?.at, needMk=!!store.data.settings.direct?.metrika?.counterId; return !at || Date.now()-Date.parse(at)>15*60000 || (needMk&&(!mk||Date.now()-Date.parse(mk)>15*60000)); };
+  const stale = () => { const at=app.snap('stats')?.at, mk=app.snap('mk')?.at, needMk=!!store.data.settings.direct?.metrika?.counterId; return !at || app.snap('stats')?.spendTo!==todayISO() || Date.now()-Date.parse(at)>15*60000 || (needMk&&(!mk||Date.now()-Date.parse(mk)>15*60000)); };
   const tick = () => { if (store.data.settings.directToken && !demo.on && document.visibilityState === 'visible' && stale()) reload({ quiet: true }); };
   tick();
   setInterval(tick, 60000);

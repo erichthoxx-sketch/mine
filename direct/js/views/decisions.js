@@ -9,7 +9,7 @@ export function decisionsOf(a,M) {
     plan:M.c.settings.direct?.weeklyPortfolio?.[weekStart(M.c.today)],metrika:M.m,skip:outageSet(M.c.data.days || []),log:logOf(a)||[]});
 }
 export function decisionCard(a,M,D=null) {
-  if(demo.on || M.c.settings.direct?.sandbox) return '';
+  if(demo.on || M.c.settings.direct?.sandbox || a.ui.busy || M.stats.detailsPending || !M.stats.spendTo || M.stats.spendTo<M.c.today) return '';
   return renderDecisionCard(D || decisionsOf(a,M));
 }
 export function renderDecisionCard(D) {
