@@ -1,7 +1,7 @@
 // Read-only daily decision model. No API writes or AI calls.
 import { addDays, weekStart } from '../../js/calc.js';
 import { totals, convTotal } from './dcalc.js';
-import { spendEvidence, campaignGoalEvidence, weeklyPortfolioSummary } from './portfolio.js';
+import { spendEvidence, campaignGoalEvidence, campaignGoalIssue, weeklyPortfolioSummary } from './portfolio.js';
 import { campaignLanding } from './attribution.js';
 import { VAT } from './pult.js';
 
@@ -48,6 +48,21 @@ export function reviewChanges({log=[], rows=[], stats={}, today, metrika={}, ski
       return {...result,status:'observed',before,after,delta:money((after.cpa/before.cpa-1)*100)};
     });
 }
+// Read-only advice uses only the campaign's actual goal and completed days.
+export function weeklyGoalDiagnosis({row,stats,today,metrika,skip=null,log=[],now=Date.now()}) {
+  const kind=goalKind(row), goal=kind==='unknown'?null:String(row.camp.goal);
+  const to=addDays(today,-1), from=addDays(today,-7), prev=addDays(today,-14), prevTo=addDays(today,-8);
+  if(!goal)return {issue:'Яндекс не подтвердил конкретную цель стратегии. Не меняем цель по догадке.'};
+  const spend=spendEvidence(stats,from,to,{today,now});
+  const issue=!spend.ready?spend.reason:campaignGoalIssue(stats,row.camp,metrika,goal,from,to,to,{skip,now});
+  if(issue)return {issue};
+  const calc=(a,b)=>{const t=totals(stats.daily||[],a,b,row.camp.id),count=convTotal(stats.conv||[],a,b,row.camp.id,[goal],skip);return {...t,count,cpa:count>0?money(t.cost/count):null,cr:t.clicks>0?count/t.clicks:null};};
+  const recent=calc(from,to), metric=kind==='buy'?'покупка':'библиотека';
+  const comparable=validDate(row.camp.start)&&row.camp.start<=prev&&(!validDate(row.subStart)||row.subStart<prev||row.subStart>to)&&!log.some(x=>x.ok&&String(x.cid)===String(row.camp.id)&&['goal','resume'].includes(x.do)&&logDate(x)>=prev&&logDate(x)<=to)&&spendEvidence(stats,prev,prevTo,{today,now}).ready&&campaignGoalEvidence(stats,row.camp,metrika,goal,prev,prevTo,prevTo,{skip,now});
+  const before=comparable?calc(prev,prevTo):null;
+  const delta=before?.cpa>0&&recent.cpa!=null?money((recent.cpa/before.cpa-1)*100):null;
+  return {issue:null,recent,before,delta,from,to,metric,goal};
+}
 export function decisionCenter({rows=[], main={}, stats={}, today, plan={}, metrika={}, skip=null, log=[], now=Date.now()}={}) {
   const active=rows.filter(r=>r.camp.state==='ON' && !['draft','ended','soon','stopped'].includes(r.st?.key));
   const portfolio=weeklyPortfolioSummary({week:weekStart(today),today,plan,stats,campaigns:main.campaigns || [],metrika,skip,now});
@@ -66,18 +81,23 @@ export function decisionCenter({rows=[], main={}, stats={}, today, plan={}, metr
     const cid=r.camp.id, kind=goalKind(r), budget=portfolio.rows.find(x=>String(x.id)===String(cid)), until=observationUntil(r,log,today);
     const ownGoal=kind==='unknown'?null:String(r.camp.goal);
     const from=addDays(today,-7), to=addDays(today,-1);
-    const usable=ownGoal && r.convReady && spendEvidence(stats,from,to,{now,today}).ready &&
-      campaignGoalEvidence(stats,r.camp,metrika,ownGoal,from,to,today,{skip,now});
+    const diagnosis=weeklyGoalDiagnosis({row:r,stats,today,metrika,skip,log,now});
+    const usable=!diagnosis.issue;
     if(portfolio.evidence.ready && budget?.cap!=null && budget.cost>=budget.cap) {push(r,0,'Проверить лимит кампании','Контрольный лимит достигнут; не увеличивать его без отдельного решения.');continue;}
-    if(!r.convReady || !ownGoal){push(r,0,'Проверить учет цели','Нельзя надежно определить эффективность текущей стратегии.');continue;}
+    if(!ownGoal){push(r,0,'Проверить учет цели',diagnosis.issue);continue;}
     if(r.st?.key==='idle'){push(r,1,'Проверить показы','Проверить баланс, статус и настройки в кабинете; стратегию пока не менять.');continue;}
     if(!validDate(r.camp.start) || !until || today<until){push(r,2,'Оставить без изменений',until?'Период наблюдения до '+until+'.':'Дата запуска не подтверждена.',{until});continue;}
-    if(!usable){push(r,2,'Дождаться полных данных','Для оценки нужны семь полных дней расхода и выбранной цели.');continue;}
-    const t=totals(stats.daily || [],from,to,cid), count=convTotal(stats.conv || [],from,to,cid,[ownGoal],skip), cpa=count>0?money(t.cost/count):null;
+    if(!usable){push(r,2,'Дождаться полных данных',diagnosis.issue);continue;}
+    const t=diagnosis.recent, count=t.count, cpa=t.cpa;
     const target=r.camp.cpa>0?money(r.camp.cpa*VAT):null, metric=kind==='buy'?'покупка':'библиотека';
-    const evidence={count,cpa,target,metric,from,to};
+    const evidence={count,cpa,target,metric,from,to,before:diagnosis.before,delta:diagnosis.delta};
     if(target!=null && count>=5 && cpa>target*1.5){push(r,1,'Разобрать стоимость цели','Фактическая цена выше заданной более чем на 50% с НДС. Проверить предложения, не менять ставку автоматически.',{evidence,exposure:money(Math.max(0,t.cost-count*target))});continue;}
     if(count===0 && t.clicks>=100 && t.cost>0){push(r,1,'Проверить отсутствие целей','За семь полных дней есть расход и клики, но нет зарегистрированной цели. Проверить атрибуцию и объявления.',{evidence});continue;}
+    if(diagnosis.delta>=20&&diagnosis.before?.count>=5&&count>=5){
+      const b=diagnosis.before, cpcUp=b.cpc>0&&t.cpc>=b.cpc*1.15, crDown=b.cr>0&&t.cr<=b.cr*.85;
+      const reason=(cpcUp&&crDown?'Подорожали клики и снизилась доля целевых событий на клик.':cpcUp?'Подорожали клики. Сравнить площадки и запросы по цене цели.':crDown?'Снизилась доля целевых событий на клик. Сравнить объявления и переходы по группам.':'Цена цели выросла; проверить изменение состава трафика.')+' Не менять бюджет только из-за этого сравнения.';
+      push(r,1,'Разобрать рост цены цели',reason,{evidence});continue;
+    }
     if(pairIds.has(String(cid))){push(r,2,'Сохранить отдельную цель','У книги уже есть пара кампаний на библиотеку и покупку. Не переводить автоматически одну в другую; сравнивать их по собственным целям.',{evidence});continue;}
     if(r.st?.key==='capped'){push(r,2,'Не увеличивать бюджет автоматически','Лимит стратегии близок к исчерпанию; стоимость целей не доказывает окупаемость.',{evidence});continue;}
     push(r,3,'Оставить без изменений',count<5?'Мало целевых событий для надежного решения.':'Явной причины вмешиваться по выбранной цели нет. Окупаемость конкретной книги не подтверждена.',{evidence});
