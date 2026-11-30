@@ -1,4 +1,5 @@
 import { conversionEvidence, missingConversionsDuringSpend } from '../evidence.js';
+import { campaignGoalIssue, spendEvidence } from '../portfolio.js';
 import { goalsOf } from '../pult.js';
 // «Учёба»: наставник по ходу теста. Три вкладки:
 //  • Сейчас — этап теста и что делать сегодня, разбор динамики (неделя к неделе, что изменилось после правок);
@@ -199,10 +200,13 @@ const ST = { fix: ['Улучшить', 'warnc'], wait: ['Подождать', 'm
 // Разбор одной кампании — пункты «улучшить / подождать / на заметку / хорошо» с кнопками; показывается в самой кампании
 export function auditItemsHtml(a, camp) {
   const L = live(a);
-  const ready = conversionEvidence(L.stats, L.t).ready && !missingConversionsDuringSpend(L.stats.daily, addDays(L.t, -29), L.t, L.skip, camp.id);
-  const m = ready && L.m?.counterId && goalsOf(L.m).buy.length ? { ...L.m, main: goalsOf(L.m).buy } : null;
-  const goalHs = m ? goalHints({ campaigns: L.main.campaigns, keywords: L.stats.keywordGoalsReady ? L.main.keywords : [], kw: L.stats.kw, kwConv: L.stats.kwConv, daily: L.daily, conv: L.stats.conv, mrows: L.stats.mrows, m, today: L.t, skip: L.skip }) : [];
-  const r = auditCampaign({ camp, main: L.main, stats: ready ? L.stats : { ...L.stats, conv: [], adDaily: [], queries: [] }, log: logOf(a), today: L.t, econ: { ...(L.d.econ || {}), perSale: royaltyPerSale(a.ctx().data.sales || [], L.t)?.perSale }, m, goalHs, skip: L.skip });
+  const m = L.m?.counterId ? { ...L.m, main: goalsOf(L.m, camp).buy } : null;
+  const start = addDays(L.t,-29), from = camp.start && camp.start>start && camp.start<=L.t ? camp.start : start;
+  const spend = spendEvidence(L.stats,from,L.t,{today:L.t});
+  const issue = m?.main?.length ? campaignGoalIssue(L.stats,camp,m,m.main[0],from,L.t,L.t,{skip:L.skip}) || (!spend.ready ? spend.reason : '') : '';
+  const ready = !!m?.main?.length && (demo.on ? conversionEvidence(L.stats,L.t).ready && !missingConversionsDuringSpend(L.stats.daily,from,L.t,L.skip,camp.id) : !issue);
+  const goalHs = ready && m ? goalHints({ campaigns: L.main.campaigns, keywords: L.stats.keywordGoalsReady ? L.main.keywords : [], kw: L.stats.kw, kwConv: L.stats.kwConv, daily: L.daily, conv: L.stats.conv, mrows: L.stats.mrows, m, today: L.t, skip: L.skip }) : [];
+  const r = auditCampaign({ camp, main: L.main, stats: ready ? L.stats : { ...L.stats, conv: [], adDaily: [], queries: [] }, log: logOf(a), today: L.t, econ: { ...(L.d.econ || {}), perSale: royaltyPerSale(a.ctx().data.sales || [], L.t)?.perSale }, m, goalHs, skip: L.skip, goalsReady: ready, goalIssue: issue });
   return { r, html: `<p class="small muted">Справочный разбор. Рекламные изменения проверяются отдельно в предложениях кампании.</p><div class="list">${r.items.map((x) => `<div class="item"><div class="row between"><span><span class="small ${ST[x.status][1]}">● ${ST[x.status][0]} · ${esc(x.area)}</span><br><b>${esc(x.title)}</b></span>${x.act && ['counter'].includes(x.act.do) ? actBtn(x.act, x.actLabel || 'Применить', 'small-btn') : x.act ? `<button class="small-btn" data-act="dg.recommend" data-cid="${camp.id}">Проверить предложение</button>` : x.href ? `<a class="btn small-btn" href="${x.href}" target="_blank" rel="noopener" style="white-space:nowrap">${esc(x.hrefLabel || 'Открыть')} ↗</a>` : ''}</div>
       ${x.why ? `<div class="small">${esc(x.why)}</div>` : ''}${x.how ? `<div class="small muted">Как: ${esc(x.how)}</div>` : ''}
       ${x.lesson && MODULES.some((mm) => mm.id === x.lesson) ? `<div class="small"><button class="link l-why" data-act="l.lesson" data-k="${x.lesson}" title="${esc(MODULES.find((mm) => mm.id === x.lesson).t)}">Почему так →</button></div>` : ''}</div>`).join('')}</div>` };

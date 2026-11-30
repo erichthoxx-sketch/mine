@@ -520,3 +520,16 @@ test('дневник изменений: итог через 7 дней по ц�
   assert.equal(r[0].state, 'wait'); assert.equal(r[1].state, 'better'); assert.equal(r[1].by, 'cpa');
   assert.ok(Math.abs(r[1].delta + 0.5) < 0.01);
 });
+
+
+test('Разбор: настроенный счётчик не объявляется отключённым при неполном отчёте', async () => {
+  const {auditCampaign}=await import('../direct/js/dcalc.js');
+  const camp={id:1,start:'2026-11-10',type:'UNIFIED_CAMPAIGN',strategy:{search:'PAY_FOR_CONVERSION'},negatives:['скачать']};
+  const base={camp,today:'2026-11-30',stats:{daily:[],conv:[]},m:{counterId:42,main:['11']},goalsReady:false,goalIssue:'Яндекс вернул неполные значения этой цели'};
+  const r=auditCampaign(base);
+  assert.ok(r.items.some(x=>x.title==='Отчёт по покупкам неполный'&&x.why===base.goalIssue));
+  assert.ok(!r.items.some(x=>x.title==='Метрика не подключена'||x.title==='Стратегия на конверсии при малом числе покупок'));
+  const n=auditCampaign({...base,m:{counterId:42,main:[]}});
+  assert.ok(n.items.some(x=>x.title==='Цель покупки не выбрана'));
+  assert.ok(!n.items.some(x=>x.title==='Метрика не подключена'));
+});
