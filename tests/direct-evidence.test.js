@@ -104,3 +104,10 @@ test('неполные ячейки конверсий не заменяют п�
   assert.doesNotThrow(() => requireGoalCoverage(rows, ['21']));
   assert.equal(adRows(rows)[0].goalMeasured, false);
 });
+
+test('старый автоматический путь не может отправлять рекламный план без подтверждения', async () => {
+  const { execPlan, lastPlanErrors } = await import('../direct/js/sync.js');
+  const app = {ctx: () => {throw Error('не должен обращаться к кабинету')}};
+  assert.deepEqual(await execPlan(app, [{key: 'x', act: {do: 'pause'}}], 'auto'), []);
+  assert.match(lastPlanErrors[0], /ручного подтверждения/);
+});

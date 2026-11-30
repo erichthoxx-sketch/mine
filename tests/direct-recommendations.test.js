@@ -4,12 +4,12 @@ import { campaignRecommendations } from '../direct/js/recommendations.js';
 import { applyRecommendation } from '../direct/js/recommendation-actions.js';
 
 const today = '2026-11-24', at = today + 'T09:00:00Z';
-const row = { camp: { id: 8, state: 'ON', start: '2026-11-01' }, goals: { lib: '1', buy: ['2'] }, convReady: true };
-const query = (query, conv = {}) => ({ cid: 8, query, clicks: 40, cost: 200, conv });
+const row = { camp: { id: 8, state: 'ON', start: '2026-11-01', goal: 1 }, goals: { lib: '1', buy: ['2'] }, convReady: true };
+const query = (query, conv = {}) => ({ cid: 8, query, clicks: 40, cost: 200, conv, goalMeasured: true });
 const place = (Placement, conv) => ({ Placement, CampaignId: 8, AdNetworkType: 'AD_NETWORK',
-  Clicks: 175, Cost: 500, BounceRate: 90, Conversions_1_LSCCD: conv });
+  Clicks: 175, Cost: 500, BounceRate: 90, Conversions_1_LSCCD: conv, Conversions_2_LSCCD: 0 });
 const main = { ads: [10, 11, 12].map((id) => ({ id, cid: 8, gid: 1, state: 'ON', status: 'ACCEPTED' })) };
-const stats = { mAt: at, adGoalsAt: at, placementAt: at, queryGoalsReady: true, goalIds: ['1', '2'],
+const stats = { mAt: at, adGoalsAt: at, placementAt: at, queryGoalsReady: true, queryProtected: [], goalIds: ['1', '2'],
   placements: [place('keep.example', 1), place('exclude.example', 0)],
   queries: [query('драконы скачать epub'), query('роман бесплатно'), query('скачать роман'), query('роман скачать', { 1: 1 })],
   adDaily: [10, 11, 12].map((aid) => ({ aid, cid: 8, net: 's', date: '2026-11-15',
@@ -57,4 +57,26 @@ test('Последнее активное объявление остаётся 
   });
   assert.match((await applyRecommendation(app, plan().items[0])).status, /ещё один работающий/);
   assert.equal(logs[0].ok, false);
+});
+
+test('стратегия на библиотеки остается библиотечной после открытия подписки; смена цели запускает период наблюдения', () => {
+  const opened = {...row, subStart: '2026-11-10'};
+  assert.ok(plan({row: opened}).items.length);
+  assert.ok(plan({row: opened}).items.every(x => x.goal === '1'));
+  const cooling = plan({row: opened, log: [{cid: 8, ok: true, do: 'goal', at: '2026-11-21T11:00:00Z'}]});
+  assert.equal(cooling.items.length, 0);
+  assert.equal(cooling.next, '2026-11-28');
+  assert.equal(plan({row: {...row, camp: {...row.camp, goal: null}}}).items.length, 0);
+});
+test('неизмеренные запросы и площадки не исключаем; учитываем конверсии вне видимого списка', () => {
+  const {items} = plan({stats: {...stats, queryProtected: [{cid: 8, query: 'драконы скачать epub'}],
+    placements: [ {...place('exclude.example', 0), Conversions_2_LSCCD: null} ] }});
+  assert.ok(!items.some(x => x.type === 'minus' || x.type === 'place'));
+  assert.ok(!plan({stats: {...stats, queryProtected: undefined}}).items.some(x => x.type === 'minus'));
+  assert.ok(!plan({stats: {...stats, queries: stats.queries.map(q => ({...q, goalMeasured: false}))}}).items.some(x => x.type === 'minus'));
+});
+test('покупка объявления в последние три дня или на другой площадке запрещает рекомендацию паузы', () => {
+  const recent = {aid: 12, cid: 8, net: 'n', date: today, clicks: 5, impr: 30, cost: 20, goalMeasured: true, goals: {1: 0, 2: 1}};
+  assert.ok(!plan({stats: {...stats, adDaily: [...stats.adDaily, recent]}}).items.some(x => x.type === 'pause'));
+  assert.ok(!plan({stats: {...stats, adDaily: [...stats.adDaily, {...recent, goalMeasured: false}]}}).items.some(x => x.type === 'pause'));
 });

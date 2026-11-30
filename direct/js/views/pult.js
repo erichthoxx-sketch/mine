@@ -197,7 +197,7 @@ function queueOf(a) {
   goalActs = readyGoalActs(a);
   const wbooks = c.data.w_books || [], extra = demo.on ? [] : [
     ...litTagItems({ main, code: c.settings.litTag?.code || '', late: !!litTagInfo(c.settings, c.today)?.late }),
-    ...winnerQueryItems({ main, stats: a.snap('stats') || {}, goals: goalsOf(metrikaOf(c) || {}) }),
+    ...winnerQueryItems({ main, stats: a.snap('stats') || {}, goals: goalsOf(metrikaOf(c) || {}), eligible: new Set(pultModel(a).rows.filter(r => r.convReady && r.camp.start && addDays(r.camp.start, 7) <= c.today && (!r.subStart || r.subStart > c.today || addDays(r.subStart, 7) <= c.today)).map(r => r.camp.id)) }),
     ...retargetItems({ main, goals: goalsOf(metrikaOf(c) || {}), saved: d.retarget || {}, allowNew: false, buys: Object.fromEntries(pultModel(a).rows.map((r) => [r.camp.id, r.stage?.buy7 ?? 0])) }),
     ...newAdItems({ main, bookOf: (camp) => { const b = bookOfCampaign(camp, main.ads || [], wbooks, campaignBookLinks(c)); return b ? wbooks.find((x) => x.id === b.id) : null; }, hits: (t, wb) => spoilerHits(t, spoilerList(wb)) }),
   ];

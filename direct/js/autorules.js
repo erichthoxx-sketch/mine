@@ -103,7 +103,7 @@ export function newAdItems({ main = {}, bookOf = () => null, hits = () => [] }) 
 }
 
 // Запросы-победители: поисковый запрос уже принёс добавления/покупки, а фразы такой в кампании нет → добавить фразой (обычное действие keywords)
-export function winnerQueryItems({ main = {}, stats = {}, goals = {} }) {
+export function winnerQueryItems({ main = {}, stats = {}, goals = {}, eligible = null }) {
   const want = new Set([goals.lib, ...(goals.buy || [])].filter(Boolean).map(String));
   if (!want.size) return [];
   const live = new Set((main.campaigns || []).filter((c) => c.state === 'ON').map((c) => c.id));
@@ -111,7 +111,7 @@ export function winnerQueryItems({ main = {}, stats = {}, goals = {} }) {
   const have = new Set((main.keywords || []).filter((k) => k.state !== 'ARCHIVED').map((k) => `${k.cid}|${norm(k.phrase)}`));
   const out = [];
   for (const q of stats.queries || []) {
-    if (!live.has(q.cid) || !q.gid || !q.conv) continue;
+    if (!live.has(q.cid) || !q.gid || !q.conv || (eligible && (!eligible.has(q.cid) || !stats.queryGoalsReady || q.goalMeasured !== true))) continue;
     const n = Object.entries(q.conv).reduce((s, [g, v]) => s + (want.has(String(g)) ? v : 0), 0), text = norm(q.query), words = text.split(' ').length;
     if (n < 2 || words < 2 || words > 7 || have.has(`${q.cid}|${text}`)) continue;
     have.add(`${q.cid}|${text}`);
