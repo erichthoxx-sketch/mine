@@ -244,3 +244,36 @@ test('get_part_reads: удержание и уход от предыдущей �
   const j = await (await worker.fetch(call('tools/call', { name: 'get_part_reads', arguments: { book_id: 'wja' } }), a)).json();
   assert.equal(JSON.parse(j.result.content[0].text).parts[0].reads, 200);
 });
+
+test('Freitag Connector: discovery declares only read-only tools and versioned snapshots', async () => {
+  const a=env();
+  const health=await (await worker.fetch(new Request(URL+'/health'),a)).json();
+  assert.equal(health.version,'1.7.0');
+  const list=await (await worker.fetch(call('tools/list'),a)).json();
+  assert.ok(list.result.tools.every(x=>x.annotations.readOnlyHint && !x.annotations.destructiveHint));
+  const invoke=async (name,args)=> (await (await worker.fetch(call('tools/call',{name,arguments:args}),a)).json()).result;
+  const ls=JSON.parse((await invoke('list_chapters',{book_id:'b1'})).content[0].text);
+  const old=JSON.parse((await invoke('read_chapter',{book_id:'b1',chapter:1,expected_updated_at:ls.updatedAt})).content[0].text);
+  assert.equal(old.updatedAt,ls.updatedAt);
+  assert.equal(old.source,'snapshot');
+  const b=await a.BOOKS.get('book:b1',{type:'json'});
+  await a.BOOKS.put('book:b1',JSON.stringify({...b,updatedAt:'2026-11-30T00:00:00Z'}));
+  const changed=await invoke('read_chapter',{book_id:'b1',chapter:1,expected_updated_at:ls.updatedAt});
+  assert.equal(changed.isError,true);
+  assert.doesNotMatch(changed.content[0].text,/Марта встретила/);
+  assert.equal((await invoke('delete_book',{book_id:'b1'})).isError,true);
+  assert.equal((await invoke('list_books',[])).isError,true);
+  assert.ok(await a.BOOKS.get('book:b1'));
+});
+test('Freitag Connector: status separates actual source dates from snapshot publication',async()=>{
+  const a=env();
+  await a.BOOKS.put('section:direct',JSON.stringify({updatedAt:'2026-11-30',data:{snapshotAt:'2026-11-26',conversionAt:'2026-11-25',conversionError:'ошибка',campaigns:[{id:7}],conversions:[{cid:7,conv:{11:5}}]}}));
+  const invoke=async(name,args={})=>JSON.parse((await (await worker.fetch(call('tools/call',{name,arguments:args}),a)).json()).result.content[0].text);
+  const s=await invoke('get_system_status');
+  assert.equal(s.access,'read_only');
+  assert.equal(s.sections.find(x=>x.name==='direct').sourceAt,'2026-11-26');
+  const r=await invoke('get_direct_campaign',{campaign_id:'7'});
+  assert.equal(r.live,false);
+  assert.equal(r.conversionAt,'2026-11-25');
+  assert.equal(r.conversions[0].conv[11],5);
+});

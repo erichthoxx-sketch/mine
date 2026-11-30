@@ -6,6 +6,7 @@
 const ORIGINS = new Set(['https://erichthoxx-sketch.github.io', 'http://localhost:8765']);
 const PROJECT = 'dohody-6d6dd';
 const MAX_BYTES = 6 * 1024 * 1024;
+const SERVER_VERSION = '1.7.0';
 let keysCache = null, keysUntil = 0;
 
 const headersOf = (request) => {
@@ -95,20 +96,22 @@ const indexOf = async (kv) => {
   return rows.sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'ru'));
 };
 const tool = (name, description, properties, required = []) => ({
-  name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }
+  name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
 });
 const BOOK_ID = { type: 'string', description: 'ID книги из list_books' };
+const EXPECTED_SNAPSHOT = { type: 'string', description: 'updatedAt из list_chapters. Укажите для чтения одной версии; при обновлении повторите list_chapters.' };
 const TOOLS = [
   tool('list_books', 'Список книг, которые писательница разрешила читать нейросети. Начинайте с него.', {}),
   tool('get_book_context', 'Канон, синопсис, персонажи, каркас и информация о выбранной книге (без полного текста глав).', { book_id: BOOK_ID }, ['book_id']),
   tool('list_chapters', 'Список и порядок всех глав книги, даты синхронизации и объём.', { book_id: BOOK_ID }, ['book_id']),
   tool('read_chapter', 'Прочитать фрагмент главы. Для длинных глав повторяйте вызов с новым offset.', {
-    book_id: BOOK_ID, chapter: { type: 'integer', minimum: 1, description: 'Порядковый номер из list_chapters' },
+    book_id: BOOK_ID, expected_updated_at: EXPECTED_SNAPSHOT, chapter: { type: 'integer', minimum: 1, description: 'Порядковый номер из list_chapters' },
     offset: { type: 'integer', minimum: 0, description: 'Смещение от начала главы в символах, по умолчанию 0' },
     limit: { type: 'integer', minimum: 1000, maximum: 30000, description: 'Не более 30 000 символов' }
   }, ['book_id', 'chapter']),
   tool('search_book', 'Найти фразу во всех написанных главах книги и показать контекст совпадений.', {
-    book_id: BOOK_ID, query: { type: 'string', minLength: 2, maxLength: 200 }
+    book_id: BOOK_ID, expected_updated_at: EXPECTED_SNAPSHOT, query: { type: 'string', minLength: 2, maxLength: 200 }
   }, ['book_id', 'query'])
 ];
 
@@ -477,9 +480,14 @@ async function sectionTool(env, name, a = {}) {
   if (name === 'get_system_status') {
     const [books, live, ...sections] = await Promise.all([indexOf(env.BOOKS), env.BOOKS.get(DIRECT_KEY, { type: 'json' }),
       ...SECTION_NAMES.map((v) => env.BOOKS.get(sectionKey(v), { type: 'json' }))]);
-    return msg({ books, sections: SECTION_NAMES.map((name, i) => ({
-      name, available: !!sections[i], updatedAt: sections[i]?.updatedAt || null
-    })), directLive: live?.token ? { on: true, since: live.at || null, tokenUntil: live.exp || null } : { on: false } });
+    return msg({ serverVersion: SERVER_VERSION, checkedAt: new Date().toISOString(), access: 'read_only',
+      note: 'updatedAt — дата передачи снимка в KV, а не гарантия изменения исходного документа. Наличие доступа к Директу не подтверждает успешный ответ Яндекса.',
+      books, sections: SECTION_NAMES.map((name, i) => ({
+        name, available: !!sections[i], source: 'snapshot', updatedAt: sections[i]?.updatedAt || null,
+        generatedAt: sections[i]?.data?.generatedAt || null,
+        sourceAt: name === 'direct' ? sections[i]?.data?.snapshotAt || null : name === 'income' ? sections[i]?.data?.lastSaleDate || null : null,
+        ...(name === 'direct' ? { conversionAt: sections[i]?.data?.conversionAt || null, conversionError: sections[i]?.data?.conversionError || null } : {})
+      })), directLive: live?.token ? { on: true, since: live.at || null, tokenUntil: live.exp || null, verified: false } : { on: false, verified: false } });
   }
   if (name === 'get_direct_live') return directLiveTool(env, a);
   const live = { get_direct_report: directReportTool, get_direct_search_queries: directQueriesTool, get_metrika_sources: metrikaSourcesTool }[name];
@@ -510,7 +518,7 @@ async function sectionTool(env, name, a = {}) {
       try {
         const out = await directLive(acc, { campaign_id: q || undefined });
         if (out.error) return msg(out.error, true);
-        if (!q) { const snap = await env.BOOKS.get(sectionKey('direct'), { type: 'json' }); out.metrika = snap?.data?.metrika; }
+        if (!q) { const snap = await env.BOOKS.get(sectionKey('direct'), { type: 'json' }); out.metrika = snap?.data?.metrika; out.metrikaSource = { type: 'snapshot', updatedAt: snap?.updatedAt || null, sourceAt: snap?.data?.snapshotAt || null }; }
         return msg(out);
       } catch (e) {
         const snap = await env.BOOKS.get(sectionKey('direct'), { type: 'json' });
@@ -554,14 +562,19 @@ async function sectionTool(env, name, a = {}) {
     return msg({ book: a.book, lastSaleDate: d.lastSaleDate, updatedAt: item.updatedAt,
       count: found.length, rows: found.slice(0, 250) });
   }
-  if (name === 'get_direct_overview') return msg({ ...(a.liveError ? { liveError: a.liveError } : {}), updatedAt: item.updatedAt, sourceAt: d.snapshotAt,
-    campaigns: d.campaigns || [], daily: (d.daily || []).slice(-300),
+  if (name === 'get_direct_overview') return msg({ live: false, source: 'snapshot', ...(a.liveError ? { liveError: a.liveError } : {}), updatedAt: item.updatedAt, sourceAt: d.snapshotAt || null,
+    conversionAt: d.conversionAt || null, conversionError: d.conversionError || null,
+    note: 'Сохранённая копия; события покупки не подтверждают продажи конкретной книги. Ограничения выборки: расход до 300 строк, запросы до 50, конверсии до 1200.',
+    campaigns: d.campaigns || [], daily: (d.daily || []).slice(-300), conversions: (d.conversions || []).slice(-1200),
     queries: (d.queries || []).slice(0, 50), metrika: d.metrika });
   if (name === 'get_direct_campaign') {
     const q = String(a.campaign_id || '');
     const camp = (d.campaigns || []).find((x) => String(x.id) === q);
     if (!camp) return msg('Кампания не найдена.', true);
-    return msg({ updatedAt: item.updatedAt, campaign: camp,
+    return msg({ live: false, source: 'snapshot', ...(a.liveError ? { liveError: a.liveError } : {}), updatedAt: item.updatedAt, sourceAt: d.snapshotAt || null,
+      conversionAt: d.conversionAt || null, conversionError: d.conversionError || null, campaign: camp,
+      note: 'Сохранённая копия; выборка ограничена. События покупки не подтверждают продажи конкретной книги.',
+      conversions: (d.conversions || []).filter(x => String(x.cid) === q).slice(-1200),
       daily: (d.daily || []).filter((x) => String(x.cid) === q).slice(-90),
       queries: (d.queries || []).filter((x) => String(x.cid) === q).slice(0, 100),
       keywords: (d.keywords || []).filter((x) => String(x.cid) === q).slice(0, 100),
@@ -588,20 +601,23 @@ async function syncSection(req, env, name) {
 
 const msg = (x, isError = false) => ({ content: [{ type: 'text', text: typeof x === 'string' ? x : JSON.stringify(x, null, 2) }], ...(isError ? { isError: true } : {}) });
 async function callTool(env, name, a) {
+  if (!TOOLS.some(t => t.name === name)) return msg('Неизвестный инструмент.', true);
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return msg('Аргументы должны быть объектом.', true);
   const external = await sectionTool(env, name, a);
   if (external) return external;
   if (name === 'list_books') return msg(await indexOf(env.BOOKS));
   if (!validId(a?.book_id)) return msg('Укажите book_id из list_books.', true);
   const b = await env.BOOKS.get(bookKey(a.book_id), { type: 'json' });
   if (!b) return msg('Книга недоступна или доступ отозван.', true);
+  if (a.expected_updated_at != null && a.expected_updated_at !== b.updatedAt) return msg('Снимок книги изменился. Повторите list_chapters и начните чтение нужной главы заново.', true);
   if (name === 'get_book_context') return msg([b.context, '', 'Обновлено: ' + b.updatedAt, 'Глав: ' + b.chapters.length].join('\n'));
-  if (name === 'list_chapters') return msg({ book: b.title, updatedAt: b.updatedAt, chapters: b.chapters.map((c, i) => ({ chapter: i + 1, title: c.title, chars: c.text.length })) });
+  if (name === 'list_chapters') return msg({ book: b.title, source: 'snapshot', updatedAt: b.updatedAt, chapters: b.chapters.map((c, i) => ({ chapter: i + 1, title: c.title, chars: c.text.length })) });
   if (name === 'read_chapter') {
     const n = Number(a.chapter), chapter = Number.isInteger(n) && n >= 1 ? b.chapters[n - 1] : null;
     if (!chapter) return msg('Такой главы нет. Используйте list_chapters.', true);
     const offset = Number.isInteger(a.offset) && a.offset >= 0 ? a.offset : 0;
     const limit = Number.isInteger(a.limit) ? Math.min(30000, Math.max(1000, a.limit)) : 16000;
-    return msg({ book: b.title, chapter: n, title: chapter.title, offset, totalChars: chapter.text.length, nextOffset: offset + limit < chapter.text.length ? offset + limit : null, text: chapter.text.slice(offset, offset + limit) });
+    return msg({ book: b.title, source: 'snapshot', updatedAt: b.updatedAt, chapter: n, title: chapter.title, offset, totalChars: chapter.text.length, nextOffset: offset + limit < chapter.text.length ? offset + limit : null, text: chapter.text.slice(offset, offset + limit) });
   }
   if (name === 'search_book') {
     const q = String(a.query || '').trim().slice(0, 200);
@@ -616,7 +632,7 @@ async function callTool(env, name, a) {
       }
       if (found.length >= 18) break;
     }
-    return msg({ query: q, matches: found });
+    return msg({ book: b.title, source: 'snapshot', updatedAt: b.updatedAt, query: q, matches: found });
   }
   return msg('Неизвестный инструмент.', true);
 }
@@ -632,11 +648,11 @@ async function mcp(req, env) {
   let result;
   try {
     switch (body.method) {
-      case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'masterskaya-ai', version: '1.6.0' } }; break;
+      case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'masterskaya-ai', version: SERVER_VERSION } }; break;
       case 'ping': result = {}; break;
       case 'tools/list': result = { tools: TOOLS }; break;
       case 'tools/call':
-        result = await callTool(env, body.params?.name, body.params?.arguments || {});
+        result = await callTool(env, body.params?.name, body.params?.arguments ?? {});
         break;
       default: return json(req, { jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Method not found' } });
     }
@@ -705,7 +721,7 @@ export default {
     if (req.method === 'OPTIONS') return ORIGINS.has(origin)
       ? new Response(null, { status: 204, headers: headersOf(req) })
       : error(req, 403, 'Источник запрещён');
-    if (url.pathname === '/health') return json(req, { ok: !!env.BOOKS, configured: !!env.BOOKS && !!env.OWNER_UID && String(env.MCP_READ_KEY || '').length >= 32 });
+    if (url.pathname === '/health') return json(req, { ok: !!env.BOOKS, configured: !!env.BOOKS && !!env.OWNER_UID && String(env.MCP_READ_KEY || '').length >= 32, version: SERVER_VERSION });
     if (!env.BOOKS) return error(req, 503, 'Не подключено KV BOOKS');
     try {
       if (url.pathname === '/mcp') return await mcp(req, env);
