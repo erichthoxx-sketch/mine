@@ -14,7 +14,8 @@ export function historicalDiaryWindow({stats={},camp,cid,from,to,goal,skip=null}
   const count=goalCovered||conversions.length?conversions.reduce((n,r)=>n+r.conv[String(goal)],0):null;
   // Saved positive observations remain visible; price based on partial data is labelled accordingly.
   const cpa=cost!=null&&count>0&&!missing&&!outage?cost/count:null;
-  return {from,to,cost,clicks,count,cpa,cpc:cost!=null&&clicks>0?cost/clicks:null,ctr:impr>0?clicks/impr:null,complete,hasData:cost!=null||count!=null};
+  const issue=!camp||!camp.start?'Дата запуска не подтверждена':camp.start>from?'Часть периода до запуска кампании':!spendCovered?'Нет подтверждения периода расходов':missing?'В отчёте Яндекса отсутствуют значения цели за часть дат':outage?'В периоде отмечен сбой учёта':goal&&!goalCovered?'Нет подтверждения периода конверсий':'';
+  return {from,to,cost,clicks,count,cpa,issue,cpc:cost!=null&&clicks>0?cost/clicks:null,ctr:impr>0?clicks/impr:null,complete,hasData:cost!=null||count!=null};
 }
 export function diaryAdvice(x,camp,goals={}) {
   const A=x.shownBefore,B=x.shownAfter;

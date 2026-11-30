@@ -11,7 +11,11 @@ test('overlapping changes never imply proven rollback; conditional audience test
 test('diary has no redundant navigation or repeated next-step block',()=>{const html=readFileSync(new URL('../direct/js/views/log.js',import.meta.url),'utf8');assert.doesNotMatch(html,/Открыть кампанию|<b>Дальше:/);assert.match(html,/shownBefore/);});
 
 test('rendered diary retains actual before/after figures during a failed refresh',async()=>{
- const {logView}=await import('../direct/js/views/log.js');
+ const prior=globalThis.document;
+ globalThis.document={addEventListener(){}};
+ let logView;try {({logView}=await import('../direct/js/views/log.js'));} finally {if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
  const app={ctx:()=>({today:'2026-11-30',settings:{direct:{metrika:{counterId:42,goals:[{id:7,name:'Добавление в библиотеку'}]}}},data:{days:[],d_log:[{cid:1,ok:true,at:'2026-11-19T21:40:00Z',text:'Группа получила аудиторию «добавили, но не купили»'}]}}),snap:id=>id==='stats'?stats:{campaigns:[camp]}};
  const html=logView(app).html;assert.match(html,/11,00/);assert.match(html,/18,75/);assert.match(html,/Что делать сейчас/);assert.doesNotMatch(html,/Открыть кампанию/);
 });
+
+test('explains exact historical coverage gap',()=>{const a=win({...stats,convMissing:[{cid:1,date:'2026-11-12',goal:'7'}]},'2026-11-12','2026-11-18');assert.equal(a.complete,false);assert.match(a.issue,/отсутствуют значения цели/);assert.equal(a.cpa,null);});

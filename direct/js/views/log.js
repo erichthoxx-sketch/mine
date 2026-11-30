@@ -49,7 +49,7 @@ export function logView(a, cid = null, { recommendationsOnly = false } = {}) {
     return `<div class="item"><b>${esc(L.text)}</b>
       <div class="small muted" style="margin-top:4px">${when(L.at)} · ${BY[L.by]||'вы'}${L.demo?' · пример':''}</div>
       <div class="small ${tone}" style="margin-top:6px">${esc(label)}${x.near?' · ещё '+x.near+' правок в периоде':''}</div>
-      ${metrics?`<div class="small" style="margin-top:5px">${metrics}</div><div class="small muted" style="margin-top:4px">${dm(A.from)}–${dm(A.to)} / ${dm(B.from)}–${dm(B.to)}${!confirmed?' · полнота не подтверждена':''}</div>`:''}
+      ${metrics?`<div class="small" style="margin-top:5px">${metrics}</div><div class="small muted" style="margin-top:4px">${dm(A.from)}–${dm(A.to)} / ${dm(B.from)}–${dm(B.to)}${!confirmed?' · '+esc([...new Set([A.issue,B.issue].filter(Boolean))].join('; ')||'сохранённая статистика'):''}</div>`:''}
       ${L.why?`<details style="margin-top:8px"><summary class="small muted">Причина изменения</summary><p class="small">${esc(L.why)}</p></details>`:''}
       ${L.errors?.length?`<div class="small down">${esc(L.errors.join('; '))}</div>`:''}${L.warnings?.length?`<div class="small warnc">${esc(L.warnings.join('; '))}</div>`:''}</div>`;
   };
