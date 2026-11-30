@@ -88,7 +88,7 @@ export function decisionCenter({rows=[], main={}, stats={}, today, plan={}, metr
 
  // All proposal surfaces share this read-only gate. Explicit manual controls remain separate.
 export function decisionAllowsReview(D, row, log, today) {
-  if(!row || !row.convReady || goalKind(row)==='unknown' || row.camp.state!=='ON') return false;
+  if(!row || !row.convReady || !validDate(row.camp.start) || row.camp.start>today || goalKind(row)==='unknown' || row.camp.state!=='ON' || ['draft','ended','soon','stopped','idle'].includes(row.st?.key)) return false;
   const until=observationUntil(row,log,today);
   return !!until && until<=today && D.portfolio.evidence.ready &&
     !D.items.some(i=>i.priority===0 && (i.cid==null || String(i.cid)===String(row.camp.id)));
