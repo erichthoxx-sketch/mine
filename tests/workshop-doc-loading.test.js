@@ -33,3 +33,20 @@ test('Редактор запрашивает сокращённый докум�
   await assert.rejects(drive.getChapterDoc('test'), /403/);
   assert.equal(calls, 3);
 });
+
+
+import { syncQueue, assertReadableDoc, sameSnapshot } from '../writer/js/chapter-sync.js';
+test('Зависшая история не блокирует новое чтение глав; дубли объединяются', async () => {
+  const chapters=syncQueue(), history=syncQueue(); let finish;
+  const h=history.run('book',()=>new Promise(r=>{finish=r}));
+  const first=chapters.run('book',async()=>18); const duplicate=chapters.run('book',async()=>99);
+  assert.equal(first,duplicate);assert.equal(await first,18);
+  assert.equal(await chapters.run('book',async()=>19,{force:true}),19);
+  assert.equal(history.has('book'),true);finish();await h;
+});
+test('Неполный ответ не заменяет список глав; старая история не перезаписывает новый снимок',()=>{
+  assert.throws(()=>assertReadableDoc({documentId:'x',tabs:[{tabProperties:{tabId:'19'}}]}),/неполный/);
+  const doc={documentId:'x',tabs:[{tabProperties:{tabId:'19'},documentTab:{body:{content:[]}}}]};assert.equal(assertReadableDoc(doc),doc);
+  const before={fileId:'x',modifiedTime:'1',countedAt:'2'};
+  assert.equal(sameSnapshot({...before},before),true);assert.equal(sameSnapshot({...before,countedAt:'3'},before),false);
+});
