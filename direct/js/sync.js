@@ -64,8 +64,44 @@ export async function refresh(app, { onStep = () => {} } = {}) {
   });
   const cids = campaigns.filter((c) => c.state !== 'ARCHIVED').map((c) => c.id);
   const m = s.direct?.metrika || {}, goalIds = [...new Set([...campaigns.map((c) => c.goal).filter(Boolean).map(String), ...(m.goals || []).map((g) => String(g.id))])].slice(0, 10);
+  const old = snap(app, 'stats');
+  onStep('Расход по дням…');
+  const from = old?.daily?.length && old.at && Date.parse(old.at) > Date.now() - 23 * 86400000
+    ? weekStart(addDays(today, -29)) : weekStart(addDays(today, -89));
+  const day = await report(s, { name: 'days', fields: ['Date', 'CampaignId', 'CampaignName', 'Impressions', 'Clicks', 'Cost'], from, to: today });
+  const daily = mergeDaily(old?.daily || [], dailyRows(day), 400, today, from);
+  const spendFrom = old?.spendFrom && old.spendTo >= addDays(from, -1) && old.spendFrom < from ? [old.spendFrom, addDays(today,-400)].sort().at(-1) : from;
+  const assertCurrent = () => {
+    const current=app.ctx().settings;
+    if(user!==app.store.user?.uid || s.directToken!==current.directToken || Boolean(s.direct?.sandbox)!==Boolean(current.direct?.sandbox) ||
+      s.direct?.clientLogin!==current.direct?.clientLogin || s.direct?.proxy!==current.direct?.proxy ||
+      m.counterId!==current.direct?.metrika?.counterId || JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[])) throw Error('Подключение изменилось во время загрузки.');
+  };
+  const publishCore = async (patch={}) => {
+    assertCurrent();
+    await putSnap(app,[{...old,id:'stats',at:new Date().toISOString(),daily,spendFrom,spendTo:today,
+      mErr:'Обновление отчета по целям',queryGoalsReady:false,keywordGoalsReady:false,adGoalsAt:null,...patch}]);
+  };
+  await publishCore();
+  let conv = old?.conv || [], mErr='', mAt=old?.mAt||null, convFrom=old?.convFrom||null, convTo=old?.convTo||null;
+  if (old?.goalIds?.join(',')!==goalIds.join(',')) {conv=[];convFrom=null;convTo=null;mAt=null;}
+  if(goalIds.length && cids.length) {
+    try {
+      onStep('Цели рекламы…');
+      const cfrom=convFrom&&convTo>=addDays(today,-28)?addDays(today,-29):addDays(today,-89);
+      const raw=await report(s,{name:'conv',fields:['Date','CampaignId','Conversions'],from:cfrom,to:today,goals:goalIds,preserveMissingConversions:true});
+      // Missing cells in an unrelated campaign/goal must not block all other measurements.
+      const missing=raw.flatMap(r=>goalIds.filter(id=>!Object.keys(r).some(k=>k.startsWith('Conversions_'+id+'_')&&Number.isFinite(r[k])&&r[k]>=0)).map(goal=>({cid:r.CampaignId,date:r.Date,goal})));
+      const prior=old?.goalIds?.join(',')===goalIds.join(',')?(old.convMissing||[]):[];
+      var convMissing=[...prior.filter(r=>r.date<cfrom&&r.date>=addDays(today,-400)),...missing];
+      conv=mergeDaily(conv,convRows(raw),400,today,cfrom);
+      convFrom=convFrom&&convTo>=addDays(cfrom,-1)&&convFrom<cfrom?[convFrom,addDays(today,-400)].sort().at(-1):cfrom;
+      convTo=today;mAt=new Date().toISOString();
+    } catch(e){mErr=e.message||String(e);}
+  } else {conv=[];convFrom=null;convTo=null;mAt=null;}
+  await publishCore({conv,mErr,mAt,convFrom,convTo,goalIds,convMissing:convMissing||old?.convMissing||[]});
   let groups = [], keywords = [], ads = [];
-  if (cids.length) {
+  try { if (cids.length) {
     onStep('Группы и фразы…');
     groups = ((await getSafe(s, 'adgroups', { SelectionCriteria: { CampaignIds: cids }, FieldNames: ['Id', 'Name', 'CampaignId', 'NegativeKeywords'] },
       { SelectionCriteria: { CampaignIds: cids }, FieldNames: ['Id', 'Name', 'CampaignId'] })).AdGroups || [])
@@ -81,13 +117,9 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     ads = (ar.Ads || []).map((a) => ({ id: a.Id, gid: a.AdGroupId, cid: a.CampaignId, state: a.State, status: a.Status, note: a.StatusClarification || '',
       title: a.TextAd?.Title || '', title2: a.TextAd?.Title2 || '', text: a.TextAd?.Text || '', href: a.TextAd?.Href || '' }));
   }
-  const old = snap(app, 'stats');
-  onStep('Расход по дням…');
-  const from = old?.daily?.length && old.at && Date.parse(old.at) > Date.now() - 23 * 86400000
-    ? weekStart(addDays(today, -29)) : weekStart(addDays(today, -89));
-  const day = await report(s, { name: 'days', fields: ['Date', 'CampaignId', 'CampaignName', 'Impressions', 'Clicks', 'Cost'], from, to: today });
-  const daily = mergeDaily(old?.daily || [], dailyRows(day), 400, today, from);
-  const spendFrom = old?.spendFrom && old.spendTo >= addDays(from, -1) && old.spendFrom < from ? [old.spendFrom, addDays(today,-400)].sort().at(-1) : from;
+  } catch(e) { console.warn('Группы и объявления:',e); const prev=snap(app,'main')||{}; groups=prev.groups||[];keywords=prev.keywords||[];ads=prev.ads||[]; }
+  assertCurrent();
+  await putSnap(app,[{id:'main',at:new Date().toISOString(),sandbox:!!s.direct?.sandbox,campaigns,groups,keywords,ads}]);
   // по объявлениям и площадкам (поиск / сети) — чтобы заметить выгорание; сбой здесь не ломает загрузку
   let adDaily = old?.adDaily || [], adGoalsAt = null;
   try {
@@ -100,11 +132,10 @@ export async function refresh(app, { onStep = () => {} } = {}) {
       catch (e) { if (e.transient) throw e; adReport = await report(s, { name: 'ads', fields: adFields, from: afrom, to: today }); }
     } else adReport = await report(s, { name: 'ads', fields: adFields, from: afrom, to: today });
     adDaily = mergeAdDaily(adDaily, adRows(adReport), 120, today, afrom);
-  } catch (e) { if (e.transient) throw e; console.warn('объявления', e); }
+  } catch (e) { console.warn('объявления', e); }
   onStep('Фразы и поисковые запросы…');
-  const kwRows = await report(s, { name: 'kw', fields: ['CampaignId', 'CriterionId', 'Criterion', 'Impressions', 'Clicks', 'Cost'] });
-  const kw = {};
-  for (const r of kwRows) { const x = (kw[r.CriterionId] ||= { impr: 0, clicks: 0, cost: 0 }); x.impr += r.Impressions; x.clicks += r.Clicks; x.cost = Math.round((x.cost + r.Cost) * 100) / 100; }
+  let kw=old?.kw||{};
+  try { const kwRows=await report(s,{name:'kw',fields:['CampaignId','CriterionId','Criterion','Impressions','Clicks','Cost']});kw={};for(const r of kwRows){const x=(kw[r.CriterionId]||={impr:0,clicks:0,cost:0});x.impr+=r.Impressions;x.clicks+=r.Clicks;x.cost=Math.round((x.cost+r.Cost)*100)/100;} } catch(e){console.warn('Фразы:',e);}
   let queries = [], queryGoalsReady = false, queryProtected = [];
   try {
     queries = (await report(s, { name: 'queries', type: 'SEARCH_QUERY_PERFORMANCE_REPORT', fields: ['Query', 'CampaignId', 'AdGroupId', 'Criterion', 'Impressions', 'Clicks', 'Cost'] }))
@@ -154,18 +185,8 @@ export async function refresh(app, { onStep = () => {} } = {}) {
   // Цели Метрики: конверсии по дням и по фразам (Директ считает их сам) + поведение на странице книги.
   // Любая неудача здесь не ломает загрузку: остаются прошлые данные, причина — в mErr
   // цели из настроек Метрики + цели стратегий кампаний (за них платим — их и считаем)
-  let conv = old?.conv || [], kwConv = {}, mrows = old?.mrows || [], mErr = '', mAt = old?.mAt || null;
-  let mrowsErr = '', mrowsAt = old?.mrowsAt || null;
-  let convFrom = old?.convFrom || null, convTo = old?.convTo || null, keywordGoalsReady = false;
-  if (old?.goalIds && old.goalIds.join(',') !== goalIds.join(',')) { conv = []; convFrom = null; convTo = null; }
-  if (goalIds.length && cids.length) {
-    try {
-      onStep('Покупки по целям Метрики…');
-      const cfrom = convFrom && convTo >= addDays(today, -28) ? addDays(today, -29) : addDays(today, -89);
-      conv = mergeDaily(conv, convRows(requireGoalCoverage(await report(s, { name: 'conv', fields: ['Date', 'CampaignId', 'Conversions'], from: cfrom, to: today, goals: goalIds, preserveMissingConversions: true }), goalIds)), 400, today, cfrom);
-      convFrom = convFrom && convTo >= addDays(cfrom, -1) && convFrom < cfrom ? convFrom : cfrom;
-      convTo = today;
-      mAt = new Date().toISOString();
+  let kwConv={}, mrows=old?.mrows||[], mrowsErr='', mrowsAt=old?.mrowsAt||null, keywordGoalsReady=false;
+  if (goalIds.length && cids.length && !mErr) {
       try {
         kwConv = kwConvRows(await report(s, { name: 'kwconv', fields: ['CriterionId', 'Conversions'], goals: goalIds }));
         keywordGoalsReady = true;
@@ -178,9 +199,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
         queryGoalsReady = true;
         queries = queries.map((q) => { const key = `${q.cid}|${String(q.query || '').toLowerCase()}`; return { ...q, goalMeasured: measured.has(key), ...(qc[key] ? { conv: qc[key] } : {}) }; });
       } catch (e) { console.warn('конверсии по запросам', e); }
-    } catch (e) { mErr = e.transient ? 'Директ временно не отдал конверсии (сбой у Яндекса) — показаны прошлые.' : 'Конверсии по целям: ' + (e.message || e); }
   }
-  if (!goalIds.length || !cids.length) { mAt = null; conv = []; convFrom = null; convTo = null; }
   if (m.counterId) {
     try {
       onStep('Метрика: что делают на странице книги…');
@@ -188,6 +207,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
       mrowsAt = new Date().toISOString();
     } catch (e) { mrowsErr = e.message || String(e); }
   }
+  assertCurrent();
   const current = app.ctx().settings;
   if (user !== app.store.user?.uid || s.directToken !== current.directToken ||
     Boolean(s.direct?.sandbox) !== Boolean(current.direct?.sandbox) ||
@@ -203,10 +223,11 @@ export async function refresh(app, { onStep = () => {} } = {}) {
       incomeAt = new Date().toISOString();
     } catch (e) { incomeError = e.message || String(e); }
   }
+  assertCurrent();
   const at = new Date().toISOString();
   await putSnap(app, [
     { id: 'main', at, sandbox: !!s.direct?.sandbox, campaigns, groups, keywords, ads },
-    { id: 'stats', at, daily, spendFrom, spendTo: today, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, keywordGoalsReady, queryGoalsReady, queryProtected, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
+    { id: 'stats', at, daily, spendFrom, spendTo: today, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, convMissing:convMissing||old?.convMissing||[], keywordGoalsReady, queryGoalsReady, queryProtected, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
   ]);
 }
 
@@ -368,6 +389,12 @@ export async function refreshMetrika(app) {
   };
   const d30 = addDays(today, -29);
   const daily = await get('ym:s:date', addDays(today, -55), 100, 'ym:s:date');
+  const prior=snap(app,'mk')||{};
+  const sameCounter=String(prior.counterId)===String(m.counterId);
+  const base=sameCounter?prior:{};
+  const check=()=>{const current=app.ctx().settings;if(s.directToken!==current.directToken||m.counterId!==current.direct?.metrika?.counterId||JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[]))throw Error('Настройки Метрики изменились.');};
+  check();
+  if(daily!==null) await putSnap(app,[{...base,id:'mk',at:new Date().toISOString(),counterId:m.counterId,goals,daily,errors:[]}]);
   const sources = await get('ym:s:lastTrafficSource', d30, 20);
   const engines = await get('ym:s:lastSourceEngine', d30, 30);
   const devices = await get('ym:s:deviceCategory', d30, 10);
@@ -380,8 +407,9 @@ export async function refreshMetrika(app) {
   // права на счётчик (own — свой, edit — можно менять, view — только смотреть): от них зависит, можно ли включить фильтры
   let perm = null;
   try { perm = (await metrika(s, `management/v1/counter/${m.counterId}`, {})).counter?.permission || null; } catch { /* не важно */ }
-  const old = snap(app, 'mk') || {};
-  await putSnap(app, [{ id: 'mk', at: new Date().toISOString(), counterId: m.counterId, goals, perm: perm ?? old.perm ?? null, daily: daily ?? old.daily ?? [], sources: sources ?? old.sources ?? [], engines: engines ?? old.engines ?? [], devices: devices ?? old.devices ?? [], hours: hours ?? old.hours ?? [], pages: pages ?? old.pages ?? [], utm: utm ?? old.utm ?? [], litref: litref ?? old.litref ?? [], errors }]);
+  check();
+  const old = base;
+  await putSnap(app, [{ id: 'mk', at: daily!==null?new Date().toISOString():old.at||null, counterId: m.counterId, goals, perm: perm ?? old.perm ?? null, daily: daily ?? old.daily ?? [], sources: sources ?? old.sources ?? [], engines: engines ?? old.engines ?? [], devices: devices ?? old.devices ?? [], hours: hours ?? old.hours ?? [], pages: pages ?? old.pages ?? [], utm: utm ?? old.utm ?? [], litref: litref ?? old.litref ?? [], errors }]);
 }
 
 // Сайт автора: свой счётчик Метрики (тот же вход Яндекса). Цели сайта находятся по идентификаторам read, subscribe…

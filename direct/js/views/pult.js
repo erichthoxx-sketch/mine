@@ -163,8 +163,8 @@ export function pultView(a) {
   const rest = M.rows.filter((r) => !live.includes(r));
   return {
     html: `${!M.m?.counterId ? `<div class="alert">Подключите Метрику автора (⚙ Настройки) — без неё не видно добавлений в библиотеку и покупок, а значит, и окупаемости.</div>` : ''}
-    ${decisionCard(a, M, D)}
     ${portfolioCard(a)}
+    ${decisionCard(a, M, D)}
     ${!demo.on ? syncStatus(a, M) : ''}
     ${todayCard(a, M, tasks, wkOpen)}
     ${live.map(r=>card(r,byDecision.get(String(r.camp.id)) || (useCenter ? {title:'Справочные данные',reason:'Решения для этой кампании пока не формируются.'} : null))).join('') || '<div class="card"><p class="muted">Сейчас нет идущих кампаний.</p></div>'}

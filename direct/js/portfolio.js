@@ -22,7 +22,7 @@ export function spendEvidence(stats = {}, from, to, { now = Date.now(), today } 
   if (from > to) return { ready: true, reason: 'Период ещё не начался.' };
   const at = Date.parse(stats.at || '');
   if (!Number.isFinite(at) || now - at > 36 * 3600000 || at - now > 3600000) return { ready: false, reason: 'Нет свежего отчёта о расходах.' };
-  if (!stats.spendFrom || stats.spendFrom > from || !stats.spendTo || stats.spendTo < to) return { ready: false, reason: 'Отчёт не подтверждает покрытие всех дат.' };
+  if (!stats.spendFrom || stats.spendFrom > from || !stats.spendTo || stats.spendTo < to) return { ready: false, reason: 'Расход обновлён по ' + (stats.spendTo || 'неизвестную дату') + '; нужен отчёт по ' + to + '.' };
   if (today && stats.spendTo > today) return { ready: false, reason: 'Даты отчёта не согласованы.' };
   return { ready: true, reason: '' };
 }
@@ -32,6 +32,7 @@ export function campaignGoalEvidence(stats = {}, camp = {}, metrika = {}, goal, 
     conversionEvidence(stats, today, { now }).ready &&
     stats.goalIds?.map(String).includes(String(goal)) === true &&
     !!stats.convFrom && stats.convFrom <= from && !!stats.convTo && stats.convTo >= to &&
+    !(stats.convMissing||[]).some(r=>String(r.cid)===String(camp.id)&&String(r.goal)===String(goal)&&r.date>=from&&r.date<=to) &&
     !missingConversionsDuringSpend(stats.daily || [], from, to, skip, camp.id);
 }
 export function portfolioSummary({ month, today, plan = {}, stats = {}, campaigns = [], metrika = {}, skip = null, now = Date.now() }) {
