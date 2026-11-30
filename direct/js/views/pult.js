@@ -108,7 +108,7 @@ export function readyGoalActs(a) {
 function card(r, decision = null) {
   const { camp, book, st, econ: e, wk, lev, pay, visible:v } = r;
   const period=x=>x ? x.from.slice(8)+'.'+x.from.slice(5,7)+'–'+x.to.slice(8)+'.'+x.to.slice(5,7) : '';
-  const targetSub=x=>x?.count!=null ? period(x)+(x.cpa!=null?' · '+money(x.cpa)+' за цель':'') : esc(x?.issue || 'нет отчёта');
+  const targetSub=x=>x?.count!=null ? (x.cached?'сохранённые события · ':'')+period(x)+(x.cpa!=null?' · '+rub(x.cpa,2)+' за цель':'') : esc(x?.issue || 'нет отчёта');
   const tile = (k, v, s = '') => `<div><div class="k">${k}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
   return `<div class="card pult-c"><div class="row between"><a href="#" data-act="go" data-to="/c/${camp.id}"><h2 style="margin:0">${esc(book?.title ? `«${book.title}»` : camp.name)}</h2></a><span class="small ${TONE[st.tone]}">● ${esc(st.text)}</span></div>
     ${book?.title ? `<div class="small muted">${esc(camp.name)}</div>` : ''}
@@ -121,7 +121,8 @@ function card(r, decision = null) {
       ${v ? tile('Покупки',num(v.buy.count),targetSub(v.buy)) : tile('Покупки',num(e.buy30),e.cpaBuy!=null?'по '+money(e.cpaBuy):'за 30 дней')}
     </div>
     ${wk && (!v||v.week) ? `<div class="progress ${wk.share >= 0.9 ? 'warn' : ''}"><i style="width:${Math.min(100, wk.share * 100).toFixed(1)}%"></i></div>` : ''}
-    ${v&&(v.d30||v.historical)?(()=>{const t=v.d30||v.historical;return `<p class="small muted">${period(t)} · расход ${money(t.cost)} · показов ${num(t.impr)} · кликов ${num(t.clicks)} · CTR ${t.ctr!=null?num(t.ctr*100,1)+' %':'—'} · клик ${t.cpc!=null?rub(t.cpc,2):'—'}</p>`;})():''}
+    ${v&&(v.d30||v.historical)?(()=>{const t=v.d30||v.historical;return `<p class="small muted">${t.cached?'Сохранённые строки · ':''}${period(t)} · расход ${money(t.cost)} · показов ${num(t.impr)} · кликов ${num(t.clicks)} · CTR ${t.ctr!=null?num(t.ctr*100,1)+' %':'—'} · клик ${t.cpc!=null?rub(t.cpc,2):'—'}</p>`;})():''}
+    ${v?.comparison?.delta!=null?`<p class="small"><b>Цена цели: ${rub(v.comparison.before.cpa,2)} → ${rub(v.comparison.recent.cpa,2)}</b> · ${v.comparison.delta>0?'+':''}${num(v.comparison.delta*100,1)}% · ${period(v.comparison.recent)} к предыдущей неделе</p>`:''}
     <p class="small ${TONE[e.verdict.kind]}" style="margin:10px 0 0">${esc(v&&!r.convReady?'Окупаемость не рассчитана: не все показатели подтверждены.':e.verdict.text.charAt(0).toUpperCase() + e.verdict.text.slice(1))}${e.revenue != null && e.buy30 ? ` · расчет роялти по событиям покупки ≈ ${money(e.revenue)} (не подтвержденные продажи книги)` : ''}</p>
     ${e.libValue != null && r.perSale ? `<p class="small muted" style="margin:4px 0 0">≈ ${money(e.libValue)} за добавление — это оценка, а не деньги этой кампании: среднее роялти по книге × ${Math.round(e.libShare * 100)} % купивших в течение 30 дней после добавления. Учтены читательницы, пришедшие на эту книгу из кампании. Цель покупки может относиться и к другой книге автора.</p>` : ''}
     ${pay && pay.total != null ? `<p class="small" style="margin:6px 0 0"><b>С начала (${pay.days} дн.):</b> потрачено ${money(pay.cost)} · расчетный эквивалент роялти ${money(pay.back || 0)} → <span class="muted">события покупки любой книги: на 1 ₽ ≈ ${pay.ret.toFixed(2).replace('.', ',')} ₽ (оценка по средней цене продажи, не прибыль)</span></p>` : ''}
