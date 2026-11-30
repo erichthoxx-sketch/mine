@@ -97,7 +97,7 @@ export function priceHtml(g) {
 acts['gp.why'] = (d) => { openSheet('Почему так', d.t.split('\n').map((x) => `<p style="margin:0 0 10px">${esc(x)}</p>`).join('') + '<p class="small muted">Знаки «?» в Диагнозе объясняют каждую цифру подробнее.</p>', null); return false; };
 // Смену цели предлагаем, только когда покупок с рекламы хватает для обучения (этап «switch» с NEED_BUYS за 7 дней)
 export function readyGoalActs(a) {
-  if (demo.on || a.ctx().settings.direct?.sandbox) return [];
+  if (demo.on || a.ctx().settings.direct?.sandbox || a.ui.busy || a.snap('stats')?.detailsPending || a.snap('stats')?.detailsError) return [];
   let acts0 = []; try { acts0 = resolvedLaunches(a).map((L) => goalSwitch(L.plan)).filter(Boolean); } catch { return []; }
   if (!acts0.length) return [];
   const M = pultModel(a), rows = M.rows, D = decisionsOf(a,M), paired = new Set(D.parallel.flatMap(g=>g.campaigns.map(x=>String(x.cid))));
@@ -139,7 +139,7 @@ function syncStatus(a, M) {
     ['Передача в «Доходы»', stats.incomeError || (d.sandbox ? 'Песочница' : time(stats.incomeAt))],
     ['Продажи из «Доходов»', lastSale ? 'последняя дата продаж ' + lastSale.split('-').reverse().join('.') : 'нет загруженных продаж'],
   ];
-  return `<details class="card"><summary>Синхронизация данных</summary><div class="list">${lines.map(([name, value]) => `<div class="item"><b>${esc(name)}</b><div class="small muted">${esc(value)}</div></div>`).join('')}</div></details>`;
+  return `<details class="card"><summary>Синхронизация данных${a.ui.busy ? ' · обновляется' : ''}</summary><div class="list">${lines.map(([name, value]) => `<div class="item"><b>${esc(name)}</b><div class="small muted">${esc(value)}</div></div>`).join('')}</div></details>`;
 }
 
 export function pultView(a) {
@@ -163,9 +163,9 @@ export function pultView(a) {
   const rest = M.rows.filter((r) => !live.includes(r));
   return {
     html: `${!M.m?.counterId ? `<div class="alert">Подключите Метрику автора (⚙ Настройки) — без неё не видно добавлений в библиотеку и покупок, а значит, и окупаемости.</div>` : ''}
-    ${decisionCard(a, M, D)}
     ${portfolioCard(a)}
     ${!demo.on ? syncStatus(a, M) : ''}
+    ${decisionCard(a, M, D)}
     ${todayCard(a, M, tasks, wkOpen)}
     ${live.map(r=>card(r,byDecision.get(String(r.camp.id)) || (useCenter ? {title:'Справочные данные',reason:'Решения для этой кампании пока не формируются.'} : null))).join('') || '<div class="card"><p class="muted">Сейчас нет идущих кампаний.</p></div>'}
     ${rest.length ? `<div class="card"><h2>Остальные кампании</h2><div class="list">${rest.map((r) => `<a class="item" href="#" data-act="go" data-to="/c/${r.camp.id}"><div class="row between"><b>${esc(r.camp.name)}</b><span class="small muted">${esc(r.st.text)}</span></div>${r.econ.d30.cost ? `<div class="small muted">за 30 дней ${money(r.econ.d30.cost)}${r.econ.lib30 ? ` · в библиотеку ${num(r.econ.lib30)}` : ''}</div>` : ''}</a>`).join('')}</div></div>` : ''}
@@ -201,6 +201,7 @@ function todayCard(a, M, tasks, wkOpen) {
 }
 // Очередь предложений: всё, что приложение может сделать в кабинете само, — списком с галочками. Отмеченное — «Применить» или «Не надо».
 function queueOf(a) {
+  if(a.ui.busy || a.snap('stats')?.detailsPending || a.snap('stats')?.detailsError) return [];
   const c = a.ctx(), d = c.settings.direct || {}, main = a.snap('main') || {};
   let goalActs = [];
   goalActs = readyGoalActs(a);

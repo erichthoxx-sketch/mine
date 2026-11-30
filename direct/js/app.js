@@ -73,8 +73,14 @@ export async function reload({ quiet = false } = {}) {
   ui.busy = 'Загружаю…'; render();
   // последняя ошибка загрузки хранится в настройках — по ней «Настройка шаг за шагом» подсказывает, что не так
   const d = () => store.data.settings.direct || {};
+  const pullMetrika = async () => {
+    try { await refreshMetrika(app); }
+    catch(e){console.warn(e);return e;}
+    return null;
+  };
+  let metrikaJob;
   try {
-    const pull = () => refresh(app, { onStep: (t) => { ui.busy = t; render(); } });
+    const pull = () => {metrikaJob=pullMetrika();return refresh(app, { onStep: (t) => { ui.busy = t; render(); } });};
     if (store.user?.uid && navigator.locks) {
       const ran = await navigator.locks.request('direct-refresh:' + store.user.uid, { ifAvailable: true }, async (lock) => {
         if (!lock) return false;
@@ -96,15 +102,12 @@ export async function reload({ quiet = false } = {}) {
     if (e.transient) { clearTimeout(retryT); retryT = setTimeout(() => reload({ quiet: true }), 15 * 60000); }
     if (!demo.on) await store.saveSettings({ direct: { ...d(), lastError: { code: e.code || null, text: e.message || String(e), transient: !!e.transient, at: new Date().toISOString() } } }).catch(() => {});
   }
-  // Метрика — отдельно: работает, даже если Директ ещё не одобрил заявку или отказал
+  // Primary Metrika refresh ran independently; do not mark it fresh on failure.
   try {
-    ui.busy = 'Метрика…'; render(); await refreshMetrika(app);
-    if (d().metrikaError && !demo.on) await store.saveSettings({ direct: { ...d(), metrikaError: '' } });
-  } catch (e) {
-    console.warn(e);
-    if (!demo.on) await store.saveSettings({ direct: { ...d(), metrikaError: e.message || String(e) } }).catch(() => {});
-    if (!quiet) toast(e.transient ? OUTAGE_TEXT : e.message || String(e));
-  }
+    ui.busy='Метрика…';render();
+    const e=await (metrikaJob||pullMetrika());
+    if(!demo.on && (e||d().metrikaError)) await store.saveSettings({direct:{...d(),metrikaError:e?e.message||String(e):''}});
+  } catch(e){console.warn(e);}
   // сайт автора — свой счётчик; ошибка здесь не мешает остальному
   try { await refreshSite(app); } catch (e) { console.warn('Сайт:', e); }
   finally { try { await autoSyncKeywordLibrary(app); } catch(e){console.warn('Keyword library sync:',e);} ui.busy = ''; render(); }
@@ -219,7 +222,7 @@ store.init().then(async () => {
   await syncDemo();
   render();
   // свежие данные — сами: при открытии и раз в 15 минут, пока приложение открыто (и при возвращении во вкладку)
-  const stale = () => { const at = app.snap('main')?.at; return !at || Date.now() - Date.parse(at) > 15 * 60000; };
+  const stale = () => { const at=app.snap('stats')?.at, mk=app.snap('mk')?.at, needMk=!!store.data.settings.direct?.metrika?.counterId; return !at || app.snap('stats')?.spendTo!==todayISO() || Date.now()-Date.parse(at)>15*60000 || (needMk&&(!mk||Date.now()-Date.parse(mk)>15*60000)); };
   const tick = () => { if (store.data.settings.directToken && !demo.on && document.visibilityState === 'visible' && stale()) reload({ quiet: true }); };
   tick();
   setInterval(tick, 60000);

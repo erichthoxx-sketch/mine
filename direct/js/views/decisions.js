@@ -9,7 +9,7 @@ export function decisionsOf(a,M) {
     plan:M.c.settings.direct?.weeklyPortfolio?.[weekStart(M.c.today)],metrika:M.m,skip:outageSet(M.c.data.days || []),log:logOf(a)||[]});
 }
 export function decisionCard(a,M,D=null) {
-  if(demo.on || M.c.settings.direct?.sandbox) return '';
+  if(demo.on || M.c.settings.direct?.sandbox || a.ui.busy || M.stats.detailsPending || !M.stats.spendTo || M.stats.spendTo<M.c.today) return '';
   return renderDecisionCard(D || decisionsOf(a,M));
 }
 export function renderDecisionCard(D) {
@@ -21,8 +21,8 @@ export function renderDecisionCard(D) {
   const reviews=D.reviews.map(x=>'<div class="item"><b>'+esc(x.title)+'</b><div class="small muted">'+esc(status[x.status])+(x.status==='wait'?' до '+fmtShort(x.ready):'')+'</div>'+
     (x.before&&x.after?'<div class="small">'+esc(x.metric)+': '+cash(x.before.cpa)+' → '+cash(x.after.cpa)+' · событий '+num(x.before.count)+' → '+num(x.after.count)+(x.delta!=null?' · '+(x.delta>0?'+':'')+x.delta+'%':'')+'</div>':'')+'</div>').join('');
   const urgent=D.items.filter(x=>x.priority<=1).length;
-  return '<div class="card"><div class="row between"><h2 style="margin:0">Центр решений</h2><span class="small '+(urgent?'warnc':'muted')+'">'+(urgent?'Требуют проверки: '+urgent:'Нет срочных действий')+'</span></div><p class="small muted">Сначала риски и данные, затем рекомендации. Ничего не применяется автоматически.</p>'+
-    (D.pace?'<p class="small">Прогноз расхода до воскресенья: <b>'+cash(D.pace.projection)+'</b> · '+cash(D.pace.rate)+'/день по '+D.pace.elapsed+' полным дням. Без обещания открутки.</p>':'<p class="small muted">Прогноз недели появится после двух полных дней и свежего отчета.</p>')+
+  return '<div class="card"><div class="row between"><h2 style="margin:0">Центр решений</h2><span class="small '+(urgent?'warnc':'muted')+'">'+(urgent?'Требуют проверки: '+urgent:'Нет срочных действий')+'</span></div> '+
+    (D.pace?'<p class="small">Прогноз расхода до воскресенья: <b>'+cash(D.pace.projection)+'</b> · '+cash(D.pace.rate)+'/день по '+D.pace.elapsed+' полным дням. Без обещания открутки.</p>':'<p class="small muted">Прогноз: после двух полных дней недели.</p>')+
     '<div class="list">'+(D.items.slice(0,3).map(line).join('')||'<p class="small muted">Нет активных кампаний.</p>')+'</div>'+
     (D.items.length>3?'<details class="d-more"><summary>Еще '+(D.items.length-3)+' решений</summary><div class="list">'+D.items.slice(3).map(line).join('')+'</div></details>':'')+
     (D.parallel.length?'<details class="d-more"><summary>Параллельные кампании по книгам</summary>'+D.parallel.map(g=>'<div class="item"><b>'+esc(g.title)+'</b>'+g.campaigns.map(c=>'<div class="small muted">'+esc(c.name)+' · '+(c.kind==='buy'?'покупка':c.kind==='lib'?'библиотека':'цель не определена')+'</div>').join('')+'</div>').join('')+'<p class="small muted">Общая посадочная страница не доказывает пересечение аудитории; события разных целей не складываем.</p></details>':'')+
