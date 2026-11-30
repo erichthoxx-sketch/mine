@@ -7,6 +7,8 @@ import { placementRows } from '../qualitycalc.js';
 import { logOf } from '../demo.js';
 import './recommendations.js';
 import { pultModel } from './pult.js';
+import { decisionsOf } from './decisions.js';
+import { goalKind } from '../decisions.js';
 import { q } from './common.js';
 
 const app = () => window.__app;
@@ -55,9 +57,11 @@ function groupHtml(g, list) {
 }
 
 export function diagHtml(a, camp) {
-  const row = pultModel(a).rows.find((r) => r.camp.id === camp.id);
+  const M=pultModel(a), row = M.rows.find((r) => r.camp.id === camp.id);
+  const decision=decisionsOf(a,M).items.find(x=>String(x.cid)===String(camp.id));
+  const summary=decision?`<p class="small"><b>${esc(decision.title)}</b> · ${esc(decision.reason)}</p>`:'';
   const button = `<div class="row" style="margin-bottom:10px"><button class="primary" data-act="dg.recommend" data-cid="${camp.id}">Предложить изменения</button></div>`;
-  if (row && !row.convReady) return button + '<p class="muted">Для диагноза нужен свежий отчёт по целям кампании. Расход и клики показаны в карточке выше.</p>';
+  if (row && !row.convReady) return summary + button + '<p class="muted">Для диагноза нужен свежий отчёт по целям кампании. Расход и клики показаны в карточке выше.</p>';
   const D = diagOf(a, camp, row);
   if (!D) return '<p class="muted">Нет данных по кампании.</p>';
   const u = D.unit;
@@ -69,9 +73,9 @@ export function diagHtml(a, camp) {
       <div><div class="k">${u.margin == null ? 'Покупок с рекламы' : (u.margin >= 1 ? 'Запас' : 'Перерасход') + ' ' + q('margin')}</div><div class="v ${u.margin == null ? '' : u.margin >= 1 ? 'up' : 'down'}">${u.margin == null ? num(u.buy) : pc(Math.abs(u.margin - 1))}</div><div class="s">${u.margin == null ? 'за 30 дней' : u.margin >= 1 ? 'расчетная ценность выше цены' : 'расчетная ценность ниже цены'}</div></div></div>
     ${u.maxCpc != null ? `<p class="small" style="margin:8px 0 0">Точка безубыточности ${q('breakeven')}: при нынешней доле добавлений клик может стоить до <b>${rub(u.maxCpc, 1)}</b> (сейчас ${rub(u.cpc, 1)}); при нынешней цене клика из 100 кликов должны добавлять <b>${pc(u.needCr)}</b> (сейчас ${pc(u.cr)}).</p>` : ''}` : '';
   const funnel = `<h3>Воронка: неделя против трёх до неё ${q('funnel')}</h3><div class="dg-funnel">${D.funnel.map((x) => `<div class="dg-fs"><div class="small muted">${x.label}</div><b>${x.fmt(x.now)}</b><div class="small ${x.tone === 'bad' ? 'down' : x.tone === 'good' ? 'up' : 'muted'}">${x.d == null ? 'не с чем сравнить' : `${sign(x.d)} · было ${x.fmt(x.was)}`}</div></div>`).join('')}</div>`;
-  const neck = `<div class="dg-neck dg-${D.neck.k}"><div class="small muted">Узкое место ${q('neck')}</div><b>${esc(D.neck.title)}</b><p class="small" style="margin:4px 0 0">${esc(D.neck.text)}</p><p class="small" style="margin:6px 0 0"><b>Что сделать:</b> ${esc(D.neck.fix)}</p></div>`;
+  const neck = `<div class="dg-neck dg-${D.neck.k}"><div class="small muted">Узкое место ${q('neck')}</div><b>${esc(D.neck.title)}</b><p class="small" style="margin:4px 0 0">${esc(D.neck.text)}</p><p class="small" style="margin:6px 0 0"><b>Что проверить:</b> ${esc(D.neck.text)}. Решение о правках — в предложениях по кампании.</p></div>`;
   const groups = Object.entries(D.groups).map(([g, list]) => groupHtml(g, list)).join('');
-  return `<div class="dg-wrap">${button}<div class="row between" style="margin-bottom:6px"><span></span><button class="link small" data-act="dg.guide">Как читать диагноз</button></div>${head}${econ}${funnel}${neck}<h3>Цена добавления по дням ${q('trend')}</h3>${trendSvg(D)}
+  return `<div class="dg-wrap">${summary}${button}${row&&goalKind(row)==='buy'?'<p class="small muted">Ниже — дополнительный анализ привлечения в библиотеку, не оценка стратегии на покупки.</p>':''}<div class="row between" style="margin-bottom:6px"><span></span><button class="link small" data-act="dg.guide">Как читать диагноз</button></div>${head}${econ}${funnel}${neck}<h3>Цена добавления по дням ${q('trend')}</h3>${trendSvg(D)}
     ${groups ? `<h3>Где деньги работают, а где утекают ${q('segment')} <span class="small muted" style="font-weight:400">· 30 дней</span></h3>${groups}<p class="small muted">«Утечка» и «работает лучше» — только когда разница с остальными заметна наверняка (95 %); где кликов мало — «мало данных».</p>` : ''}
     ${duelHtml(D.duel)}</div>`;
 }

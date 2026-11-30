@@ -71,7 +71,7 @@ export function decisionCenter({rows=[], main={}, stats={}, today, plan={}, metr
     if(portfolio.evidence.ready && budget?.cap!=null && budget.cost>=budget.cap) {push(r,0,'Проверить лимит кампании','Контрольный лимит достигнут; не увеличивать его без отдельного решения.');continue;}
     if(!r.convReady || !ownGoal){push(r,0,'Проверить учет цели','Нельзя надежно определить эффективность текущей стратегии.');continue;}
     if(r.st?.key==='idle'){push(r,1,'Проверить показы','Проверить баланс, статус и настройки в кабинете; стратегию пока не менять.');continue;}
-    if(!until || today<until){push(r,2,'Оставить без изменений',until?'Период наблюдения до '+until+'.':'Дата запуска не подтверждена.',{until});continue;}
+    if(!validDate(r.camp.start) || !until || today<until){push(r,2,'Оставить без изменений',until?'Период наблюдения до '+until+'.':'Дата запуска не подтверждена.',{until});continue;}
     if(!usable){push(r,2,'Дождаться полных данных','Для оценки нужны семь полных дней расхода и выбранной цели.');continue;}
     const t=totals(stats.daily || [],from,to,cid), count=convTotal(stats.conv || [],from,to,cid,[ownGoal],skip), cpa=count>0?money(t.cost/count):null;
     const target=r.camp.cpa>0?money(r.camp.cpa*VAT):null, metric=kind==='buy'?'покупка':'библиотека';
@@ -84,4 +84,12 @@ export function decisionCenter({rows=[], main={}, stats={}, today, plan={}, metr
   }
   items.sort((a,b)=>a.priority-b.priority || (b.exposure||0)-(a.exposure||0) || String(a.cid??'').localeCompare(String(b.cid??'')));
   return {items,portfolio,pace,parallel,reviews:reviewChanges({log,rows,stats,today,metrika,skip,now})};
+}
+
+ // All proposal surfaces share this read-only gate. Explicit manual controls remain separate.
+export function decisionAllowsReview(D, row, log, today) {
+  if(!row || !row.convReady || goalKind(row)==='unknown' || row.camp.state!=='ON') return false;
+  const until=observationUntil(row,log,today);
+  return !!until && until<=today && D.portfolio.evidence.ready &&
+    !D.items.some(i=>i.priority===0 && (i.cid==null || String(i.cid)===String(row.camp.id)));
 }

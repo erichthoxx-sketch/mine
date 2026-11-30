@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decisionCenter, reviewChanges} from '../direct/js/decisions.js';
+import {decisionCenter, reviewChanges, decisionAllowsReview} from '../direct/js/decisions.js';
 const today='2026-11-26', now=Date.parse(today+'T12:00:00Z'), at=new Date(now).toISOString();
 const lib={id:1,state:'ON',start:'2026-10-01',goal:11,counters:[42],cpa:10,name:'Библиотеки'};
 const buy={...lib,id:2,goal:22,name:'Покупки'};
@@ -31,4 +31,12 @@ test('review uses seven complete days, refuses confounded or insufficient compar
  assert.equal(reviewChanges(args)[0].delta,-20);
  assert.equal(reviewChanges({...args,log:[...log,{cid:1,ok:true,appliedDate:'2026-11-19'}]})[0].status,'mixed');
  assert.equal(reviewChanges({...args,stats:{...args.stats,conv:[]}})[0].status,'few');
+});
+
+test('единая проверка блокирует оптимизацию при глобальном риске, неполных целях и в период наблюдения',()=>{
+ const r=row(lib), D=build();
+ assert.equal(decisionAllowsReview(D,r,[],today),true);
+ assert.equal(decisionAllowsReview(D,{...r,convReady:false},[],today),false);
+ assert.equal(decisionAllowsReview(D,r,[{cid:1,ok:true,do:'goal',at:'2026-11-24T10:00:00Z'}],today),false);
+ assert.equal(decisionAllowsReview({...D,items:[{cid:null,priority:0}]},r,[],today),false);
 });
