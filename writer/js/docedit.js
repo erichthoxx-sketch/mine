@@ -183,7 +183,7 @@ export function titleRequests(doc) {
       const ps = el.paragraph.paragraphStyle || {}, bps = body?.paragraph.paragraphStyle || {};
       const styled = isTitle && text === want && !lead && !gap && ps.namedStyleType === 'HEADING_1' && ps.alignment === 'CENTER' && !pt(ps.indentFirstLine) && !pt(ps.indentStart)
         && !pt(ps.spaceAbove) && pt(ps.spaceBelow) === TITLE_GAP && !pt(bps.spaceAbove)
-        && (el.paragraph.elements || []).filter((x) => x.textRun?.content.trim()).every((x) => { const ts = x.textRun.textStyle || {}; return ts.bold === true && !ts.italic && !ts.underline && pt(ts.fontSize) === TITLE_PT && (!font || ts.weightedFontFamily?.fontFamily === font.fontFamily); });
+        && (el.paragraph.elements || []).filter((x) => x.textRun?.content.trim()).every((x) => { const ts = x.textRun.textStyle || {}; return ts.bold === true && !ts.italic && !ts.underline && pt(ts.fontSize) === TITLE_PT && (!font || !ts.weightedFontFamily?.fontFamily || ts.weightedFontFamily.fontFamily === font.fontFamily); });
       if (styled) continue;
       // правки — снизу вверх, чтобы номера знаков выше не сдвигались
       if (gap) out.push({ deleteContentRange: { range: { startIndex: el.endIndex, endIndex: body.startIndex, ...tid } } });
@@ -200,6 +200,43 @@ export function titleRequests(doc) {
   };
   walk(doc?.tabs);
   return out;
+}
+
+
+// При вставке из Google Документов/чата через пустую строку восстанавливаем обычные интервалы.
+// Только главы с систематическими пустыми абзацами и без заданных интервалов.
+// Пустые строки сцен, таблицы и текстовые стили не переписываем.
+export function chapterFormatRequests(doc) {
+  const out = [], PT = n => ({ magnitude: n, unit: 'PT' });
+  const text = e => (e.paragraph?.elements || []).map(x => x.textRun?.content || '').join('');
+  const blank = e => !!e?.paragraph && text(e) === '\n' && e.endIndex - e.startIndex === 1 &&
+    (e.paragraph.elements || []).every(x => !!x.textRun);
+  const walk = list => {
+    for (const t of list || []) {
+      walk(t.childTabs);
+      const {tabId, title} = t.tabProperties || {};
+      if (!tabId || !/^\s*(пролог|глава|эпилог)/i.test(title || '')) continue;
+      const p = (t.documentTab?.body?.content || []).filter(e => !e.sectionBreak);
+      if (p.some(e => !e.paragraph)) continue;
+      const nonempty = p.filter(e => text(e).trim());
+      if (nonempty.length < 5 || !isChapterTitle(text(nonempty[0]).trim().replace(/\u000b/g,' '))) continue;
+      const body = nonempty.slice(1);
+      const gaps = [];
+      for (let i=1;i<p.length-1;i++) {
+        const e=p[i];
+        if (blank(e) && text(p[i-1]).trim() && text(p[i+1]).trim() &&
+            p[i-1].endIndex===e.startIndex && e.endIndex===p[i+1].startIndex) gaps.push(e);
+      }
+      if (gaps.length < 3 || gaps.length < (nonempty.length-1)*0.6 ||
+          body.some(e => pt(e.paragraph.paragraphStyle?.spaceAbove) || pt(e.paragraph.paragraphStyle?.spaceBelow))) continue;
+      const range = (startIndex,endIndex) => ({startIndex,endIndex,tabId});
+      out.push({updateParagraphStyle:{range:range(body[0].startIndex,body.at(-1).endIndex-1),paragraphStyle:{spaceAbove:PT(12),spaceBelow:PT(12)},fields:'spaceAbove,spaceBelow'}});
+      // Заголовок и первый абзац оформляет titleRequests. Индексы выше первого абзаца остаются прежними.
+      for (const e of gaps.reverse()) if (e.startIndex >= body[0].endIndex) out.push({deleteContentRange:{range:range(e.startIndex,e.endIndex)}});
+    }
+  };
+  walk(doc?.tabs);
+  return [...out,...titleRequests(doc)];
 }
 
 // Пустые строки между абзацами (20.11.2026, её жалоба: «опять двойные пробелы перед абзацами»). Браузер при копировании

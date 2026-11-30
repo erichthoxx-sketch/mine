@@ -23,7 +23,7 @@ test('Редактор запрашивает сокращённый докум�
   const doc = { documentId: 'test', tabs: [{ tabProperties: { tabId: '18', title: 'Глава 18' }, documentTab: { body: { content: [] }, namedStyles: {} } }] };
   let calls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
-    assert.match(new URL(url).searchParams.get('fields'), /documentTab\(body\(content\),namedStyles\)/);
+    assert.match(new URL(url).searchParams.get('fields'), /^documentId,title,revisionId,tabs\(tabProperties,documentTab\(body\(content\),namedStyles\),childTabs\)$/);
     if (++calls === 1) return { ok: true, json: () => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })) };
     return Response.json(doc);
   });

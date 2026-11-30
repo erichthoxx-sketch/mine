@@ -21,6 +21,7 @@ import { bookAiCard } from './bookai.js';
 import { ownTasks, bookOfTask, addOwnTask, tdText } from '../../../js/tdtasks.js';
 import { isOpen, ideaTitle } from '../ideacalc.js';
 import { syncQueue, sameSnapshot } from '../chapter-sync.js';
+import { chapterFormatRequests } from '../docedit.js';
 import { contestCard } from './plan.js';
 import { resizeImage } from '../../../js/img.js';
 import { bookSeg } from './legend.js';
@@ -331,8 +332,8 @@ export function bookPage(a, id) {
 // 4 — текст версии делится по названиям вкладок; начало месяца и недели записываются в историю книги
 export const GAINS_V = 5; // 5 — запасной подсчёт по заголовкам глав, если в старых версиях нет названий вкладок
 const COUNT_RULE = 5; // 4 — объём = только рукопись: «Пролог», «Глава …», «Эпилог» (без «От автора», промтов и черновиков); 5 — прирост без промтов
-const bookRefreshes = syncQueue(), historyRefreshes = syncQueue();
-// Актуальные главы никогда не ждут старые версии. Чтение не изменяет Google Документ.
+const bookRefreshes = syncQueue(), historyRefreshes = syncQueue(), formatRefreshes = syncQueue();
+// Сначала список глав, отдельно оформление и история версий.
 export async function refreshOne(a, b, force = false) {
   if (!b?.fileId) return false;
   return bookRefreshes.run(b.id, () => refreshBook(a, a.ctx().wbooksById[b.id] || b, force), { force });
@@ -353,6 +354,16 @@ async function refreshBook(a, b, force) {
   const history = recordProgress(ruleChanged ? {} : cur.history, c.today, r.total);
   const base = { ...cur, title: cur.title || meta.name, chars: r.total, tabs: r.tabs, modifiedTime: meta.modifiedTime, webViewLink: meta.webViewLink, mimeType: meta.mimeType, countedAt: new Date().toISOString(), history, countRule: COUNT_RULE, ...(r.svc ? { svc: r.svc } : {}), ...(r.svc?.synopsis ? { synopsis: r.svc.synopsis } : {}) };
   await a.store.patch('w_books', b.id, { ...(cur.title ? {} : { title: meta.name }), chars: r.total, tabs: r.tabs, modifiedTime: meta.modifiedTime, webViewLink: meta.webViewLink, mimeType: meta.mimeType, countedAt: base.countedAt, history, countRule: COUNT_RULE, ...(r.svc ? { svc: r.svc } : {}), ...(r.svc?.synopsis ? { synopsis: r.svc.synopsis } : {}) });
+  // Возвращаем прежнее автооформление, но уже после записи списка глав.
+  // Ревизия защищает от изменений, сделанных автором после чтения.
+  if (doc?.revisionId && (force || !/^\/ed\//.test(a.ui?.route || ''))) {
+    const format = formatRefreshes.run(b.id, async () => {
+      if (a.store.user?.uid !== uid || a.ctx().wbooksById[b.id]?.fileId !== b.fileId) return;
+      const reqs = chapterFormatRequests(doc);
+      if (reqs.length) await drive.docUpdate(b.fileId, reqs, { revisionId: doc.revisionId });
+    }).catch(e => { console.warn('Оформление глав:', e); if (force) toast('Главы загружены, оформление не обновилось: ' + e.message); });
+    if (force) await format;
+  }
   // Только после сохранения списка глав; отдельная очередь не блокирует следующие чтения.
   if (!historyRefreshes.has(b.id)) historyRefreshes.run(b.id, () => refreshHistory(a, cur, base, meta, r, doc, history, ruleChanged, regain, c, uid)).catch(e => console.warn('История версий:', e));
   return true;

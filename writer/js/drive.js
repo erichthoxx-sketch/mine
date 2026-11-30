@@ -339,7 +339,7 @@ export async function getDoc(id, { timeout = 60000, fields = '' } = {}) {
   }
 }
 // Редактору нужны текст, индексы и стили, а не все объекты/настройки документа.
-const CHAPTER_FIELDS = 'documentId,title,revisionId,body(content),namedStyles,tabs(tabProperties,documentTab(body(content),namedStyles),childTabs)';
+const CHAPTER_FIELDS = 'documentId,title,revisionId,tabs(tabProperties,documentTab(body(content),namedStyles),childTabs)';
 const chapterReads = new Map();
 const temporaryReadError = (e) => e instanceof TypeError || /не ответили вовремя|Google Диск: (?:429|5\d\d)\b/.test(e.message || '');
 async function readChapterDoc(id, timeout, retryTimeout) {
@@ -366,10 +366,10 @@ export async function getChapterDoc(id, { timeout = 45000, retryTimeout = 90000 
 function invalidateChapterReads(id) {
   for (const key of chapterReads.keys()) if (JSON.parse(key)[0] === id) chapterReads.delete(key);
 }
-export async function docUpdate(id, requests) {
+export async function docUpdate(id, requests, { revisionId = '' } = {}) {
   if (isLocalDev) return mock.update(id, requests);
   invalidateChapterReads(id);
-  try { return await (await gfetch(`https://docs.googleapis.com/v1/documents/${id}:batchUpdate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requests }) })).json(); }
+  try { return await (await gfetch(`https://docs.googleapis.com/v1/documents/${id}:batchUpdate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requests, ...(revisionId ? { writeControl: { requiredRevisionId: revisionId } } : {}) }) })).json(); }
   finally { invalidateChapterReads(id); }
 }
 

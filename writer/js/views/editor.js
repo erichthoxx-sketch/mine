@@ -115,7 +115,10 @@ async function pullFresh(b) {
     const doc = await drive.getChapterDoc(b.fileId), tab = findTab(doc, ed.tabId || ed.title);
     const content = tab ? tab.documentTab?.body?.content : (doc.tabs ? null : doc.body?.content);
     if (!content || ed !== current || ed.saving) return;
-    if (blocksText(contentToBlocks(content)) === ed.baseText) return;
+    const nextBlocks = contentToBlocks(content), nextText = blocksText(nextBlocks);
+    const nextNamed = tab ? namedStylesOf(tab) : {}, nextBase = nextNamed.NORMAL_TEXT?.run?.z || 12;
+    if (nextText === ed.baseText && blocksToHtml(nextBlocks, nextNamed, nextBase) === ed.html) return;
+    if (ed.dirty && nextText === ed.baseText) return; // не заменяем несохранённый текст при изменении только оформления
     if (ed.dirty) { ed.conflict = true; const st = document.getElementById('edstat'); if (st) st.textContent = 'глава менялась в Документе — сохраните вручную'; return; }
     await load(current.key, b, current.title, { doc });
   } catch { /* нет сети — в следующий раз */ }
@@ -294,7 +297,7 @@ async function save({ auto = false } = {}) {
   try {
     if (!auto) await drive.ensureToken();
     // перед записью — свежая версия: если главу правили в Документе после открытия — спрашиваем (авто — не трогаем)
-    const doc = await drive.getDoc(b.fileId);
+    const doc = await drive.getChapterDoc(b.fileId);
     const tab = findTab(doc, ed.tabId || ed.title);
     const content = tab ? tab.documentTab?.body?.content : doc.body?.content;
     if (!content) throw new Error('вкладка главы не найдена');
@@ -303,7 +306,7 @@ async function save({ auto = false } = {}) {
       if (auto) { ed.saving = false; ed.conflict = true; const st = document.getElementById('edstat'); if (st) st.textContent = 'глава менялась в Документе — сохраните вручную'; return; }
       if (!(await ask('Эту главу изменили в Google Документе после того, как вы её открыли здесь. Сохранить вашу версию поверх?', 'Сохранить поверх'))) { ed.saving = false; setStatus(); return; }
     }
-    await drive.docUpdate(b.fileId, saveRequests(blocks, ed.tabId, contentEnd(content)));
+    await drive.docUpdate(b.fileId, saveRequests(blocks, ed.tabId, contentEnd(content)), { revisionId: doc.revisionId });
     ed.baseText = blocksText(blocks); ed.html = el.innerHTML; ed.dirty = false; ed.conflict = false;
     ed.savedAt = new Date().toTimeString().slice(0, 5);
     ls.del(draftKey(ed.key));
@@ -311,7 +314,7 @@ async function save({ auto = false } = {}) {
     try { const { refreshOne } = await import('./books.js'); await refreshOne(app(), app().ctx().wbooksById[b.id], true); } catch { /* не страшно */ }
     // обновление книги само выравнивает строку с названием главы в Документе — запоминаем главу такой, какой она стала,
     // иначе следующее автосохранение решит, что главу правили в Документе, и остановится («сохраните вручную»)
-    try { const d2 = await drive.getDoc(b.fileId), t2 = findTab(d2, ed.tabId || ed.title), c2 = t2 ? t2.documentTab?.body?.content : d2.body?.content; if (c2) ed.baseText = blocksText(contentToBlocks(c2)); } catch { /* в следующий раз */ }
+    try { const d2 = await drive.getChapterDoc(b.fileId), t2 = findTab(d2, ed.tabId || ed.title), c2 = t2 ? t2.documentTab?.body?.content : d2.body?.content; if (c2 && !ed.dirty) { ed.baseText = blocksText(contentToBlocks(c2)); } } catch { /* в следующий раз */ }
   } catch (e) { if (!auto) toast('Не сохранилось: ' + e.message + ' Текст остался в черновике на устройстве.'); }
   ed.saving = false; setStatus();
 }
