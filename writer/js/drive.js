@@ -2,6 +2,7 @@
 // дальше Google просит подтвердить одним нажатием. На localhost — пробный «диск» для проверки интерфейса.
 import { googleClientId } from '../../js/firebase-config.js';
 import { charsFromDocsJson, charsFromDocxXml, gainOf } from './wcalc.js';
+import { assertReadableDoc } from './chapter-sync.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive';
 export const MIME = {
@@ -199,7 +200,7 @@ export const loadJsZip = () => (jszip ||= (async () => {
 export async function countFile(file) {
   if (isLocalDev) return mock.count(file);
   if (file.mimeType === MIME.doc) {
-    const j = await getDoc(file.id);
+    const j = await getChapterDoc(file.id);
     return charsFromDocsJson(j);
   }
   const buf = await (await gfetch(`${DRIVE}/${file.id}?alt=media&supportsAllDrives=true`)).arrayBuffer();
@@ -213,10 +214,17 @@ export async function countFile(file) {
 // Обе версии считаются одинаково (выгрузка текста), поэтому разница честная.
 // count — как считать знаки в тексте версии (по умолчанию весь текст; для Документа с промтами — только рукопись)
 // diag — для «как посчитано»: сколько версий, с какой версией сравнивали каждую дату и каким способом
-export async function gainsSince(file, dates, count = countPlain, diag = {}) {
+export async function gainsSince(file, dates, count = countPlain, diag = {}, { timeout = 45000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try { return await readGains(file, dates, count, diag, controller.signal); }
+  catch (e) { if (controller.signal.aborted) throw Error('История версий Google не ответила вовремя. Главы уже обновлены.'); throw e; }
+  finally { clearTimeout(timer); }
+}
+async function readGains(file, dates, count, diag, signal) {
   const out = Object.fromEntries(dates.map((d) => [d, null]));
   if (isLocalDev) return out;
-  const j = await (await gfetch(`${DRIVE}/${file.id}/revisions?fields=revisions(id,modifiedTime,exportLinks)&pageSize=1000`)).json();
+  const j = await (await gfetch(`${DRIVE}/${file.id}/revisions?fields=revisions(id,modifiedTime,exportLinks)&pageSize=1000`, { signal })).json();
   const revs = (j.revisions || []).sort((a, b) => a.modifiedTime.localeCompare(b.modifiedTime));
   diag.revs = revs.length; diag.first = revs[0]?.modifiedTime || ''; diag.at = {};
   if (!revs.length) return out;
@@ -232,9 +240,9 @@ export async function gainsSince(file, dates, count = countPlain, diag = {}) {
     if (file.mimeType === MIME.doc) {
       const url = rev.now ? `${DRIVE}/${file.id}/export?mimeType=text/plain` : rev.exportLinks?.['text/plain'];
       if (!url) throw new Error('нет выгрузки версии');
-      n = count(await (await gfetch(url)).text());
+      n = count(await (await gfetch(url, { signal })).text());
     } else {
-      const buf = await (await gfetch(`${DRIVE}/${file.id}/revisions/${rev.id}?alt=media`)).arrayBuffer();
+      const buf = await (await gfetch(`${DRIVE}/${file.id}/revisions/${rev.id}?alt=media`, { signal })).arrayBuffer();
       const Zip = await loadJsZip();
       n = charsFromDocxXml(await (await Zip.loadAsync(buf)).file('word/document.xml').async('string'));
     }
@@ -334,13 +342,13 @@ export async function getDoc(id, { timeout = 20000, fields = '' } = {}) {
 const CHAPTER_FIELDS = 'documentId,revisionId,body(content),namedStyles,tabs(tabProperties,documentTab(body(content),namedStyles),childTabs)';
 export async function getChapterDoc(id, { timeout = 20000, retryTimeout = 35000 } = {}) {
   try {
-    return await getDoc(id, { timeout, fields: CHAPTER_FIELDS });
+    return assertReadableDoc(await getDoc(id, { timeout, fields: CHAPTER_FIELDS }));
   } catch (e) {
     // Только повтор чтения, не записи. Ошибки авторизации и доступа не маскируем.
     if (e instanceof NeedAuth) throw e;
-    if (/Google Диск: 400\b/.test(e.message)) return getDoc(id, { timeout: retryTimeout });
+    if (/Google Диск: 400\b|неполный/.test(e.message)) return assertReadableDoc(await getDoc(id, { timeout: retryTimeout }));
     if (e instanceof TypeError || /не ответили вовремя|Google Диск: 5\d\d\b/.test(e.message)) {
-      return getDoc(id, { timeout: retryTimeout, fields: CHAPTER_FIELDS });
+      return assertReadableDoc(await getDoc(id, { timeout: retryTimeout, fields: CHAPTER_FIELDS }));
     }
     throw e;
   }
