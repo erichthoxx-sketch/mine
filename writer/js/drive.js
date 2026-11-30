@@ -323,6 +323,18 @@ export async function fileBlob(file) {
   return (await gfetch(`${DRIVE}/${file.id}?alt=media&supportsAllDrives=true`)).blob();
 }
 
+// Drive API — другой транспорт, чем Docs API. Только чтение, никакой записи.
+export async function exportChapterText(id, { timeout = 15000 } = {}) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => { controller.abort(); reject(Error('Google Диск не ответил вовремя.')); }, timeout);
+  });
+  const read = async () => (await gfetch(DRIVE + '/' + encodeURIComponent(id) + '/export?mimeType=text%2Fplain', { signal: controller.signal })).text();
+  try { return await Promise.race([read(), deadline]); }
+  finally { clearTimeout(timer); }
+}
+
 // ---------- редактор главы: прочитать документ со вкладками и записать вкладку ----------
 export async function getDoc(id, { timeout = 60000, fields = '' } = {}) {
   if (isLocalDev) return mock.doc(id);

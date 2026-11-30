@@ -2,7 +2,8 @@
 // шрифт, жирный/курсив/подчёркнутый/зачёркнутый). Пишем здесь — черновик на устройстве, сохраняем в Документ по кнопке
 // (Ctrl+S) или автоматически. Инструменты писателя: типографика («ёлочки», тире), поиск и замена, режим фокуса,
 // статистика (слова, знаки, а.л., за сессию), переход между главами.
-import { esc, acts, toast, ask, openSheet } from '../../../js/ui.js';
+import { esc, acts, toast, ask, openSheet, copyRich } from '../../../js/ui.js';
+import { chapterFromExport } from '../chapter-export.js';
 import { fmtDate, num, plural } from '../../../js/format.js';
 import { ic } from '../../../js/icons.js';
 import * as drive from '../drive.js';
@@ -129,14 +130,45 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
   if (document.visibilityState !== 'visible' || !ed || !/^\/ed\//.test(app()?.ui?.route || '')) return;
   const b = app().ctx().wbooksById[ed.bookId]; if (b) { pullAt = 0; pullFresh(b); }
 });
+// Резервный текст доступен через Drive, даже если тяжёлый запрос Docs завис.
+// Не выдаём экспорт без tabId и стилей за редактируемый оригинал.
+async function exportPreview(current, b) {
+  if (ed !== current || current.status === 'ready') return;
+  const meta = (b.tabs || []).find(t => t.title === current.title);
+  if (!meta?.lead || !Number.isSafeInteger(meta.chars)) return;
+  current.exportLoading = true;
+  try {
+    const raw = await drive.exportChapterText(b.fileId);
+    const text = chapterFromExport(raw, meta);
+    if (!text) throw Error('Не удалось однозначно сверить главу с последней синхронизацией.');
+    if (ed !== current) return;
+    if (!current.preview || blocksText(current.preview.blocks || []) !== text) {
+      const blocks = text.split('\n').map((t,i) => ({
+        st: i===0 ? {n:'HEADING_1',a:'CENTER',sa:0,sb:18} : {sa:i===1?0:12,sb:12},
+        runs: t ? [{t,b:i===0,...(i===0?{z:14}:{})}] : []
+      }));
+      current.preview = {blocks, named:{}, base:11, tabId:current.preview?.tabId || meta.tabId || '', at:new Date().toISOString(), source:'export'};
+    }
+  } catch(e) { if (ed === current) current.exportErr = e.message || String(e); }
+  finally {
+    if (ed === current) {
+      current.exportLoading = false;
+      if (app().ui.route.startsWith('/ed/')) app().rerender();
+    }
+  }
+}
 // ---------- загрузка главы ----------
 async function load(key, b, title, { authorize = false, doc = null } = {}) {
   const current = { key, bookId: b.id, title, status: 'loading', preview: ls.get(previewKey(b, title)) };
   ed = current;
+  let reserveTimer;
   try {
     if (authorize) await drive.ensureToken();
     if (ed !== current) return;
-    doc ||= await drive.getChapterDoc(b.fileId);
+    if (!doc) {
+      reserveTimer = setTimeout(() => { void exportPreview(current, b); }, 4000);
+      doc = await drive.getChapterDoc(b.fileId);
+    }
     if (ed !== current) return;
     const tab = findTab(doc, title);
     const content = tab ? tab.documentTab?.body?.content : (doc.tabs ? null : doc.body?.content);
@@ -153,8 +185,9 @@ async function load(key, b, title, { authorize = false, doc = null } = {}) {
       draft: draft && draft.text !== text ? draft : null };
   } catch (e) {
     if (ed !== current) return;
-    ed = { ...current, status: 'error', auth: e instanceof drive.NeedAuth, err: e.message };
-  }
+    Object.assign(current, { status: 'error', auth: e instanceof drive.NeedAuth, err: e.message });
+    if (!current.auth && !current.exportLoading && !current.preview && !current.exportErr) void exportPreview(current, b);
+  } finally { clearTimeout(reserveTimer); }
   if (app().ui.route.startsWith('/ed/')) app().rerender();
 }
 
@@ -168,12 +201,13 @@ export function editorView(a, bookId, title) {
   const back = `<a class="btn back" href="#" data-act="ed.back" data-id="${b.id}">← ${backTo}</a>`;
   const tabId = ed.tabId || ed.preview?.tabId || '';
   const google = b.fileId ? `<a class="btn" href="https://docs.google.com/document/d/${encodeURIComponent(b.fileId)}/edit${tabId ? '?tab=' + encodeURIComponent(tabId) : ''}" target="_blank" rel="noopener noreferrer">Открыть в Google Документах</a>` : '';
-  const preview = ed.preview?.blocks ? `<div class="ed-paper"><p class="small muted">Последняя загруженная копия · только чтение до связи с Google</p><div class="editor" style="--ed-zoom:${pref('zoom', 1)}">${blocksToHtml(ed.preview.blocks, ed.preview.named, ed.preview.base)}</div></div>` : '';
-  if (ed.status === 'loading') return { html: `<p>${back}</p><div class="card"><p class="muted" role="status">Загружаю «${esc(title)}» из Google Документа…</p><div class="row"><button data-act="ed.reload">Повторить загрузку</button>${google}</div><p class="small muted">Версия ${esc(window.__V || 'локальная')}</p></div>${preview}` };
+  const preview = ed.preview?.blocks ? `<div class="ed-paper"><p class="small muted">${ed.preview.source === 'export' ? 'Текст из резервной выгрузки Google Диска. Оригинальные стили недоступны; редактирование в Документах.' : 'Последняя загруженная копия · только чтение до связи с Google'}</p><button class="btn" data-act="ed.copyPreview">Скопировать текст главы</button><div class="editor" style="--ed-zoom:${pref('zoom', 1)}">${blocksToHtml(ed.preview.blocks, ed.preview.named, ed.preview.base)}</div></div>` : '';
+  const diagnostic = `<p class="small muted">Версия ${esc(window.__V || 'локальная')} · ${ed.exportLoading ? 'Читаю резервную выгрузку Диска…' : ed.exportErr ? 'Резервная выгрузка: ' + esc(ed.exportErr) : ed.preview?.source === 'export' ? 'Резервный текст загружен' : 'Основной источник: Google Docs API'}</p>`;
+  if (ed.status === 'loading') return { html: `<p>${back}</p><div class="card"><p class="muted" role="status">Загружаю «${esc(title)}» из Google Документа…</p><div class="row"><button data-act="ed.reload">Повторить загрузку</button>${google}</div>${diagnostic}</div>${preview}` };
   if (ed.status === 'error') {
     const detail = ed.auth ? 'Обновите доступ к Google, чтобы открыть главу.' : ed.err;
     return { html: `<p>${back}</p><div class="card"><p role="alert">Не получилось открыть главу. ${esc(detail)}</p>
-      <div class="row"><button class="primary" data-act="ed.reload">${ed.auth ? 'Подключить Google и открыть главу' : 'Попробовать ещё раз'}</button>${google}</div></div>${preview}` };
+      <div class="row"><button class="primary" data-act="ed.reload">${ed.auth ? 'Подключить Google и открыть главу' : 'Попробовать ещё раз'}</button>${google}</div>${diagnostic}</div>${preview}` };
   }
   const chs = chapterList(b).map((t) => t.title), i = chs.indexOf(title);
   const prev = i > 0 ? chs[i - 1] : null, next = i >= 0 && i < chs.length - 1 ? chs[i + 1] : null;
@@ -565,6 +599,10 @@ acts['ch.add'] = async (d) => {
 };
 acts['ed.goto'] = (d) => { clearFind(); app().go(`/ed/${ed.bookId}/${encodeURIComponent(d.t)}`); };
 acts['ed.back'] = (d) => { const to = app().ui.edBack; app().ui.edBack = ''; app().go(to || '/book/' + d.id); }; // из Легенды или Маркетинга — обратно туда
+acts['ed.copyPreview'] = async () => {
+  if (ed?.preview?.blocks && await copyRich(blocksText(ed.preview.blocks))) toast('Текст главы скопирован');
+  return false;
+};
 acts['ed.reload'] = () => {
   const a = app(), b = ed && a.ctx().wbooksById[ed.bookId];
   if (!b || !['error', 'loading'].includes(ed.status)) return false;
