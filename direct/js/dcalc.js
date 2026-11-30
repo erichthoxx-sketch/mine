@@ -633,7 +633,7 @@ export function auditCampaign({ camp, main = {}, stats = {}, log = [], today, ec
     if (g.conv) add('info', 'Покупки', `За 30 дней ${g.conv} покупок по ${Math.round(g.cpa)} ₽`, g.conv < 5 ? 'Покупок пока мало — цена покупки ещё «плавает».' : '');
     if (/CONVERSION|CPA/.test(camp.strategy?.search || '') && g.conv < 10 && !(camp.goal && !(m.main || []).map(String).includes(String(camp.goal)))) add('info', 'Стратегия', 'Стратегия на конверсии при малом числе покупок', 'Ей нужны данные, чтобы учиться. Если покупок мало, подумайте о ближней цели (например, добавление в библиотеку, если такая цель есть).', { lesson: 'strategy' });
     // экономика
-    const rev = Number(econ.rev) || null, cr = econ.cr ? econ.cr / 100 : g.cr;
+    const rev = econ.automatic ? null : Number(econ.rev) || null, cr = econ.cr ? econ.cr / 100 : g.cr;
     if (rev && cr && w.cpc != null) {
       const max = rev * cr;
       if (w.cpc > max) add('fix', 'Экономика', `Клик ${Math.round(w.cpc * 10) / 10} ₽ дороже допустимого ${Math.round(max * 10) / 10} ₽`, 'При такой цене клика покупатель обходится дороже, чем приносит.', { how: 'Поднимайте конверсию (объявление ↔ страница книги) или снижайте цену клика (точнее фразы, минус-слова). Расширять пока рано.', lesson: 'econ' });
@@ -643,11 +643,12 @@ export function auditCampaign({ camp, main = {}, stats = {}, log = [], today, ec
     if (!m.main?.length) add('info','Покупки','Цель покупки не выбрана','Счётчик настроен. Для отчёта нужна однозначная цель покупки.');
     else add('wait','Покупки','Отчёт по покупкам неполный',goalIssue || 'Счётчик настроен, но свежие конверсии не подтверждены.');
   } else add('fix', 'Покупки', 'Метрика не подключена', 'Без неё видно только клики: непонятно, какие фразы приводят покупателей.', { how: '⚙ Настройки → «Яндекс Метрика».', lesson: 'goals' });
-  if (!econ.rev) add('info', 'Экономика', 'Не задан доход с покупателя', 'Впишите его в теме «Экономика книги» — приложение посчитает допустимую цену клика и сравнит с вашей.', { lesson: 'econ' });
+  if (econ.automatic && Number.isFinite(econ.perSale) && econ.qty>0) add('info','Экономика',`Среднее роялти с продажи: ${rubS(econ.perSale)}`,`По книге из «Доходов»: ${econ.qty} продаж за 60 дней, все источники.`);
+  else if (econ.automatic && Number.isFinite(econ.portfolioPerSale) && econ.portfolioQty>0) add('info','Экономика',`Среднее роялти каталога: ${rubS(econ.portfolioPerSale)}`,`Из «Доходов»: ${econ.portfolioQty} продаж за 60 дней. Роялти рекламируемой книги отдельно пока не сопоставлено.`);
 
   // сколько тратить
   const value = Number(econ.rev) || Number(econ.perSale) || null;
-  if (m?.counterId && goalsReady && m.main?.length) { const sh = spendHint(camp, spendAdvice({ camp, daily, conv: stats.conv || [], today, goals: m.main, skip, value })); if (sh) add(sh.status, sh.area, sh.title, sh.why, { how: sh.how, lesson: sh.lesson }); }
+  if (!econ.automatic && m?.counterId && goalsReady && m.main?.length) { const sh = spendHint(camp, spendAdvice({ camp, daily, conv: stats.conv || [], today, goals: m.main, skip, value })); if (sh) add(sh.status, sh.area, sh.title, sh.why, { how: sh.how, lesson: sh.lesson }); }
   // выгорание объявлений и аудитории
   const fh = fatigueHints({ main, stats, today, cid, goals: goalsReady && m?.main?.length ? m.main : null, skip });
   for (const x of fh) add(x.status, x.area, x.title, x.why, { how: x.how, act: x.act, actLabel: x.actLabel, lesson: x.lesson });
