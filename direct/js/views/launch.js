@@ -10,6 +10,7 @@ import { demo } from '../demo.js';
 import { bookCampaignsHtml } from './attribution.js';
 import { landingId, sameLandingCampaigns } from '../attribution.js';
 import { conversionEvidence } from '../evidence.js';
+import { readyGoalActs } from './pult.js';
 
 const app = () => window.__app;
 const saveLaunch = (patch) => saveL(app(), app().ui.launchId, patch); // план открытой книги
@@ -65,6 +66,7 @@ export function launchView(a, id = null) {
   const running = !!fl.actualStart, steps = phaseSteps(p), done = steps.filter((s) => s.ok).length;
   const bookId = landingId(p.bookUrl), peers = sameLandingCampaigns(bookId, main.campaigns, main.ads);
   const otherBuy = peers.some((x) => x.id !== p.picked?.id && x.state === 'ON' && p.buy && String(x.goal) === String(p.buy.id));
+  const switchAction = !otherBuy ? readyGoalActs(a).find(x=>String(x.campaign)===String(p.picked?.id)) : null;
   const evidence = conversionEvidence(stats, c.today);
   const verifiedGoal = (g) => g && evidence.ready && stats.goalIds?.map(String).includes(String(g.id)) && stats.convFrom && stats.convFrom <= fl.actualStart && stats.convTo >= c.today && p.picked?.counters?.map(String).includes(String(L.m?.counterId)) ? g.id : null;
   const xl = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.lib) });
@@ -77,7 +79,7 @@ export function launchView(a, id = null) {
       <h3 class="fl-now">Сейчас: ${p.phase === 'prep' ? 'готовим кампанию' : p.phase === 'free' ? 'копим добавления в библиотеку' : 'продаём подписку'} <span class="small muted">${done} из ${steps.length}</span></h3>
       <div class="fl-checklist">${steps.map(stepRow).join('')}</div>
       ${otherBuy ? '<p class="small muted">На эту книгу уже включена отдельная кампания на покупки. Не меняйте цель основной автоматически; сравните обе кампании.</p>' : ''}
-      ${!otherBuy && goalSwitch(p) ? `<div class="row" style="margin-top:10px">${actBtn(goalSwitch(p), `Сменить цель на «${esc(p.buy.name)}»`, 'primary')}<span class="small muted">проверь цену покупки и бюджет перед подтверждением</span></div>` : ''}
+      ${switchAction ? `<div class="row" style="margin-top:10px">${actBtn(switchAction, `Сменить цель на «${esc(p.buy.name)}»`, 'primary')}<span class="small muted">проверь цену покупки и бюджет перед подтверждением</span></div>` : ''}
     </div>
     <div class="card fl-panel"><div class="row between"><h2 style="margin:0">Деньги</h2><span class="small muted">${money(p.money.budget)} ${p.money.src === 'direct' ? '· из Директа' : '· план'}</span></div>
       <div class="fl-checklist">${bc.lines.map((l) => `<div class="fl-check-item ${l.ok ? 'fl-check-done' : ''}"><span class="fl-check-icon" aria-hidden="true">${l.ok ? '✓' : '!'}</span><span>${l.k === 'month' ? `${esc(fmtMonth(l.month))}: ` : ''}${esc(l.text)}</span></div>`).join('')}</div>

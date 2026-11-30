@@ -4,12 +4,21 @@ import { isDemo, logOf } from '../demo.js';
 import { campaignRecommendations } from '../recommendations.js';
 import { applyRecommendation } from '../recommendation-actions.js';
 import { pultModel } from './pult.js';
+import { decisionsOf } from './decisions.js';
+import { decisionAllowsReview } from '../decisions.js';
 
 let applying = false;
 function model(a, cid) {
   const pult = pultModel(a);
-  return campaignRecommendations({ row: pult.rows.find((r) => r.camp.id === cid),
-    main: pult.main, stats: pult.stats, today: pult.c.today, log: logOf(a) || [] });
+  const row=pult.rows.find(r=>r.camp.id===cid), log=logOf(a)||[];
+  if(!isDemo() && !pult.c.settings.direct?.sandbox) {
+    const D=decisionsOf(a,pult);
+    if(!decisionAllowsReview(D,row,log,pult.c.today)) {
+      const block=D.items.find(x=>x.priority===0&&(x.cid==null||String(x.cid)===String(cid))) || D.items.find(x=>String(x.cid)===String(cid));
+      return {items:[], note:block ? block.title+'. '+block.reason : 'Недостаточно надежных данных для изменений.'};
+    }
+  }
+  return campaignRecommendations({ row, main: pult.main, stats: pult.stats, today: pult.c.today, log });
 }
 
 acts['dg.recommend'] = ({ cid }) => {

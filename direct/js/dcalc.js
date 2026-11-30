@@ -68,6 +68,12 @@ export function budgetPace(daily, { budget, from, today }) {
 // ---------- цели Метрики: покупки и другие конверсии (их считает сам Директ по целям счётчика) ----------
 const convCols = (row) => Object.keys(row).filter((k) => /^Conversions_\d+_/.test(k));
 const goalIdOf = (k) => k.split('_')[1];
+const validGoal = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+// Missing cells are not measured zeros. Reject incomplete daily reports before replacing history.
+export function requireGoalCoverage(rows, ids) {
+  if (rows.some(r => ids.some(id => !convCols(r).some(k => goalIdOf(k) === String(id) && validGoal(r[k]))))) throw new Error('Отчёт содержит неполные данные по целям.');
+  return rows;
+}
 // Строки отчёта «по дням» с Goals → [{date, cid, conv: {цель: число}}] (дни без конверсий не храним)
 export function convRows(rows) {
   return rows.map((r) => ({ date: r.Date, cid: r.CampaignId, conv: Object.fromEntries(convCols(r).map((k) => [goalIdOf(k), r[k] || 0]).filter(([, v]) => v > 0)) }))
@@ -434,7 +440,7 @@ export function adRows(rows) {
     const cols = convCols(r);
     return { date: r.Date, cid: r.CampaignId, aid: r.AdId, net: r.AdNetworkType === 'AD_NETWORK' ? 'n' : 's',
       impr: r.Impressions, clicks: r.Clicks, cost: r2(r.Cost),
-      ...(cols.length ? { goalMeasured: true, goals: Object.fromEntries(cols.map((k) => [goalIdOf(k), r[k] || 0])) } : {}) };
+      ...(cols.length ? { goalMeasured: cols.every(k => validGoal(r[k])), goals: Object.fromEntries(cols.filter(k => validGoal(r[k])).map((k) => [goalIdOf(k), r[k]])) } : {}) };
   });
 }
 export function mergeAdDaily(old = [], fresh = [], keep = 120, today = null, replaceFrom = null) {

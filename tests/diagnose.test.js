@@ -7,7 +7,7 @@ const day = (i) => new Date(Date.UTC(2026, 10, 19) - i * 864e5).toISOString().sl
 
 test('отчёт «кто кликает» → строки с целями', () => {
   const r = segRows([{ CampaignId: 7, AdNetworkType: 'AD_NETWORK', Device: 'MOBILE', Gender: 'GENDER_FEMALE', Age: 'AGE_25_34', Impressions: '100', Clicks: '10', Cost: '90.5', Conversions_9002_LSCCD: '3', Conversions_9001_LSCCD: '0' }]);
-  assert.deepEqual(r, [{ cid: 7, net: 'n', dev: 'MOBILE', gen: 'GENDER_FEMALE', age: 'AGE_25_34', impr: 100, clicks: 10, cost: 90.5, goals: { 9002: 3 } }]);
+  assert.deepEqual(r, [{ cid: 7, net: 'n', dev: 'MOBILE', gen: 'GENDER_FEMALE', age: 'AGE_25_34', impr: 100, clicks: 10, cost: 90.5, goals: { 9002: 3, 9001: 0 } }]);
 });
 
 test('разрез: утечка и «работает лучше» — только при заметной разнице, мало кликов — «мало данных»', () => {
@@ -68,4 +68,26 @@ test('все кампании в одной таблице: свой Дирек�
   const { rows, verdict } = compareRows({ direct: [{ id: 7, name: 'Вдова — ЕПК', book: 'Вдова', cost: 8000, score: 81, grade: 'good', share: 1.5, enough: true }], income, partners: [{ id: 'p', name: 'Иванова' }] });
   assert.deepEqual(rows.map((x) => [x.who, x.kind]), [['Мой Директ', 'good'], ['Иванова', 'bad']]);
   assert.match(verdict, /рассчитана разными способами/);
+});
+
+test('неизвестная экономика не дает рекомендации увеличить бюджет', () => {
+  const daily = [{date: day(0), cid: 1, impr: 2000, clicks: 200, cost: 1000}];
+  const conv = [{date: day(0), cid: 1, conv: {'9002': 20}}];
+  const D = diagnose({camp: {id: 1}, daily, conv, goals: {lib: '9002'}, today: day(0)});
+  assert.equal(D.financialStatus, 'unknown');
+  assert.match(D.neck.fix, /Не увеличивать бюджет/);
+});
+test('пересекающиеся разрезы не складываются в гарантированную экономию', () => {
+  const daily = [{date: day(0), cid: 1, impr: 10000, clicks: 1250, cost: 11250}];
+  const conv = [{date: day(0), cid: 1, conv: {'9002': 163}}];
+  const segments = [
+    {cid: 1, net: 'n', dev: 'MOBILE', gen: 'GENDER_FEMALE', age: 'AGE_25_34', clicks: 1000, cost: 9000, goals: {'9002': 160}},
+    {cid: 1, net: 'n', dev: 'DESKTOP', gen: 'GENDER_MALE', age: 'AGE_35_44', clicks: 250, cost: 2250, goals: {'9002': 3}},
+  ];
+  const D = diagnose({camp: {id: 1}, daily, conv, segments, goals: {lib: '9002'}, today: day(0)});
+  assert.equal(D.neck.k, 'leak');
+  assert.match(D.neck.fix, /суммы не складываются/);
+  assert.match(D.neck.fix, /не гарантировано/);
+  const missing = diagnose({camp: {id: 1}, daily, conv, segments: [segments[0], {...segments[1], goals: {}}], goals: {lib: '9002'}, today: day(0)});
+  assert.equal(missing.groups.dev, undefined);
 });

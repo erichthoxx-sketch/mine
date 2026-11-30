@@ -6,6 +6,7 @@ import { MICRO, dailyRows, mergeDaily, adRows, mergeAdDaily, toRequest, resultOf
 import { demoSnapshot, demoMetrikaSnap, demoSiteSnap, isDemo, snap, putSnap, putLog } from './demo.js';
 import { todayISO, addDays, weekStart, bookIdFor } from '../../js/calc.js';
 import { segRows } from './diagnose.js';
+import { requireGoalCoverage } from './dcalc.js';
 import { matchingSaleName } from './bookeconomics.js';
 import { bookOfCampaign, campaignBookLinks } from './pult.js';
 import { SESSION_METRICS, goalMetric, mkRows, SITE_COUNTER, siteGoalIds } from './mcalc.js';
@@ -95,7 +96,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     const adFields = ['Date', 'CampaignId', 'AdId', 'AdNetworkType', 'Impressions', 'Clicks', 'Cost'];
     let adReport;
     if (goalIds.length) {
-      try { adReport = await report(s, { name: 'ads-goals', fields: [...adFields, 'Conversions'], goals: goalIds, from: afrom, to: today }); adGoalsAt = new Date().toISOString(); }
+      try { adReport = await report(s, { name: 'ads-goals', fields: [...adFields, 'Conversions'], goals: goalIds, preserveMissingConversions: true, from: afrom, to: today }); adGoalsAt = new Date().toISOString(); }
       catch (e) { if (e.transient) throw e; adReport = await report(s, { name: 'ads', fields: adFields, from: afrom, to: today }); }
     } else adReport = await report(s, { name: 'ads', fields: adFields, from: afrom, to: today });
     adDaily = mergeAdDaily(adDaily, adRows(adReport), 120, today, afrom);
@@ -104,7 +105,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
   const kwRows = await report(s, { name: 'kw', fields: ['CampaignId', 'CriterionId', 'Criterion', 'Impressions', 'Clicks', 'Cost'] });
   const kw = {};
   for (const r of kwRows) { const x = (kw[r.CriterionId] ||= { impr: 0, clicks: 0, cost: 0 }); x.impr += r.Impressions; x.clicks += r.Clicks; x.cost = Math.round((x.cost + r.Cost) * 100) / 100; }
-  let queries = [], queryGoalsReady = false;
+  let queries = [], queryGoalsReady = false, queryProtected = [];
   try {
     queries = (await report(s, { name: 'queries', type: 'SEARCH_QUERY_PERFORMANCE_REPORT', fields: ['Query', 'CampaignId', 'AdGroupId', 'Criterion', 'Impressions', 'Clicks', 'Cost'] }))
       .map((r) => ({ query: r.Query, cid: r.CampaignId, gid: r.AdGroupId, kw: r.Criterion, impr: r.Impressions, clicks: r.Clicks, cost: r.Cost }))
@@ -121,7 +122,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
       // Сначала пытаемся получить конверсии по каждой площадке; если API их не даёт,
       // показываем старый отчёт, но НЕ разрешаем автоматическое исключение.
       if (goalIds.length) {
-        try { placements = await report(s, { name: 'traffic-placements-goals', fields: [...baseFields, 'Conversions'], goals: goalIds, from: addDays(today, -29), to: today }); }
+        try { placements = await report(s, { name: 'traffic-placements-goals', fields: [...baseFields, 'Conversions'], goals: goalIds, preserveMissingConversions: true, from: addDays(today, -29), to: today }); }
         catch (e) {
           if (e.transient) throw e;
           placements = await report(s, { name: 'traffic-placements', fields: baseFields, from: addDays(today, -29), to: today });
@@ -145,7 +146,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     try {
       onStep('Кто кликает: устройства, пол, возраст…');
       const f = ['CampaignId', 'AdNetworkType', 'Device', 'Gender', 'Age', 'Impressions', 'Clicks', 'Cost'];
-      const raw = goalIds.length ? await report(s, { name: 'segments-goals', fields: [...f, 'Conversions'], goals: goalIds, from: addDays(today, -29), to: today })
+      const raw = goalIds.length ? await report(s, { name: 'segments-goals', fields: [...f, 'Conversions'], goals: goalIds, preserveMissingConversions: true, from: addDays(today, -29), to: today })
         : await report(s, { name: 'segments', fields: f, from: addDays(today, -29), to: today });
       segments = segRows(raw); segAt = new Date().toISOString(); segErr = '';
     } catch (e) { segErr = e.message || String(e); console.warn('сегменты:', e); }
@@ -161,7 +162,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
     try {
       onStep('Покупки по целям Метрики…');
       const cfrom = convFrom && convTo >= addDays(today, -28) ? addDays(today, -29) : addDays(today, -89);
-      conv = mergeDaily(conv, convRows(await report(s, { name: 'conv', fields: ['Date', 'CampaignId', 'Conversions'], from: cfrom, to: today, goals: goalIds })), 400, today, cfrom);
+      conv = mergeDaily(conv, convRows(requireGoalCoverage(await report(s, { name: 'conv', fields: ['Date', 'CampaignId', 'Conversions'], from: cfrom, to: today, goals: goalIds, preserveMissingConversions: true }), goalIds)), 400, today, cfrom);
       convFrom = convFrom && convTo >= addDays(cfrom, -1) && convFrom < cfrom ? convFrom : cfrom;
       convTo = today;
       mAt = new Date().toISOString();
@@ -171,9 +172,11 @@ export async function refresh(app, { onStep = () => {} } = {}) {
       } catch (e) { console.warn('конверсии по фразам', e); }
       // какие поисковые запросы приводят к добавлениям и покупкам (отдельно: не вышло — остальное не страдает)
       if (queries.length) try {
-        const qc = queryConvRows(await report(s, { name: 'qconv', type: 'SEARCH_QUERY_PERFORMANCE_REPORT', fields: ['Query', 'CampaignId', 'Conversions'], goals: goalIds }));
+        const raw = requireGoalCoverage(await report(s, { name: 'qconv', type: 'SEARCH_QUERY_PERFORMANCE_REPORT', fields: ['Query', 'CampaignId', 'Conversions'], goals: goalIds, preserveMissingConversions: true }), goalIds);
+        const qc = queryConvRows(raw), measured = new Set(raw.map(r => `${r.CampaignId}|${String(r.Query || '').toLowerCase()}`));
+        queryProtected = raw.filter(r => Object.keys(r).some(k => /^Conversions_/.test(k) && r[k] > 0)).map(r => ({ cid: r.CampaignId, query: r.Query }));
         queryGoalsReady = true;
-        queries = queries.map((q) => { const c = qc[`${q.cid}|${String(q.query || '').toLowerCase()}`]; return c ? { ...q, conv: c } : q; });
+        queries = queries.map((q) => { const key = `${q.cid}|${String(q.query || '').toLowerCase()}`; return { ...q, goalMeasured: measured.has(key), ...(qc[key] ? { conv: qc[key] } : {}) }; });
       } catch (e) { console.warn('конверсии по запросам', e); }
     } catch (e) { mErr = e.transient ? 'Директ временно не отдал конверсии (сбой у Яндекса) — показаны прошлые.' : 'Конверсии по целям: ' + (e.message || e); }
   }
@@ -203,7 +206,7 @@ export async function refresh(app, { onStep = () => {} } = {}) {
   const at = new Date().toISOString();
   await putSnap(app, [
     { id: 'main', at, sandbox: !!s.direct?.sandbox, campaigns, groups, keywords, ads },
-    { id: 'stats', at, daily, spendFrom, spendTo: today, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, keywordGoalsReady, queryGoalsReady, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
+    { id: 'stats', at, daily, spendFrom, spendTo: today, adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds, keywordGoalsReady, queryGoalsReady, queryProtected, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
   ]);
 }
 
@@ -424,12 +427,15 @@ export const lastPlanErrors = [];
 export async function execPlan(app, plan, by = 'auto') {
   const done = [];
   lastPlanErrors.length = 0;
+  // Legacy autoPlan must never become an unattended write path again.
+  if (by !== 'app') { lastPlanErrors.push('План применяется только после ручного подтверждения.'); return done; }
+  if (!isDemo() && app.ctx().settings.direct?.sandbox) { lastPlanErrors.push('План недоступен в песочнице.'); return done; }
   for (const p of plan) {
     try {
       if (p.act) { const r = await apply(app, p.act, { by }); if (r?.errors?.length) continue; }
       else if (p.rule === 'places') {
         const r = await excludePlaces(app, p.cid, p.places);
-        await putLog(app, { id: 'l' + uid(), at: new Date().toISOString(), by, do: 'exclude', cid: p.cid, text: `Кампания «${r.name}»: исключены площадки ${p.places.join(', ')}`, why: (by === 'auto' ? 'автоправило: ' : '') + '20+ кликов и больше половины отказов', ok: !r.errors.length, errors: r.errors, warnings: [] });
+        await putLog(app, { id: 'l' + uid(), at: new Date().toISOString(), by, do: 'exclude', cid: p.cid, text: `Кампания «${r.name}»: исключены площадки ${p.places.join(', ')}`, why: (by === 'auto' ? 'автоправило: ' : '') + 'Проверить отчет: 150+ кликов, 85%+ отказов и отсутствие зарегистрированных целей', ok: !r.errors.length, errors: r.errors, warnings: [] });
         if (r.errors.length) continue;
       }
       else if (p.rule === 'unretarget') {

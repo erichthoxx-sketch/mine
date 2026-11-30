@@ -94,11 +94,17 @@ function goalTodo(main, stats, ctx) {
 // Минус-фразы кампании вместе с минус-фразами её групп
 const negOf = (main, camp) => [...(camp.negatives || []), ...(main.groups || []).filter((g) => g.cid === camp.id).flatMap((g) => g.negatives || [])];
 // Подсказки «что сделать сейчас»: до 6 самых важных
-export function todo(main, stats, ctx = null) {
+export function todo(main, stats, ctx = null, {operationalOnly=false}={}) {
   const out = [];
   // был сбой «не от меня» (отмечен в «Доходах»): Директ мог перестраиваться — выводы и правки подождут
   const on = ctx && outageNotice(ctx.data.days || [], ctx.today, (main.campaigns || []).some((x) => x.state === 'ON'));
   if (on) out.push(`<div class="item"><b>Был сбой ${fmtShort(on.last)}${on.n > 1 ? ` (дней: ${on.n})` : ''} — до ${fmtShort(on.until)} не меняйте настройки</b><div class="small muted">Показы и покупки в дни сбоя проседают не из-за рекламы; Директ мог перестраиваться. Приложение не берёт эти дни в выводы и средние.</div></div>`);
+  if(operationalOnly) {
+    const m=ctx&&metrikaOf(ctx);
+    for(const c of (main.campaigns||[]).filter(x=>x.state==='ON' && m?.counterId && Array.isArray(x.counters) && !x.counters.map(String).includes(String(m.counterId)))) out.push(`<div class="item"><b>«${esc(c.name)}»: счётчик не привязан</b> ${actBtn({do:'counter',campaign:c.id,counter:m.counterId,why:'проверка учета целей'},'Привязать','small-btn')}</div>`);
+    for(const ad of (main.ads||[]).filter(x=>x.status==='REJECTED'&&x.state!=='ARCHIVED')) out.push(`<a class="item" href="#" data-act="d.toAds" data-cid="${esc(ad.cid)}"><b>Объявление отклонено: «${esc(ad.title)}»</b><div class="small muted">${esc(ad.note||'Причина в кабинете Директа')}</div></a>`);
+    return out;
+  }
   if (ctx) out.push(...goalTodo(main, stats, ctx));
   // расход: урезать или вернуть прежний — по окупаемости за 14 дней
   const mm = ctx && metrikaOf(ctx);
