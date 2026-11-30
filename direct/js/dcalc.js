@@ -702,22 +702,48 @@ export function changeDiary(daily = [], conv = [], log = [], today, { lib = null
   const sorted = (log || []).filter((x) => x.at).slice().sort((x, y) => y.at.localeCompare(x.at));
   return sorted.map((x) => {
     const d = x.appliedDate || x.at.slice(0, 10), after = daysBetween(d, today), cid = x.cid ?? null, ready = x.reviewDate || addDays(d, 8);
-    const near = sorted.filter((y) => y !== x && y.ok && (cid == null || y.cid == null || y.cid === cid) && Math.abs(daysBetween(y.at.slice(0, 10), d)) <= 3).length;
+    const sameCampaign=y=>cid==null||y.cid==null||String(y.cid)===String(cid);
+    const near=sorted.filter(y=>y!==x&&y.ok&&sameCampaign(y)&&Math.abs(daysBetween(y.appliedDate||y.at.slice(0,10),d))<=7).length;
+    const later=sorted.some(y=>y!==x&&y.ok&&sameCampaign(y)&&y.at>x.at);
+    const metric=x.reviewGoal||lib;
     if (!x.ok) return { log: x, state: 'failed', near };
-    if (after < 3 || (x.reviewGoal && today < ready)) return { log: x, state: 'wait', ready, near };
-    if (x.reviewGoal && !reviewReady(x, addDays(d, -7))) return { log: x, state: 'few', ready, near };
+    if (after < 8 || today < ready) return { log: x, state: 'wait', ready, near, later, metric };
+    if (!reviewReady(x, addDays(d,-7),addDays(d,7),metric)) return {log:x,state:'unknown',ready,near,later,metric};
     const n = Math.min(after - 1, 7), A = [addDays(d, -7), addDays(d, -1)], B = [addDays(d, 1), addDays(d, n)];
     const tot = (r, goals) => goalTotals(daily, conv, r[0], r[1], { cid, goals });
-    const metric = x.reviewGoal || lib;
     const b0 = tot(A, metric ? [metric] : []), b1 = tot(B, metric ? [metric] : []), p0 = buy.length ? tot(A, buy) : null, p1 = buy.length ? tot(B, buy) : null;
     const per = (t, days) => ({ cost: t.cost / days, clicks: t.clicks / days, conv: t.conv / days });
     const before = { ...per(b0, 7), ctr: b0.impr ? b0.clicks / b0.impr : null, cpc: b0.clicks ? b0.cost / b0.clicks : null, cpa: metric ? b0.cpa : null, buy: p0 ? p0.conv / 7 : null };
     const afterM = { ...per(b1, n), ctr: b1.impr ? b1.clicks / b1.impr : null, cpc: b1.clicks ? b1.cost / b1.clicks : null, cpa: metric ? b1.cpa : null, buy: p1 ? p1.conv / n : null };
     const ch = (p, q) => (p != null && q != null && p > 0 ? (q - p) / p : null);
     let by, delta, state;
-    if (metric && b0.conv >= 3 && b1.conv >= 3) { by = 'cpa'; delta = ch(before.cpa, afterM.cpa); state = delta <= -0.1 ? 'better' : delta >= 0.1 ? 'worse' : 'same'; }
-    else if (!x.reviewGoal && b0.clicks >= MIN_CLICKS && b1.clicks >= MIN_CLICKS) { by = 'cpc'; delta = ch(before.cpc, afterM.cpc); const dc = ch(before.ctr, afterM.ctr) || 0; state = delta <= -0.1 || dc >= 0.15 ? 'better' : delta >= 0.1 || dc <= -0.15 ? 'worse' : 'same'; }
+    if (metric && b0.conv >= 5 && b1.conv >= 5 && before.cpa>0 && afterM.cpa!=null) { by = 'cpa'; delta = ch(before.cpa, afterM.cpa); state = delta <= -0.1 ? 'better' : delta >= 0.1 ? 'worse' : 'same'; }
+    else if (!metric && b0.clicks >= MIN_CLICKS && b1.clicks >= MIN_CLICKS && before.cpc>0 && afterM.cpc!=null) { by = 'cpc'; delta = ch(before.cpc, afterM.cpc); const dc = ch(before.ctr, afterM.ctr) || 0; state = delta <= -0.1 || dc >= 0.15 ? 'better' : delta >= 0.1 || dc <= -0.15 ? 'worse' : 'same'; }
     else state = 'few';
-    return { log: x, state: after < 8 && state !== 'few' ? 'early' : state, by, delta, days: n, ready, before, after: afterM, near };
+    return { log: x, state: near?'mixed':state, observed:state, by, delta, days:n,ready,before,after:afterM,near,later,metric };
   });
+}
+
+// One next step, not an instruction to blindly reverse a historical change.
+export function diaryNextStep(x,camp={},goals={}) {
+  const active=camp.state==='ON';
+  if(x.state==='failed')return 'Проверить ошибку применения; не оценивать результат несостоявшейся правки.';
+  if(x.state==='wait')return 'Не повторять правку до окончания наблюдения.';
+  if(x.state==='unknown')return 'Сначала получить отчёт за оба периода; настройки не менять по этому сравнению.';
+  if(!active)return 'Кампания не подтверждена как активная. Использовать результат только как историю.';
+  if(x.state==='mixed')return 'Не откатывать правки по отдельности. Выбрать одно изменение для следующего теста и сравнить 7 полных дней без других правок.';
+  if(x.later)return 'После этого уже были другие изменения. Оценивать текущую конфигурацию, не откатывать старую правку.';
+  if(x.state==='few')return 'Не менять настройки по этой оценке: недостаточно событий выбранной цели.';
+  if(x.by!=='cpa')return 'Сверить результат с целевой конверсией; цена клика не доказывает эффективность.';
+  if(!x.log.reviewGoal||String(camp.goal||'')!==String(x.metric)) {
+    if(x.state==='worse'&&String(camp.goal||'')===String(goals.lib||'')&&/получила аудиторию.*добавили.*не купили/i.test(x.log.text||''))return 'Проверить, осталась ли аудитория «добавили, но не купили» в группе на библиотеки. Если осталась, рассмотреть отдельный тест без неё; для покупок — отдельная кампания.';
+    return 'Историческая цель правки не подтверждена или изменилась. Проверить текущую цель перед любым откатом.';
+  }
+  if(x.state==='better')return 'Сохранить текущую настройку и наблюдать ещё неделю; бюджет автоматически не увеличивать.';
+  if(x.state==='same')return 'Оставить настройку без изменений: заметного выигрыша от отката нет.';
+  if(x.state==='worse'){
+    const volume=x.after?.conv>=x.before?.conv;
+    return volume?'Цена цели выросла, но объём не снизился. Сопоставить прирост объёма с недельным лимитом; не откатывать только из-за цены.':'Проверить текущую настройку. Если она всё ещё действует, провести один контролируемый тест возврата к прежнему варианту, не меняя цель и бюджет.';
+  }
+  return 'Сверить текущие показатели кампании.';
 }

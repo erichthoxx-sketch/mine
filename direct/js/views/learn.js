@@ -13,6 +13,7 @@ import { ic } from '../../../js/icons.js';
 import { auditCampaign, goalHints, totals, budgetPace, queryHints, testStage, weekInsights, goalWeekInsight, goalTotals, changeEffects, adFatigue, FATIGUE, DEFAULT_TEST_BUDGET, MIN_CLICKS } from '../dcalc.js';
 import { metrikaOf } from './metrika.js';
 import { automaticRoyalty } from '../bookeconomics.js';
+import { logView } from './log.js';
 import { logOf, demo } from '../demo.js';
 import { setupCard, setupSteps } from './setup.js';
 import { experimentsView } from './experiments.js';
@@ -50,7 +51,7 @@ function nowTab(a) {
   const L = live(a), st = testStage({ from: L.from, today: L.t, spent: L.pace.spent, budget: L.budget }), tx = STAGE_TEXT[st.key];
   const gi = L.m?.counterId ? goalWeekInsight(L.daily, L.stats.conv || [], L.t, L.m.main, L.skip) : null;
   const ins = [...(gi ? [gi] : []), ...weekInsights(L.daily, L.t)];
-  const eff = changeEffects(L.daily, logOf(a), L.t).sort((x, y) => y.log.at.localeCompare(x.log.at)).slice(0, 4);
+
   const KIND = { good: 'up', bad: 'down', warn: 'warnc', calm: '', few: 'muted' };
   const ch = (v) => (v == null ? '—' : `${v > 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)} %`);
   return `<div class="card"><div class="row between"><h2 style="margin:0">Этап теста</h2>${st.day ? `<span class="small muted">день ${st.day} · потрачено ${rub(L.pace.spent, 0)} из ${rub(L.budget, 0)}</span>` : ''}</div>
@@ -58,12 +59,7 @@ function nowTab(a) {
       <p>${tx.what}</p><p class="small"><b>Что делать сейчас:</b></p><ul class="small l-todo">${tx.todo.map((x) => `<li>${x}</li>`).join('')}</ul></div>
     <div class="card"><h2>Как идёт реклама</h2>
       ${ins.length ? `<div class="list">${ins.map((x) => `<div class="item"><div class="${KIND[x.kind]}"><b>${esc(x.text)}</b></div>${x.why ? `<div class="small">${esc(x.why)}</div>` : ''}<div class="small"><button class="link" data-act="l.lesson" data-k="${x.lesson}">Подробнее в уроке →</button></div></div>`).join('')}</div>` : '<p class="muted">Разбор появится, когда пройдёт хотя бы неделя рекламы.</p>'}</div>
-    <div class="card"><h2>Что изменилось после ваших правок</h2>
-      ${eff.length ? `<div class="list">${eff.map((x) => `<div class="item"><b>${esc(x.log.text)}</b><div class="small muted">${new Date(x.log.at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} · сравниваю 7 дней до и ${x.days} дн. после</div>
-        ${x.enough ? `<div class="small">Клик: ${rub(x.before.cpc, 1)} → ${rub(x.after.cpc, 1)} (<span class="${x.cpc < 0 ? 'up' : 'down'}">${ch(x.cpc)}</span>) · CTR: ${pct(x.before.ctr, 1)} → ${pct(x.after.ctr, 1)} (<span class="${x.ctr > 0 ? 'up' : 'down'}">${ch(x.ctr)}</span>)</div>
-          <div class="small">${x.cpc < -0.05 || x.ctr > 0.05 ? 'Похоже, правка помогла: реклама стала точнее.' : x.cpc > 0.1 && x.ctr < 0 ? 'После правки стало хуже. Посмотрите запросы — возможно, ушли и нужные показы.' : 'Заметной разницы нет — для одной правки это обычно. Смотрите дальше на продажи в «Доходах».'}</div>`
-          : `<div class="small muted">Пока мало кликов (нужно хотя бы ${MIN_CLICKS} до и после) — подождите несколько дней, выводы делать рано.</div>`}</div>`).join('')}</div>`
-        : '<p class="muted">Здесь появится разбор каждой правки через 3 дня после неё: стало ли дешевле и точнее. Так быстрее всего понять, что работает.</p>'}</div>`;
+    ${logView(a).html}`;
 }
 
 // ---------- практикум таргетолога ----------
