@@ -8,17 +8,15 @@ import { changeDiary } from '../dcalc.js';
 import { goalsOf } from '../pult.js';
 import { metrikaOf } from './metrika.js';
 
-const BADGE = { better: ['цель стала дешевле', 'up'], worse: ['цель стала дороже', 'down'], mixed: ['эффект правки не выделить','muted'], unknown: ['отчёт неполный','muted'], same: ['без заметной разницы', 'muted'], early: ['предварительно', 'muted'], few: ['мало данных', 'muted'], wait: ['', 'muted'], failed: ['не применилось', 'down'] };
 const BY = { ai: 'по плану нейросети', auto: 'автоправило', app: 'вы' };
 const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 const r1 = (v) => (v == null ? '—' : (Math.round(v * 10) / 10).toString().replace('.', ','));
-const rub = (v) => (v == null ? '—' : Math.round(v) + ' ₽');
 const pc = (p, q) => (p != null && q != null && p > 0 ? ` <span class="${q < p ? 'up' : 'down'}">${q < p ? '−' : '+'}${Math.round(Math.abs(q - p) / p * 100)} %</span>` : '');
 
 export function logView(a, cid = null, { recommendationsOnly = false } = {}) {
   const c = a.ctx(), stats = a.snap('stats') || {}, g = goalsOf(metrikaOf(c) || {});
   const skip = outageSet(c.data.days || []);
-  const campaigns=a.snap('main')?.campaigns||[], metrika=metrikaOf(c)||{};
+  const campaigns=a.snap('main')?.campaigns||[];
   const campOf=x=>campaigns.find(y=>String(y.id)===String(x.cid));
   const windowOf=(x,from,to,metric)=>historicalDiaryWindow({stats,camp:campOf(x),cid:x.cid,from,to,goal:metric,skip});
   const reviewReady=(x,from,to,metric)=>demo.on||windowOf(x,from,to,metric).complete;
@@ -57,6 +55,6 @@ export function logView(a, cid = null, { recommendationsOnly = false } = {}) {
   };
   return {
     html: `<div class="card"><h2>${recommendationsOnly ? 'Правки из «Диагноза»' : 'Дневник изменений'}</h2>${advice?`<p class="small" style="margin:8px 0 14px"><b>Что делать сейчас:</b> ${esc(advice)}</p>`:'' }
-      ${list.length ? `<div class="list">${list.map(row).join('')}</div>` : '<p class="muted">Пока ничего не меняли. Здесь будет видно, что, когда и почему поменялось, — и помогло ли.</p>'}</div>`,
+      ${list.length ? `<div class="list">${entries.map(row).join('')}</div>` : '<p class="muted">Пока ничего не меняли. Здесь будет видно, что, когда и почему поменялось, — и помогло ли.</p>'}</div>`,
   };
 }

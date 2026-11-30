@@ -9,3 +9,9 @@ test('old completed windows survive later failed refresh',()=>{const a=win(stats
 test('saved rows survive missing coverage; missing conversions are not zero',()=>{const a=win({daily:stats.daily,conv:stats.conv},'2026-11-12','2026-11-18');assert.equal(a.complete,false);assert.equal(a.cpa,11);const b=win({daily:stats.daily,conv:[]},'2026-11-12','2026-11-18');assert.equal(b.count,null);assert.equal(b.cpa,null);});
 test('overlapping changes never imply proven rollback; conditional audience test is targeted',()=>{const x={log:{text:'Группа получила аудиторию «добавили, но не купили»'},metric:'7',near:3,shownBefore:win(stats,'2026-11-12','2026-11-18'),shownAfter:win(stats,'2026-11-20','2026-11-26')};assert.match(diaryAdvice(x,camp,{lib:'7'}),/протестировать её исключение/);assert.equal(diaryAdvice({...x,later:true},camp,{lib:'7'}),null);assert.equal(diaryAdvice({...x,shownBefore:{...x.shownBefore,complete:false}},camp,{lib:'7'}),null);});
 test('diary has no redundant navigation or repeated next-step block',()=>{const html=readFileSync(new URL('../direct/js/views/log.js',import.meta.url),'utf8');assert.doesNotMatch(html,/Открыть кампанию|<b>Дальше:/);assert.match(html,/shownBefore/);});
+
+test('rendered diary retains actual before/after figures during a failed refresh',async()=>{
+ const {logView}=await import('../direct/js/views/log.js');
+ const app={ctx:()=>({today:'2026-11-30',settings:{direct:{metrika:{counterId:42,goals:[{id:7,name:'Добавление в библиотеку'}]}}},data:{days:[],d_log:[{cid:1,ok:true,at:'2026-11-19T21:40:00Z',text:'Группа получила аудиторию «добавили, но не купили»'}]}}),snap:id=>id==='stats'?stats:{campaigns:[camp]}};
+ const html=logView(app).html;assert.match(html,/11,00/);assert.match(html,/18,75/);assert.match(html,/Что делать сейчас/);assert.doesNotMatch(html,/Открыть кампанию/);
+});
