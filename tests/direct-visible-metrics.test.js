@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {visibleMetrics} from '../direct/js/visible-metrics.js';
+const today='2026-11-30',now=Date.parse(today+'T12:00:00Z'),at=new Date(now).toISOString();
+const camp={id:1,start:'2026-11-07',counters:[42]},metrika={counterId:42},goals={lib:'11',buy:['22']};
+const daily=[{date:'2026-11-29',cid:1,cost:120,clicks:20,impr:1000}],conv=[{date:'2026-11-29',cid:1,conv:{11:10,22:2}}];
+const stats={at,mAt:at,spendFrom:'2026-11-01',spendTo:today,convFrom:'2026-11-01',convTo:today,goalIds:['11','22'],daily,conv};
+const run=(s=stats)=>visibleMetrics({stats:s,camp,metrika,goals,today,now});
+test('independent goals: missing purchases do not hide confirmed libraries',()=>{const v=run({...stats,convMissing:[{cid:1,goal:'22',date:'2026-11-29'}]});assert.equal(v.lib.count,10);assert.equal(v.lib.cpa,12);assert.equal(v.buy.count,null);});
+test('unreported current expense is not zero; known historical expense remains visible',()=>{const v=run({...stats,spendTo:'2026-11-29',convTo:'2026-11-29'});assert.equal(v.today,null);assert.equal(v.week,null);assert.equal(v.historical.cost,120);assert.equal(v.lib.count,10);assert.equal(v.lib.to,'2026-11-29');});
+test('current missing goal can still show seven full preceding days',()=>{const v=run({...stats,convMissing:[{cid:1,goal:'11',date:today}]});assert.equal(v.lib.count,10);assert.equal(v.lib.to,'2026-11-29');assert.equal(v.buy.count,2);});
