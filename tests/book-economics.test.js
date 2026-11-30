@@ -82,3 +82,15 @@ test('Неизвестные конверсии, несколько реклам
   const [c]=campaignBookEconomics(fresh);
   assert.equal(c.breakevenBuys,null); assert.equal(c.attributedBookRoyalty,null);
 });
+
+
+test('Роялти из общих продаж: отдельная книга и каталог без ручного ввода',async()=>{
+ const {automaticRoyalty}=await import('../direct/js/bookeconomics.js');
+ const {auditCampaign}=await import('../direct/js/dcalc.js');
+ const camp={id:1,name:'Книга для теста',state:'ON'};
+ const ctx={today:'2026-11-30',settings:{direct:{econ:{rev:9999}}},data:{w_books:[{id:'b',title:'Книга для теста'}],sales:[{date:'2026-11-28',book:'Книга для теста',qty:3,royalty:300},{date:'2026-11-29',book:'Другая книга',qty:2,royalty:100}]}};
+ const a=automaticRoyalty(ctx,camp);assert.equal(a.bookSale.perSale,100);assert.equal(a.portfolio.perSale,80);
+ const audit=auditCampaign({camp,today:ctx.today,econ:{automatic:true,perSale:a.bookSale.perSale,qty:a.bookSale.qty},goalsReady:false});
+ assert.ok(audit.items.some(x=>x.title.includes('100')));assert.ok(!audit.items.some(x=>x.title==='Не задан доход с покупателя'));
+ assert.equal(automaticRoyalty(ctx,{id:2,name:'Нет книги'}).bookSale,null);
+});

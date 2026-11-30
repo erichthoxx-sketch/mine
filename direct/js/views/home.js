@@ -109,8 +109,8 @@ export function todo(main, stats, ctx = null, {operationalOnly=false}={}) {
   // расход: урезать или вернуть прежний — по окупаемости за 14 дней
   const mm = ctx && metrikaOf(ctx);
   const purchase = goalsOf(mm || {}).buy;
-  if (mm?.counterId && purchase.length && conversionEvidence(stats, ctx.today).ready && (!stats.goalIds || purchase.every((id) => stats.goalIds.includes(id)))) {
-    const value = Number(ctx.settings.direct?.econ?.rev) || royaltyPerSale(ctx.data.sales || [], ctx.today)?.perSale || null;
+  if (demo.on && mm?.counterId && purchase.length && conversionEvidence(stats, ctx.today).ready && (!stats.goalIds || purchase.every((id) => stats.goalIds.includes(id)))) {
+    const value = royaltyPerSale(ctx.data.sales || [], ctx.today)?.perSale || null;
     for (const camp of (main.campaigns || []).filter((x) => x.state === 'ON')) {
       if (missingConversionsDuringSpend(stats.daily, addDays(ctx.today, -29), ctx.today, outageSet(ctx.data.days || []), camp.id)) continue;
       const h = spendHint(camp, spendAdvice({ camp, daily: stats.daily || [], conv: stats.conv || [], today: ctx.today, goals: purchase, skip: outageSet(ctx.data.days || []), value }));

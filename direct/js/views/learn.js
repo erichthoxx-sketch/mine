@@ -12,7 +12,7 @@ import { addDays, outageSet } from '../../../js/calc.js';
 import { ic } from '../../../js/icons.js';
 import { auditCampaign, goalHints, totals, budgetPace, queryHints, testStage, weekInsights, goalWeekInsight, goalTotals, changeEffects, adFatigue, FATIGUE, DEFAULT_TEST_BUDGET, MIN_CLICKS } from '../dcalc.js';
 import { metrikaOf } from './metrika.js';
-import { royaltyPerSale } from '../mcalc.js';
+import { automaticRoyalty } from '../bookeconomics.js';
 import { logOf, demo } from '../demo.js';
 import { setupCard, setupSteps } from './setup.js';
 import { experimentsView } from './experiments.js';
@@ -101,15 +101,13 @@ const MODULES = [
     body: () => P('Отправная точка любого таргетолога — <b>допустимая цена покупки</b>: сколько вам приносит один новый читатель-покупатель. Для книги это роялти с неё <b>плюс</b> то, что он купит потом (следующие книги серии, подписка). Платить за покупателя больше — работать в минус.')
       + P('<b>Допустимая цена клика</b> = допустимая цена покупки × доля кликов, которые становятся покупкой. Если фактический клик дороже — масштабировать нельзя: сначала поднимают конверсию (совпадение объявления и страницы книги: обложка, аннотация, первые главы) или снижают цену клика (точнее фразы, минус-слова).'),
     data: (L) => {
-      const e = L.d.econ || {}, crAuto = L.g30?.cr, cr = e.cr != null ? e.cr / 100 : crAuto, rev = Number(e.rev) || null;
-      const maxCpc = rev && cr ? rev * cr : null, cur = L.w.cpc;
-      return `<form data-form="l.econ" class="l-calc"><div class="f2"><div><label>Доход с одного покупателя, ₽</label><input name="rev" inputmode="decimal" value="${esc(e.rev ?? '')}" placeholder="например, 250"></div>
-        <div><label>Из 100 кликов покупают, %</label><input name="cr" inputmode="decimal" value="${esc(e.cr ?? (crAuto != null ? String(Math.round(crAuto * 1000) / 10).replace('.', ',') : ''))}" placeholder="${crAuto != null ? 'по Метрике' : 'например, 3'}"></div></div>
-        <div class="row"><button type="submit">Посчитать</button></div></form>
-        ${maxCpc ? liveBox(`Покупатель может стоить до <b>${rub(rev, 0)}</b>, клик — до <b>${rub(maxCpc, 1)}</b>. ${cur != null ? (cur <= maxCpc ? `Сейчас клик ${rub(cur, 1)} — в норме, запас ${pct((maxCpc - cur) / maxCpc, 0)}: можно расширять.` : `Сейчас клик ${rub(cur, 1)} — <b>дороже допустимого</b>: сначала поднимайте конверсию или снижайте цену клика.`) : ''}${L.g30?.cpa != null ? ` Фактическая цена покупки за 30 дней — ${rub(L.g30.cpa, 0)}${L.g30.cpa > rev ? ' (выше допустимой)' : ''}.` : ''}`) : '<p class="small muted">Впишите доход с покупателя — приложение посчитает предел цены клика и сравнит с вашей.</p>'}`;
+      const auto=automaticRoyalty(L.c), avg=auto?.portfolio;
+      if(!avg)return '<p class="small muted">В «Доходах» пока нет загруженных продаж за последние 60 дней.</p>';
+      return liveBox('Среднее роялти по каталогу: <b>'+rub(avg.perSale,2)+'</b> · '+num(avg.qty)+' продаж за 60 дней. Данные из «Доходов» обновляются автоматически. Роялти отдельной книги — в её кампании; это не подтверждённая рекламная прибыль.');
+
     },
     check: ['Посчитан доход с покупателя с учётом серии/подписки', 'Известна доля кликов, ставших покупкой (по Метрике)', 'Ставки или цель стратегии не выше допустимых'],
-    ai: 'Посчитай юнит-экономику: допустимую цену покупки и клика по моим данным и доходу с покупателя (он указан в данных как econ). Покажи, какие кампании и фразы выше нормы и что с ними сделать.' },
+    ai: 'Посчитай юнит-экономику: допустимую цену покупки и клика по моим данным и фактическому среднему роялти из «Доходов». Покажи, какие кампании и фразы выше нормы и что с ними сделать.' },
 
   { id: 'goals', t: 'Метрика и цели: оптимизация на покупки',
     body: () => P('Счётчик Метрики автора на Литнете видит, что человек сделал после клика. Цель — событие-результат; когда счётчик привязан к кампании, Директ считает <b>конверсии</b> по каждой кампании и фразе (в приложении — по модели «последний значимый переход»). Сравнивать фразы нужно по <b>цене покупки</b>, а не по цене клика.')
@@ -173,7 +171,7 @@ const MODULES = [
   { id: 'scale', t: 'Масштабирование',
     body: () => P('Масштабируют только то, что <b>окупается</b>: цена покупки не выше допустимой на заметном числе покупок, а в «Доходах» — доход сверх обычного покрывает расход. Бюджет поднимают <b>ступенями</b> (+20–30 %) с паузой на обучение, а не вдвое за раз.')
       + P('Дальше — вширь: соседние кластеры семантики, новые аналоги, сети с обложкой, <b>ретаргетинг</b> на тех, кто был на странице книги (аудитории Метрики) — особенно к выходу продолжения или новой книги серии.')
-      + P('<b>Когда урезать.</b> Приложение само каждые две недели сравнивает расход кампании с доходом от её покупок (доход с покупки — из «Экономики книги» или по продажам в «Доходах»; дни сбоя не считаются). Рубль рекламы возвращает меньше рубля — советует урезать на 30 %, меньше 75 копеек или потрачена цена трёх покупок без единой — вдвое. Покупка подорожала больше чем на 30 % вместе с ростом расхода — вернуть прежний расход. Окупается с запасом 30 % и покупок 10+ — можно добавить 20 %. Меньший расход — не провал: он достаётся самым заинтересованным читателям, и такая реклама может окупаться очень долго.'),
+      + P('<b>Когда урезать.</b> Приложение само каждые две недели сравнивает расход кампании с доходом от её покупок (среднее роялти берётся из продаж в «Доходах»; дни сбоя не считаются). Рубль рекламы возвращает меньше рубля — советует урезать на 30 %, меньше 75 копеек или потрачена цена трёх покупок без единой — вдвое. Покупка подорожала больше чем на 30 % вместе с ростом расхода — вернуть прежний расход. Окупается с запасом 30 % и покупок 10+ — можно добавить 20 %. Меньший расход — не провал: он достаётся самым заинтересованным читателям, и такая реклама может окупаться очень долго.'),
     data: (L) => liveBox(`${Object.values(L.d.links || {}).some(Boolean) ? 'Кампании связаны с «Доходами» — окупаемость смотрите в «Реклама» → «Мой таргет».' : 'Кампании не связаны с «Доходами» — без этого решение о масштабе принимается вслепую.'}${L.g30?.cpa != null ? ` Цена покупки за 30 дней — ${rub(L.g30.cpa, 0)}.` : ''}`),
     check: ['Окупаемость подтверждена в «Доходах»', 'Бюджет растёт ступенями +20–30 %', 'Есть план расширения: кластеры, аналоги, ретаргетинг'],
     ai: 'Можно ли масштабировать рекламу по моим данным? Если да — как именно (бюджет ступенями, новые кластеры, ретаргетинг), если нет — что мешает и что исправить сначала. Бюджет не меняй действиями — только рекомендации.' },
@@ -206,7 +204,8 @@ export function auditItemsHtml(a, camp) {
   const issue = m?.main?.length ? campaignGoalIssue(L.stats,camp,m,m.main[0],from,L.t,L.t,{skip:L.skip}) || (!spend.ready ? spend.reason : '') : '';
   const ready = !!m?.main?.length && (demo.on ? conversionEvidence(L.stats,L.t).ready && !missingConversionsDuringSpend(L.stats.daily,from,L.t,L.skip,camp.id) : !issue);
   const goalHs = ready && m ? goalHints({ campaigns: L.main.campaigns, keywords: L.stats.keywordGoalsReady ? L.main.keywords : [], kw: L.stats.kw, kwConv: L.stats.kwConv, daily: L.daily, conv: L.stats.conv, mrows: L.stats.mrows, m, today: L.t, skip: L.skip }) : [];
-  const r = auditCampaign({ camp, main: L.main, stats: ready ? L.stats : { ...L.stats, conv: [], adDaily: [], queries: [] }, log: logOf(a), today: L.t, econ: { ...(L.d.econ || {}), perSale: royaltyPerSale(a.ctx().data.sales || [], L.t)?.perSale }, m, goalHs, skip: L.skip, goalsReady: ready, goalIssue: issue });
+  const auto=automaticRoyalty(L.c,camp,L.main.ads||[]);
+  const r = auditCampaign({ camp, main: L.main, stats: ready ? L.stats : { ...L.stats, conv: [], adDaily: [], queries: [] }, log: logOf(a), today: L.t, econ: { automatic:true, perSale:auto?.bookSale?.perSale, qty:auto?.bookSale?.qty, portfolioPerSale:auto?.portfolio?.perSale, portfolioQty:auto?.portfolio?.qty }, m, goalHs, skip: L.skip, goalsReady: ready, goalIssue: issue });
   return { r, html: `<p class="small muted">Справочный разбор. Рекламные изменения проверяются отдельно в предложениях кампании.</p><div class="list">${r.items.map((x) => `<div class="item"><div class="row between"><span><span class="small ${ST[x.status][1]}">● ${ST[x.status][0]} · ${esc(x.area)}</span><br><b>${esc(x.title)}</b></span>${x.act && ['counter'].includes(x.act.do) ? actBtn(x.act, x.actLabel || 'Применить', 'small-btn') : x.act ? `<button class="small-btn" data-act="dg.recommend" data-cid="${camp.id}">Проверить предложение</button>` : x.href ? `<a class="btn small-btn" href="${x.href}" target="_blank" rel="noopener" style="white-space:nowrap">${esc(x.hrefLabel || 'Открыть')} ↗</a>` : ''}</div>
       ${x.why ? `<div class="small">${esc(x.why)}</div>` : ''}${x.how ? `<div class="small muted">Как: ${esc(x.how)}</div>` : ''}
       ${x.lesson && MODULES.some((mm) => mm.id === x.lesson) ? `<div class="small"><button class="link l-why" data-act="l.lesson" data-k="${x.lesson}" title="${esc(MODULES.find((mm) => mm.id === x.lesson).t)}">Почему так →</button></div>` : ''}</div>`).join('')}</div>` };
