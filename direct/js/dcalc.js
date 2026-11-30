@@ -580,7 +580,7 @@ export function spendHint(camp, r) {
 // Возвращает пункты {status: ok|fix|wait|info, area, title, why, how, act?, lesson} — только на основе данных;
 // советы по фразам и объявлениям — лишь когда кликов достаточно (иначе «подождать»).
 const wc = (s) => String(s || '').replace(/["!+\[\]]/g, '').trim().split(/\s+/).filter((w) => w && !w.startsWith('-')).length;
-export function auditCampaign({ camp, main = {}, stats = {}, log = [], today, econ = {}, m = null, goalHs = [], skip = null }) {
+export function auditCampaign({ camp, main = {}, stats = {}, log = [], today, econ = {}, m = null, goalHs = [], skip = null, goalsReady = true, goalIssue = '' }) {
   const out = [], add = (status, area, title, why, extra = {}) => out.push({ status, area, title, why, ...extra });
   const daily = stats.daily || [], cid = camp.id;
   const groups = (main.groups || []).filter((g) => g.cid === cid), kws = (main.keywords || []).filter((k) => k.cid === cid && k.state !== 'ARCHIVED');
@@ -623,8 +623,8 @@ export function auditCampaign({ camp, main = {}, stats = {}, log = [], today, ec
   }
   for (const a of ads.filter((x) => x.status === 'REJECTED')) add('fix', 'Объявления', `Отклонено: «${a.title}»`, a.note || 'Причина — в кабинете Директа.', { href: 'https://direct.yandex.ru/', hrefLabel: 'Открыть Директ', how: 'Исправьте текст или картинку в кабинете — объявление снова уйдёт на модерацию.', lesson: 'creative' });
 
-  // Метрика и покупки
-  if (m?.counterId) {
+  // Подключение счетчика и пригодность отчета — независимые состояния.
+  if (m?.counterId && goalsReady && m.main?.length) {
     for (const x of goalHs.filter((g) => g.cid === cid).slice(0, 3)) {
       const act = x.kind === 'counter' ? { do: 'counter', campaign: cid, counter: m.counterId, why: x.why } : x.kind === 'noconv' ? { do: 'pause', target: 'keyword', ids: [x.id], why: x.why } : null;
       add(x.kind === 'winner' ? 'ok' : 'fix', 'Покупки', x.kind === 'winner' ? `Удачная фраза «${x.phrase}»` : x.kind === 'counter' ? 'Счётчик не привязан' : x.phrase ? `«${x.phrase}»` : x.name || '', x.why, { act, actLabel: x.kind === 'counter' ? 'Привязать' : 'Остановить', lesson: 'goals' });
@@ -639,14 +639,17 @@ export function auditCampaign({ camp, main = {}, stats = {}, log = [], today, ec
       if (w.cpc > max) add('fix', 'Экономика', `Клик ${Math.round(w.cpc * 10) / 10} ₽ дороже допустимого ${Math.round(max * 10) / 10} ₽`, 'При такой цене клика покупатель обходится дороже, чем приносит.', { how: 'Поднимайте конверсию (объявление ↔ страница книги) или снижайте цену клика (точнее фразы, минус-слова). Расширять пока рано.', lesson: 'econ' });
       else add('ok', 'Экономика', `Клик ${Math.round(w.cpc * 10) / 10} ₽ в пределах допустимого ${Math.round(max * 10) / 10} ₽`, 'Есть запас — эту кампанию можно расширять ступенями.', { lesson: 'scale' });
     }
+  } else if (m?.counterId) {
+    if (!m.main?.length) add('info','Покупки','Цель покупки не выбрана','Счётчик настроен. Для отчёта нужна однозначная цель покупки.');
+    else add('wait','Покупки','Отчёт по покупкам неполный',goalIssue || 'Счётчик настроен, но свежие конверсии не подтверждены.');
   } else add('fix', 'Покупки', 'Метрика не подключена', 'Без неё видно только клики: непонятно, какие фразы приводят покупателей.', { how: '⚙ Настройки → «Яндекс Метрика».', lesson: 'goals' });
   if (!econ.rev) add('info', 'Экономика', 'Не задан доход с покупателя', 'Впишите его в теме «Экономика книги» — приложение посчитает допустимую цену клика и сравнит с вашей.', { lesson: 'econ' });
 
   // сколько тратить
   const value = Number(econ.rev) || Number(econ.perSale) || null;
-  if (m?.counterId) { const sh = spendHint(camp, spendAdvice({ camp, daily, conv: stats.conv || [], today, goals: m.main, skip, value })); if (sh) add(sh.status, sh.area, sh.title, sh.why, { how: sh.how, lesson: sh.lesson }); }
+  if (m?.counterId && goalsReady && m.main?.length) { const sh = spendHint(camp, spendAdvice({ camp, daily, conv: stats.conv || [], today, goals: m.main, skip, value })); if (sh) add(sh.status, sh.area, sh.title, sh.why, { how: sh.how, lesson: sh.lesson }); }
   // выгорание объявлений и аудитории
-  const fh = fatigueHints({ main, stats, today, cid, goals: m?.main || null, skip });
+  const fh = fatigueHints({ main, stats, today, cid, goals: goalsReady && m?.main?.length ? m.main : null, skip });
   for (const x of fh) add(x.status, x.area, x.title, x.why, { how: x.how, act: x.act, actLabel: x.actLabel, lesson: x.lesson });
   if (!fh.some((x) => x.status === 'fix') && adFatigue((stats.adDaily || []).filter((x) => x.cid === cid), today, { skip }).some((f) => f.state === 'fresh')) add('ok', 'Выгорание', 'Объявления не выгорают: CTR держится как в первые недели', '');
   // динамика
