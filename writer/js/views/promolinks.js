@@ -1,7 +1,7 @@
 // UTM/реферальные ссылки Литнета: единый реестр в Маркетинге + карточках книг.
 import { esc, acts, toast, openSheet, ask, opt, uid } from '../../../js/ui.js';
 import { fmtDate } from '../../../js/format.js';
-import { activePromoLinks, isLitnetLink, promoReminderDate, promoToken, promoChannel, promoChannelName, PROMO_CHANNELS, PROFILE, PROFILE_NAME } from '../promolinks.js';
+import { activePromoLinks, isLitnetLink, promoReminderDate, linkCode, utmToken, promoChannel, promoChannelName, PROMO_CHANNELS, PROFILE, PROFILE_NAME } from '../promolinks.js';
 
 const app = () => window.__app;
 const linkList = (c, bookId = '', channel = '') => activePromoLinks(c.data.w_promolinks || []).filter(x => (!bookId || x.bookId === bookId) && (!channel || promoChannel(x) === channel));
@@ -42,7 +42,7 @@ export function promoLinksPanel(c, { bookId = '', compact = false, channel = '',
           <button class="link" data-act="utm.edit" data-id="${esc(x.id)}">Изменить</button>
         </div>
         <div class="utm-urlrow">${displayLink(x.url)}</div>
-        <div class="small muted utm-token">utm_litref=${esc(promoToken(x.url))} <button class="link" data-act="utm.copy" data-v="utm_litref=${esc(promoToken(x.url))}">Скопировать для Директа</button></div>
+        <div class="small muted utm-token">utm_litref=${esc(linkCode(x))} <button class="link" data-act="utm.copy" data-v="utm_litref=${esc(linkCode(x))}">Скопировать для Директа</button></div>
         ${x.destination ? `<div class="small muted">${displayLink(x.destination)}</div>` : ''}
         <div class="utm-meta">
           <span class="${x.expires < c.today ? 'down' : 'muted'}">${esc(status(x,c.today))}</span>
@@ -66,6 +66,8 @@ const fields = (c, x={}, locked='', presetChannel='') => `
   <input name="campaign" value="${esc(x.campaign||'')}" maxlength="180" placeholder="Threads · шапка профиля / реклама таргетолога" required>
   <label>Ссылка для продвижения из Литнета</label>
   <input name="url" type="url" value="${esc(x.url||'')}" placeholder="https://litnet.com/ref/..." required>
+  <label>UTM-метка из «Мой Литнет» (если отличается от кода ссылки)</label>
+  <input name="utm" value="${esc(x.utm||'')}" placeholder="utm_litref=...">
   <label>Куда ведёт: книга или профиль (необязательно)</label>
   <input name="destination" type="url" value="${esc(x.destination||'')}" placeholder="https://litnet.com/ru/book/...">
   <div class="f2">
@@ -83,17 +85,19 @@ function entry(fd, previous = {}) {
   if(destination && !isLitnetLink(destination,'destination')) throw new Error('Ссылка на книгу должна вести на https://litnet.com/');
   if(!promoReminderDate(expires)) throw new Error('Укажите действительную дату окончания ссылки');
   if(rawReaders && (!/^\d+$/.test(rawReaders) || Number(rawReaders)>100000000)) throw new Error('Число новых читателей должно быть неотрицательным');
-  const changed = previous.url !== url || previous.expires !== expires;
+  const rawTag=String(fd.get('utm')||'').trim(), utm=utmToken(rawTag);
+  if(rawTag&&!utm) throw new Error('Проверьте метку utm_litref');
+  const changed = previous.url !== url || previous.expires !== expires || (utmToken(previous.utm)||'') !== utm;
   const history = [...(previous.history||[])];
-  if (previous.url && changed) history.push({ url: previous.url, expires: previous.expires, savedAt: new Date().toISOString() });
+  if (previous.url && changed) history.push({ url: previous.url, utm: previous.utm||'', expires: previous.expires, savedAt: new Date().toISOString() });
   const channel=String(fd.get('channel')||promoChannel(previous));
   if(!PROMO_CHANNELS.some(([k])=>k===channel)) throw new Error('Выберите канал');
-  return { ...previous, bookId,book:bookId===PROFILE?PROFILE_NAME:(app().ctx().wbooksById[bookId]?.title||previous.book||''),campaign,channel,url,destination,expires,readers:rawReaders===''?'':Number(rawReaders),
-    ...(channel!=='direct'?{directCampaignId:'',appliedTag:'',appliedAt:''}:{}),
+  return { ...previous, bookId,book:bookId===PROFILE?PROFILE_NAME:(app().ctx().wbooksById[bookId]?.title||previous.book||''),campaign,channel,url,utm,destination,expires,readers:rawReaders===''?'':Number(rawReaders),
+    ...(channel!=='direct'?{directCampaignId:'',appliedTag:'',appliedAt:''}:changed?{appliedTag:'',appliedAt:''}:{}),
     history:history.slice(-20), ...(changed ? {reminderDoneFor:''} : {}),
     status:'active', modifiedAt:new Date().toISOString() };
 }
-// метка = код из самой ссылки (в Литнете они всегда совпадают) — для Директа: кампания → «Параметры URL»
+// Явная метка Литнета важнее кода реферальной ссылки.
 acts['utm.copy'] = async (d) => { try { await navigator.clipboard.writeText(d.v); toast('Скопировано — вставьте в Директе: кампания → «Параметры URL»'); } catch { prompt('Скопируйте метку:', d.v); } return false; };
 acts['utm.new'] = d => {
   const c=app().ctx();

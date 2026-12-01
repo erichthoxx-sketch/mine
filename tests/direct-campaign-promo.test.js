@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {saveCampaignPromo, campaignLinks, tagCheck} from '../direct/js/campaign-promo.js';
+import {promoLinkTasks,linkCode} from '../writer/js/promolinks.js';
+const camp={id:71,name:'Вдова — покупки',track:'utm_litref=real123'}, books=[{id:'b',title:'Вдова'}], input={bookId:'b',url:'https://litnet.com/ref/ref123',utm:'utm_litref=real123',expires:'2026-12-08'}, options={now:'2026-12-01T12:00:00Z',newId:'new'};
+test('registering a campaign shares one record and the planner has a deep link and correct date',()=>{
+ const row=saveCampaignPromo([],camp,books,input,options);
+ assert.equal(row.directCampaignId,'71');assert.equal(linkCode(row),'real123');
+ const tasks=promoLinkTasks([row],'2026-12-01');
+ assert.equal(tasks.length,1);assert.equal(tasks[0].date,'2026-12-03');assert.equal(tasks[0].href,'../direct/#/c/71');assert.equal(tasks[0].to,'');
+});
+test('existing exact ref is reused rather than duplicated',()=>{
+ const old={id:'old',bookId:'b',url:input.url,expires:input.expires,channel:'direct'};
+ const row=saveCampaignPromo([old],camp,books,input,options);
+ assert.equal(row.id,'old');assert.equal(campaignLinks([row],71).length,1);
+});
+test('renewal keeps ID and history and reactivates reminder',()=>{
+ const old={...saveCampaignPromo([],camp,books,input,options),reminderDoneFor:input.expires};
+ const row=saveCampaignPromo([old],camp,books,{...input,url:'https://litnet.com/ref/new123',expires:'2027-01-08'},{...options,id:old.id});
+ assert.equal(row.id,old.id);assert.equal(row.history[0].url,input.url);assert.equal(row.reminderDoneFor,'');
+});
+test('an existing link bound to another campaign or book cannot be silently reassigned',()=>{
+ const old=saveCampaignPromo([],camp,books,input,options);
+ assert.throws(()=>saveCampaignPromo([old],{id:72},books,input,options),/другой кампании/);
+ assert.throws(()=>saveCampaignPromo([old],camp,books,{...input,bookId:'profile'},options),/другой книге/);
+});
+test('actual snapshot match, conflicting tags, and missing API data stay separate',()=>{
+ const row=saveCampaignPromo([],camp,books,input,options);
+ assert.equal(tagCheck(row,camp).state,'match');
+ assert.equal(tagCheck(row,camp,[{cid:71,href:'https://litnet.com/ru/book/x-b1?utm_litref=other'}]).state,'mismatch');
+ assert.equal(tagCheck(row,{id:71}).state,'unknown');
+});
+test('invalid expiration and referral links are rejected',()=>{
+ assert.throws(()=>saveCampaignPromo([],camp,books,{...input,expires:'2026-02-31'},options),/дату/);
+ assert.throws(()=>saveCampaignPromo([],camp,books,{...input,url:'https://example.com/ref/ref123'},options),/ссылка/);
+});

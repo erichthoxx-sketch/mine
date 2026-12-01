@@ -50,6 +50,7 @@ export function promoChannel(x = {}) {
 export const promoChannelName = x => ({ social: 'Соцсети', litnet: 'Литнет платит' })[promoChannel(x)] || 'Директ';
 export const promoSourceName = x => promoChannel(x) === 'social' ? String(x.socialPlatform || x.campaign || 'Соцсети').trim() : promoChannelName(x);
 export const promoSection = x => promoChannel(x) === 'social' ? '/social' : '/marketing';
+export const directPromoHref = x => promoChannel(x) === 'direct' && /^\d+$/.test(String(x.directCampaignId || '')) ? '../direct/#/c/' + x.directCampaignId : '';
 
 export function promoLinkTasks(links = [], today = '', { includeOverdue = true } = {}) {
   return links.filter(x => x && x.status !== 'archived' && validDay(x.expires) &&
@@ -63,7 +64,7 @@ export function promoLinkTasks(links = [], today = '', { includeOverdue = true }
         overdue: !!today && due < today,
         title: (promoChannel(x) === 'social' ? 'Соцсети' + (promoSourceName(x) !== 'Соцсети' ? ' · ' + promoSourceName(x) : '') : promoChannelName(x)) + ': обновить ссылку — «' + (x.bookId === PROFILE ? PROFILE_NAME : x.book || 'книга') + '»',
         sub: 'Мой Литнет · новые привязки до ' + x.expires + (x.campaign ? ' · ' + x.campaign : ''),
-        to: promoSection(x),
+        to: directPromoHref(x) ? '' : promoSection(x), href: directPromoHref(x),
       };
     }).sort((a,b) => a.date.localeCompare(b.date) || a.expires.localeCompare(b.expires));
 }
