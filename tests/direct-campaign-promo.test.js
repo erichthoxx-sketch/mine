@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {saveCampaignPromo, campaignLinks, tagCheck} from '../direct/js/campaign-promo.js';
+import {saveCampaignPromo, campaignLinks, tagCheck, campaignPromoPrefill} from '../direct/js/campaign-promo.js';
 import {promoLinkTasks,linkCode,promoDoneKey} from '../writer/js/promolinks.js';
 const camp={id:71,name:'Вдова — покупки',track:'utm_litref=real123'}, books=[{id:'b',title:'Вдова'}], input={bookId:'b',url:'https://litnet.com/ref/ref123',utm:'utm_litref=real123',expires:'2026-12-08'}, options={now:'2026-12-01T12:00:00Z',newId:'new'};
 test('registering a campaign shares one record and the planner has a deep link and correct date',()=>{
@@ -46,4 +46,23 @@ test('an existing reference with a different tag is not silently overwritten fro
  const old={id:'old',bookId:'b',url:input.url,utm:'utm_litref=other',expires:input.expires,channel:'direct'};
  assert.throws(()=>saveCampaignPromo([old],camp,books,input,options),/Привязать/);
  assert.throws(()=>saveCampaignPromo([{...old,channel:'social'}],camp,books,input,options),/другого канала/);
+});
+
+test('unique actual UTM prefills the form, without inventing a URL or expiration',()=>{
+ const p=campaignPromoPrefill([],camp);
+ assert.equal(p.utm,'utm_litref=real123');assert.equal(p.row,null);
+ const fromAd=campaignPromoPrefill([],{id:71},[{cid:71,href:'https://litnet.com/ru/book/x-b1?utm_litref=abc'}]);
+ assert.equal(fromAd.utm,'utm_litref=abc');
+});
+test('existing unique exact tag supplies the referral and expiration, with no duplicate',()=>{
+ const old={id:'old',bookId:'b',url:input.url,utm:input.utm,expires:input.expires,channel:'direct'};
+ const p=campaignPromoPrefill([old],camp,[],'b');
+ assert.equal(p.row.id,'old');assert.equal(p.row.expires,input.expires);
+ assert.equal(campaignPromoPrefill([{...old,directCampaignId:'72'}],camp,[],'b').row,null);
+ assert.equal(campaignPromoPrefill([old],camp,[],'other').row,null);
+ assert.equal(campaignPromoPrefill([old,{...old,id:'duplicate'}],camp,[],'b').row,null);
+});
+test('conflicting or dynamic tags are not filled automatically',()=>{
+ assert.equal(campaignPromoPrefill([],camp,[{cid:71,href:'https://litnet.com/ru/book/x-b1?utm_litref=other'}]).utm,'');
+ assert.equal(campaignPromoPrefill([],{id:71,track:'utm_litref={campaign_id}'}).utm,'');
 });

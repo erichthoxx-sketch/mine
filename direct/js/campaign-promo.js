@@ -7,6 +7,15 @@ export function tagCheck(row, camp, ads=[]){
   const tags=campaignTags(camp,ads), expected=linkCode(row);
   return {tags,expected,state:!expected||!tags.length?'unknown':tags.length===1&&tags[0]===expected?'match':'mismatch'};
 }
+// Read the actual UTM only when the snapshot has one unambiguous literal value.
+// Never derive an expiration date or a referral URL from that value.
+export function campaignPromoPrefill(rows, camp, ads=[], bookId=''){
+  const tags=campaignTags(camp,ads.filter(x=>x.state!=='ARCHIVED'));
+  const token=tags.length===1&&/^[A-Za-z0-9_-]{1,128}$/.test(tags[0])?tags[0]:'';
+  const matches=token?directLinks(rows).filter(x=>linkCode(x)===token):[];
+  const row=matches.length===1&&!matches[0].directCampaignId&&(!bookId||String(matches[0].bookId)===String(bookId)||matches[0].bookId===PROFILE)?matches[0]:null;
+  return {tags,utm:token?'utm_litref='+token:'',row};
+}
 // Existing links are reused by their exact ref URL. Never take over a different campaign's record.
 export function saveCampaignPromo(rows, camp, books, input, {id, now, newId}){
   const cid=String(camp.id), active=directLinks(rows);
