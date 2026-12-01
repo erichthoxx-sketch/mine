@@ -8,6 +8,7 @@ import { purchaseGoal } from '../launchcalc.js';
 import { conversionEvidence, missingConversionsDuringSpend } from '../evidence.js';
 import { outageSet } from '../../../js/calc.js';
 import { metrikaOf } from './metrika.js';
+import { piracyPlacesHtml } from './piracy-places.js';
 
 const money = v => rub(v, 0);
 const dateText = v => v ? new Date(v).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'нет';
@@ -60,6 +61,7 @@ export function qualityView(a) {
     ${stats.placementErr ? `<p class="small warnc">${esc(stats.placementErr)}</p>` : ''}
     <div class="row"><button data-act="d.reload">Обновить данные</button></div>
   </div>
+  ${piracyPlacesHtml(a,campaigns.length===1?campaigns[0]:null)}
   <div class="card tq">
     <h2>Что проверить в РСЯ</h2>
     <p class="small muted">Ориентир для ручной проверки: от ${MIN_PLACEMENT_CLICKS} оплаченных кликов и ${HIGH_BOUNCE_PCT}% отказов. Это не «детектор ботов». Автоисключение возможно только при ${AUTO_PLACEMENT_MIN_CLICKS}+ кликах, ${AUTO_PLACEMENT_BOUNCE}%+ отказов, нуле целей в свежем отчете и отсутствии технических ошибок.</p>

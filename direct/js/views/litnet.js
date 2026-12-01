@@ -3,7 +3,7 @@
 import { esc, acts, toast, openSheet, ask, opt, uid } from '../../../js/ui.js';
 import { litTagInfo } from '../../../js/littag.js';
 import { visibleLinks, exactTag, linkStatus, expiresFromCreated } from '../litnetcalc.js';
-import { isLitnetLink, promoReminderDate, promoChannel, promoChannelName } from '../../../writer/js/promolinks.js';
+import { isLitnetLink, promoReminderDate, promoChannel, promoChannelName, utmToken } from '../../../writer/js/promolinks.js';
 import { fmtDate, plural } from '../../../js/format.js';
 import { runAction } from './common.js';
 
@@ -91,7 +91,8 @@ function fields(a,x={}) {
     <label>Кампания / площадка</label>
     <input name="campaign" value="${esc(x.campaign||'')}" placeholder="Threads · шапка профиля / реклама таргетолога" maxlength="180" required>
     <label>Персональная ссылка из «Мой Литнет»</label>
-    <input type="url" name="url" value="${esc(x.url||'')}" placeholder="https://litnet.com/ref/..." required>
+    <input type="url" name="url" value="${esc(x.url||'')}" placeholder="https://litnet.com/ref/...">
+    <label>UTM-метка из «Мой Литнет» (если отличается от кода ссылки)</label><input name="utm" value="${esc(x.utm||'')}" placeholder="utm_litref=...">
     <div class="f2">
       <div><label>Действует до</label><input type="date" name="expires" value="${esc(x.expires||'')}" required></div>
       <div><label>Новых читателей (из Литнета)</label><input name="readers" inputmode="numeric" value="${esc(String(x.readers??''))}" placeholder="—"></div>
@@ -108,11 +109,13 @@ function collect(a,fd,old={}) {
   const raw=String(fd.get('readers')||'').trim();
   if(!book)throw Error('Укажи книгу');
   if(!campaign)throw Error('Укажи кампанию или источник');
-  if(!isLitnetLink(url)||!exactTag(url))throw Error('Нужна персональная ссылка вида https://litnet.com/ref/...');
+  if(url&&!isLitnetLink(url)||!url&&!(channel==='direct'&&utmToken(fd.get('utm'))))throw Error('Нужна персональная ссылка Литнета или метка Директа');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(expires)||!promoReminderDate(expires))throw Error('Укажи дату окончания из Литнета');
   if(raw&&!/^\d{1,9}$/.test(raw))throw Error('Количество читателей должно быть целым неотрицательным числом');
   if(!['direct','social','litnet'].includes(channel))throw Error('Выбери канал');
-  const changed=old.url!==url||old.expires!==expires;
+  const rawTag=String(fd.get('utm')||'').trim(), token=utmToken(rawTag), utm=token?'utm_litref='+token:'';
+  if(rawTag&&!token)throw Error('Проверьте метку utm_litref');
+  const changed=old.url!==url||old.expires!==expires||utmToken(old.utm)!==token;
   const history=[...(old.history||[])];
   const readers=raw===''?'':Number(raw);
   const readersHistory=[...(old.readersHistory||[])];
@@ -121,12 +124,12 @@ function collect(a,fd,old={}) {
       readersHistory.push({at:old.modifiedAt||old.createdAt||new Date().toISOString(),readers:Number(old.readers)});
     readersHistory.push({at:new Date().toISOString(),readers});
   }
-  if(old.url&&changed)history.push({url:old.url,expires:old.expires,savedAt:new Date().toISOString()});
-  return {...old,bookId,book,campaign,channel,directCampaignId,url,expires,
+  if((old.url||old.utm)&&changed)history.push({url:old.url,utm:old.utm||'',expires:old.expires,savedAt:new Date().toISOString()});
+  return {...old,bookId,book,campaign,channel,directCampaignId,url,utm,expires,
     readers,readersHistory:readersHistory.slice(-90),status:'active',
     history:history.slice(-20),modifiedAt:new Date().toISOString(),
     ...(changed?{reminderDoneFor:''}:{}),
-    ...(channel!=='direct'?{appliedTag:'',appliedAt:''}:{})};
+    ...(channel!=='direct'||changed?{appliedTag:'',appliedAt:''}:{})};
 }
 acts['ln.new']=()=>{
   const a=app();
@@ -158,7 +161,7 @@ acts['ln.archive']=async d=>{
 };
 // новая метка — сразу в «Параметры URL» кампании Директа (только ЕПК), с подтверждением и записью в «Что меняли»
 acts['ln.replace']=d=>{
-  const a=app(),x=(a.ctx().data.w_promolinks||[]).find(t=>t.id===d.id),tag=x&&exactTag(x.url);
+  const a=app(),x=(a.ctx().data.w_promolinks||[]).find(t=>t.id===d.id),tag=x&&exactTag(x);
   if(!tag)return false;
   const camps=(a.snap('main')?.campaigns||[]).filter(k=>k.state!=='ARCHIVED');
   if(!camps.length){toast('Кампаний Директа пока не видно — нажмите ↻ вверху, чтобы загрузить их');return false;}
@@ -174,13 +177,13 @@ acts['ln.replace']=d=>{
   return false;
 };
 acts['ln.applied']=async d=>{
-  const a=app(),x=(a.ctx().data.w_promolinks||[]).find(t=>t.id===d.id),tag=x&&exactTag(x.url);
+  const a=app(),x=(a.ctx().data.w_promolinks||[]).find(t=>t.id===d.id),tag=x&&exactTag(x);
   if(!tag||!x.directCampaignId)return false;
   if(!(await ask('Ты уже вручную заменила метку «'+tag+'» в своей кампании Яндекс Директа? Приложение только отметит это, ничего не отправит в Яндекс.','Да, заменила')))return false;
   await a.store.put('w_promolinks',{...x,appliedTag:tag,appliedAt:new Date().toISOString()});toast('Замена отмечена');return false;
 };
 acts['ln.copy']=async d=>{
-  const x=(app().ctx().data.w_promolinks||[]).find(t=>t.id===d.id),tag=x&&exactTag(x.url);
+  const x=(app().ctx().data.w_promolinks||[]).find(t=>t.id===d.id),tag=x&&exactTag(x);
   if(!tag){toast('Метка не найдена');return false;}
   try{await navigator.clipboard.writeText(tag);toast('UTM-метка скопирована');}catch{toast('Не удалось скопировать: выдели метку вручную');}
   return false;

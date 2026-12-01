@@ -28,7 +28,7 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
   if (isDemo()) { await putSnap(app, [...demoSnapshot(todayISO()), demoMetrikaSnap(todayISO()), demoSiteSnap(todayISO())]); return; }
   const today = todayISO();
   onStep('Кампании…');
-  const BASE = ['Id', 'Name', 'State', 'Status', 'StartDate', 'DailyBudget', 'NegativeKeywords', 'Type', 'EndDate'];
+  const BASE = ['Id', 'Name', 'State', 'Status', 'StartDate', 'DailyBudget', 'NegativeKeywords', 'Type', 'EndDate', 'ExcludedSites'];
   // счётчики Метрики и приоритетные цели кампании; если Директ не примет — без них, потом совсем просто
   let cr;
   try { cr = await call(s, 'campaigns', 'get', { SelectionCriteria: {}, FieldNames: BASE, TextCampaignFieldNames: ['BiddingStrategy', 'CounterIds', 'PriorityGoals'], UnifiedCampaignFieldNames: ['BiddingStrategy', 'CounterIds', 'PriorityGoals', 'TrackingParams'] }, 2, undefined, V); } catch (e) {
@@ -53,6 +53,7 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
     return {
       id: c.Id, name: c.Name, state: c.State, status: c.Status, type: c.Type || '', start: c.StartDate || '',
       daily: rub(c.DailyBudget?.Amount), negatives: c.NegativeKeywords?.Items || [],
+      ...(c.ExcludedSites===null?{excludedSites:[]}:Array.isArray(c.ExcludedSites?.Items)?{excludedSites:c.ExcludedSites.Items}:{}),
       strategy: { search: st.Search?.BiddingStrategyType || '', network: st.Network?.BiddingStrategyType || '' },
       ...(c.EndDate ? { end: c.EndDate } : {}),
       ...(target.goal ? { goal: target.goal } : {}),

@@ -1,7 +1,7 @@
 // "Мой Литнет": только собственные персональные ссылки и реферальные метки.
 // Литнет API для их выдачи нет — ссылки создаются в личном кабинете Литнета.
 // Данные w_promolinks общие с Мастерской и ее будничными напоминаниями.
-import { promoReminderDate, promoToken, isLitnetLink, validDay, promoChannel, linkCode } from '../../writer/js/promolinks.js';
+import { promoRenewalDate, promoToken, isLitnetLink, validDay, promoChannel, linkCode } from '../../writer/js/promolinks.js';
 import { addDays } from '../../js/calc.js';
 
 const name = x => String(x || '').trim().toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/\s+/g,' ');
@@ -16,7 +16,7 @@ export const daysBetween = (a,b) => (validDay(a) && validDay(b)) ? Math.round((D
 export function linkStatus(link, today) {
   const n = daysBetween(today, link?.expires);
   if (n == null) return {type:'unknown',label:'Дата не указана',renew:''};
-  const renew = promoReminderDate(link.expires);
+  const renew = promoRenewalDate(link);
   if (n < 0) return {type:'expired',label:'Новые привязки не создаются',renew};
   if (n === 0) return {type:'today',label:'Последний день новых привязок',renew};
   if (n <= 5) return {type:'soon',label:'Осталось '+n+' дн.',renew};
@@ -36,7 +36,7 @@ export function readyForCampaign(link, campaignStart, bookName = '') {
   return !bookName || bookMatches(link.bookTitle||link.book||'',bookName);
 }
 export function renewalInstructions(link) {
-  return {expires:link.expires,notice:promoReminderDate(link.expires),tag:exactTag(link),
+  return {expires:link.expires,notice:promoRenewalDate(link),tag:exactTag(link),
     reason:'После срока ссылка открывается, но больше не привязывает новых читателей'};
 }
 export function expiresFromCreated(created) {

@@ -11,6 +11,7 @@ import { todayISO } from '../../js/calc.js';
 import { ic } from '../../js/icons.js';
 import { takeTokenFromUrl, OUTAGE_TEXT } from './api.js';
 import { refresh, refreshMetrika, refreshSite } from './sync.js';
+import { syncCampaignPromos } from './campaign-promo.js';
 import { demo, snap, demoLog } from './demo.js';
 import { navSide } from './views/navside.js';
 import { booksAdsView, bookAdView } from './views/bookads.js';
@@ -40,10 +41,11 @@ import { aiView } from './views/ai.js';
 import { logView } from './views/log.js';
 import { settingsView } from './views/settings.js';
 
-const store = createStore({ colls: ['d_snap', 'd_log', 'd_tests', 'd_keywords', 'd_kw_bindings', 'd_competitors', 'w_promolinks', 'w_books', 'w_links', 'campaigns', 'reports', 'books', 'days', 'sales'], localKey: 'authorDirect.v1' });
+const store = createStore({ colls: ['d_snap', 'd_log', 'd_tests', 'd_keywords', 'd_kw_bindings', 'd_competitors', 'w_promolinks', 'w_piracy', 'w_books', 'w_links', 'campaigns', 'reports', 'books', 'days', 'sales'], localKey: 'authorDirect.v1' });
 initAccent(store);
 keepNavDown(); // iPhone: нижнее меню не «повисает» посреди экрана // цвет акцентов — общий для всех приложений (выбирается в Мастерской)
-const ui = { route: '/', cTab: 'queries', lTab: '', lesson: '', demo: false, busy: '', kwBook: '', kwFilter: 'all' };
+const campaignRoute = /^#(\/c\/\d+)$/.exec(window.location.hash || '')?.[1];
+const ui = { route: campaignRoute || '/', cTab: 'queries', lTab: '', lesson: '', demo: false, busy: '', kwBook: '', kwFilter: 'all' };
 keepPlace(ui, ['cTab', 'lTab', 'bTab', 'demo', 'kwBook', 'kwFilter']);
 let theme = 'auto';
 try { theme = localStorage.getItem('theme') || 'auto'; } catch { /* ок */ }
@@ -80,7 +82,7 @@ export async function reload({ quiet = false } = {}) {
   };
   let metrikaJob;
   try {
-    const pull = () => {metrikaJob=pullMetrika();return refresh(app, { forceDetails:!quiet, onStep: (t) => { ui.busy = t; render(); } });};
+    const pull = async () => {metrikaJob=pullMetrika();await refresh(app, { forceDetails:!quiet, onStep: (t) => { ui.busy = t; render(); } });if(!demo.on)await syncCampaignPromos(app).catch(e=>console.warn('UTM registry:',e));};
     if (store.user?.uid && navigator.locks) {
       const ran = await navigator.locks.request('direct-refresh:' + store.user.uid, { ifAvailable: true }, async (lock) => {
         if (!lock) return false;
