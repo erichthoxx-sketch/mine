@@ -12,6 +12,7 @@ import { ic } from '../../js/icons.js';
 import { takeTokenFromUrl, OUTAGE_TEXT } from './api.js';
 import { refresh, refreshMetrika, refreshSite } from './sync.js';
 import { syncCampaignPromos } from './campaign-promo.js';
+import { campaignBudgetText } from './campaign-budget.js';
 import { demo, snap, demoLog } from './demo.js';
 import { navSide } from './views/navside.js';
 import { booksAdsView, bookAdView } from './views/bookads.js';
@@ -124,12 +125,11 @@ const TAB_OF = { launch: '/', week: '/', hooks: '/', quality: '/c', experiments:
 // «Кампания» без номера: одна идущая — сразу она, несколько — выбор
 function campaignsView(x) {
   const camps = (x.snap('main')?.campaigns || []).filter((k) => k.state !== 'ARCHIVED');
-  const on = camps.filter((k) => k.state === 'ON');
-  if (on.length === 1) return campaignView(x, on[0].id);
+  if (camps.length === 1) return campaignView(x, camps[0].id);
   if (!camps.length) return pultView(x);
   const rows = pultModel(x).rows;
   return { html: `<div class="card"><h2>Кампании</h2><div class="list">${rows.map((r) => `<a class="item" href="#" data-act="go" data-to="/c/${r.camp.id}"><div class="row between"><b>${esc(r.book?.title ? `«${r.book.title}»` : r.camp.name)}</b><span class="small muted">${esc(r.st.text)}</span></div>
-    <div class="small muted">${[r.book?.title ? r.camp.name : '', r.econ.d30.cost ? `за 30 дней ${rub(r.econ.d30.cost, 0)}` : '', r.econ.lib30 ? `в библиотеку ${r.econ.lib30}` : ''].filter(Boolean).map(esc).join(' · ')}</div></a>`).join('')}</div></div>` };
+    <div class="small muted">${[r.book?.title ? r.camp.name : '', campaignBudgetText(r.camp), r.econ.d30.cost ? `за 30 дней ${rub(r.econ.d30.cost, 0)}` : '', r.econ.lib30 ? `в библиотеку ${r.econ.lib30}` : ''].filter(Boolean).map(esc).join(' · ')}</div></a>`).join('')}</div></div>` };
 }
 function route() {
   const [, a, b] = ('#' + (ui.route || '/')).split('/');

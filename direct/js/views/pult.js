@@ -32,6 +32,7 @@ import { decisionAllowsReview, goalKind } from '../decisions.js';
 import { convTotal } from '../dcalc.js';
 import {visibleMetrics} from '../visible-metrics.js';
 import { logOf } from '../demo.js';
+import { campaignBudgetText } from '../campaign-budget.js';
 
 const TONE = { good: 'up', bad: 'down', warn: 'warnc', even: '', wait: 'muted', muted: 'muted' };
 const ORDER = { idle: 0, rejected: 0, capped: 1, on: 2, soon: 3, moderation: 4, stopped: 5, draft: 6, ended: 7, archived: 8 };
@@ -116,6 +117,7 @@ function card(r, decision = null) {
   return `<div class="card pult-c"><div class="row between"><a href="#" data-act="go" data-to="/c/${camp.id}"><h2 style="margin:0">${esc(book?.title ? `«${book.title}»` : camp.name)}</h2></a><span class="small ${TONE[st.tone]}">● ${esc(st.text)}</span></div>
     ${book?.title ? `<div class="small muted">${esc(camp.name)}</div>` : ''}
     ${goalKind(r)==='buy' ? '<p class="small muted">Стратегия: покупка</p>' : goalKind(r)==='lib' ? '<p class="small muted">Стратегия: библиотека</p>' : '<p class="small muted">Цель стратегии не подтверждена</p>'}
+    <p class="small muted">Бюджет из Яндекса: ${esc(campaignBudgetText(camp))}</p>
     ${!decision ? diagStrip(window.__app, r) : ''}
     <div class="tiles d-tiles">
       ${tile('Сегодня', money(v?v.today?.cost:e.today.cost), v&&!v.today?'нет свежего отчёта':`за 7 дней ${money(v?v.d7?.cost:e.d7.cost)}`)}
@@ -141,6 +143,7 @@ function syncStatus(a, M) {
   const time = (iso) => iso ? new Date(iso).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'ожидает загрузки';
   const lastSale = sales.reduce((last, row) => row.date > last ? row.date : last, '');
   const lines = [
+    ['Кампании и бюджеты', time(M.main.catalogAt || M.main.at)],
     ['Расход', (d.lastError ? d.lastError.text+' · ' : '') + time(stats.at) + (stats.spendTo?' · по '+stats.spendTo:'')],
     ['Цели рекламы', time(stats.mAt)+(stats.convTo?' · по '+stats.convTo:'')+(M.conversionEvidence.ready?'':' · '+M.conversionEvidence.reason)],
     ['Метрика автора', d.metrikaError || mk?.errors?.[0] || time(mk?.at)],
