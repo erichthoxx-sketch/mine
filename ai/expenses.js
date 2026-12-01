@@ -157,7 +157,98 @@ export function canReconcileExpense(row) {
     !Object.values(row.charges || {}).some(money);
 }
 
-export function expensesHtml(report, filters, {esc, projects, chats, providers, refreshing, issue}) {
+// Read-only economics of writing tasks, not a literary quality score.
+// Exact request IDs link ledger rows to chat messages. Never guess a receipt.
+export function chapterEconomics(chats=[],expenses=[],filtered=expenses){
+  const key=r=>r.provider+":"+r.id;
+  const aliases=r=>[...new Set([r.id,...(r.requestIds||[])].filter(Boolean).map(id=>r.provider+":"+id))];
+  const index=new Map(), selected=new Set(filtered.filter(r=>!r.unlinked).map(key));
+  for(const row of expenses.filter(r=>!r.unlinked)){
+    for(const alias of aliases(row)){
+      if(!index.has(alias))index.set(alias,new Map());
+      index.get(alias).set(key(row),row);
+    }
+  }
+  const groups=[];
+  for(const chat of chats){
+    const messages=chat.messages||[], tasks=new Map(), jobRoots=new Map();
+    for(let i=0;i<messages.length;i++){
+      const m=messages[i];
+      if(m.role==="user"&&m.jobId){
+        jobRoots.set(m.jobId,jobRoots.has(m.jobId)?-1:i);
+      }
+    }
+    let user=-1;
+    for(let i=0;i<messages.length;i++){
+      const m=messages[i];
+      if(m.role==="user"){user=i;continue;}
+      if(m.role!=="assistant")continue;
+      // Background answers can arrive after unrelated messages.
+      const root=m.jobId?(jobRoots.get(m.jobId)??-1):Number.isInteger(m.chapterRoot)?m.chapterRoot:user;
+      if(root<0||root>=i||messages[root]?.role!=="user")continue;
+      if(!m.delivery&&!Number.isInteger(m.chapterRoot)&&messages[root].contextReceipt?.mode!=="Написать сцену")continue;
+      const receipt=expenseFromMessage(m,chat,"",i);
+      if(!receipt)continue;
+      const matches=new Map();
+      for(const alias of aliases(receipt))for(const [k,row] of index.get(alias)||[])matches.set(k,row);
+      const row=matches.size===1?[...matches.values()][0]:null;
+      if(!tasks.has(root))tasks.set(root,[]);
+      tasks.get(root).push({message:m,row,provider:receipt.provider,model:receipt.model});
+    }
+    groups.push(...tasks.values());
+  }
+  const used=new Map();
+  for(const attempts of groups)for(const a of attempts)if(a.row)used.set(key(a.row),(used.get(key(a.row))||0)+1);
+  let excluded=0;
+  const buckets=new Map();
+  for(const attempts of groups){
+    if(!attempts.some(a=>a.row&&selected.has(key(a.row))))continue;
+    // A group spanning outside a date/provider filter or an ambiguous ID cannot have a full cost.
+    if(attempts.some(a=>!a.row||!selected.has(key(a.row))||used.get(key(a.row))!==1)){excluded++;continue;}
+    const names=[...new Set(attempts.map(a=>a.provider+" · "+(a.model||"модель неизвестна")))].sort();
+    const id=names.join(" / ");
+    if(!buckets.has(id))buckets.set(id,{models:names,tasks:0,calls:0,finished:0,atTarget:0,short:0,unknownTarget:0,interrupted:0,pending:0,totals:{},targetCosts:{},targetCounts:{}});
+    const b=buckets.get(id), last=attempts.at(-1).message, d=last.delivery;
+    const finished=d?.finishReason==="stop"&&!last.incomplete&&!last.receiving&&!last.noText&&d.characters>0;
+    const target=finished&&Number.isFinite(d.target)&&d.target>0;
+    const atTarget=target&&d.characters>=d.target;
+    b.tasks++;b.calls+=attempts.length;
+    if(finished){b.finished++;if(atTarget)b.atTarget++;else if(target)b.short++;else b.unknownTarget++;}
+    else b.interrupted++;
+    if(attempts.some(a=>!UNITS.some(u=>money(a.row.charges?.[u]))))b.pending++;
+    for(const u of UNITS){
+      const amounts=attempts.map(a=>a.row.charges?.[u]);
+      const confirmed=amounts.filter(money);
+      if(confirmed.length)b.totals[u]=(b.totals[u]||0)+confirmed.reduce((s,n)=>s+n,0);
+      // Averages include every billed call in the same task, including continuation.
+      // No cross-currency conversions, estimates, missing receipts or mixed model comparisons.
+      if(atTarget&&names.length===1&&confirmed.length===attempts.length){
+        b.targetCosts[u]=(b.targetCosts[u]||0)+confirmed.reduce((s,n)=>s+n,0);
+        b.targetCounts[u]=(b.targetCounts[u]||0)+1;
+      }
+    }
+  }
+  return {groups:[...buckets.values()].sort((a,b)=>b.tasks-a.tasks||a.models.join().localeCompare(b.models.join())),excluded};
+}
+function chapterEconomicsHtml(report,esc,providers){
+  if(!report?.groups.length&&!report?.excluded)return "";
+  const moneyList=values=>UNITS.filter(u=>money(values[u])).map(u=>formatExpense(values[u],u)).join(" · ")||"—";
+  return '<details class="f-settings-fold f-spend-history" style="margin-top:12px"><summary>Экономика написания глав</summary>'+
+    '<p class="f-muted">По сохранённым заданиям и чекам. Продолжения входят в стоимость исходного задания. Достижение объёма не означает литературного качества.</p><ul>'+
+    report.groups.map(b=>{
+      const models=b.models.map(m=>{const [p,...rest]=m.split(" · ");return (providers[p]||p)+" · "+rest.join(" · ");}).join(" / ");
+      const averages=UNITS.filter(u=>b.targetCounts[u]).map(u=>formatExpense(b.targetCosts[u]/b.targetCounts[u],u)+" ("+b.targetCounts[u]+")").join(" · ");
+      return '<li><div class="f-spend-row-main"><strong>'+esc(models)+'</strong><span>Заданий '+b.tasks+' · вызовов '+b.calls+' · без обрыва '+b.finished+'</span>'+
+        '<span class="f-muted">Достигли заданного объёма '+b.atTarget+' · короче '+b.short+' · объём не задан '+b.unknownTarget+' · завершение не подтверждено '+b.interrupted+'</span>'+
+        (b.pending?'<span class="f-muted">Заданий с неполными списаниями: '+b.pending+'</span>':'')+
+        '</div><div class="f-spend-row-money"><strong>'+esc(moneyList(b.totals))+'</strong><span class="f-muted">Подтверждённые списания</span>'+
+        (averages?'<span>Средняя цена завершённого задания, достигшего объёма: '+esc(averages)+'</span>':'')+'</div></li>';
+    }).join("")+'</ul>'+
+    (report.excluded?'<p class="f-muted">Не учтено заданий из-за границ фильтра или отсутствия однозначной связи с чеком: '+report.excluded+'.</p>':'')+
+    '</details>';
+}
+
+export function expensesHtml(report, filters, {esc, projects, chats, providers, refreshing, issue, chapterReport}) {
   const {rows, unmatched=[], totals, units, unit, points, confirmed} = report;
   const missing = rows.length - confirmed;
   const option = (value, label, current) =>
@@ -198,6 +289,7 @@ export function expensesHtml(report, filters, {esc, projects, chats, providers, 
       '<div><span>Запросы с чеком</span><strong>' + number.format(confirmed) + "</strong></div></div>" +
       chart + (missing ? '<p class="f-muted f-spend-missing">Без подтверждённой суммы · ' +
       number.format(missing) + "</p>" : "") + "</section>" : "") +
+    chapterEconomicsHtml(chapterReport,esc,providers) +
     (rows.length ? '<section class="f-spend-history"><h2>Запросы</h2><ul>' + rows.map(row => {
       const paid = UNITS.filter(key => money(row.charges?.[key])).map(key => formatExpense(row.charges[key], key));
       const calculated=paid.length?null:usageEstimate(row);

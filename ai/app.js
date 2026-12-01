@@ -12,7 +12,7 @@ import { ensureDriveAccess, refreshLinkedBook } from './live-context.js';
 import { DEFAULT_CHAPTER_LIMIT, CHAPTER_LIMITS, DEFAULT_CHAPTER_EFFORT, CHAPTER_EFFORTS } from './chapter-limits.js';
 import { MAX_MATERIAL_LENGTH, readMaterial } from './materials.js';
 import { bookReceipt, contextLines, openRequestEstimate, openStoryMap, openChapterJobs } from './author-workflow.js';
-import { canReconcileExpense, expenseFromMessage, expenseReport, expensesHtml, mergeExpenses, restoreExpenses, savedEstimate } from './expenses.js';
+import { canReconcileExpense, expenseFromMessage, expenseReport, expensesHtml, mergeExpenses, restoreExpenses, savedEstimate, chapterEconomics } from './expenses.js';
 // Чаты, проекты и текстовые материалы хранятся только в IndexedDB этого браузера.
 // Никаких ключей и рукописей в репозитории.
 const $ = (q) => document.querySelector(q);
@@ -204,8 +204,9 @@ function renderExpenses(){
     if(row.projectId&&!projects.has(row.projectId))
       projects.set(row.projectId,{id:row.projectId,name:row.projectName||"Удалённый проект"});
   }
-  $("#panel").innerHTML=expensesHtml(expenseReport(state.expenses,expenseFilters),expenseFilters,
-    {esc,projects:[...projects.values()],chats:new Set(state.chats.map(c=>c.id)),providers:state.expenses.some(row=>row.provider==="aitunnel")?{...providerNames,aitunnel:"AITUNNEL"}:providerNames,refreshing:refreshingExpenses,issue:billingIssue});
+  const report=expenseReport(state.expenses,expenseFilters);
+  $("#panel").innerHTML=expensesHtml(report,expenseFilters,
+    {esc,projects:[...projects.values()],chats:new Set(state.chats.map(c=>c.id)),providers:state.expenses.some(row=>row.provider==="aitunnel")?{...providerNames,aitunnel:"AITUNNEL"}:providerNames,refreshing:refreshingExpenses,issue:billingIssue,chapterReport:chapterEconomics(state.chats,state.expenses,report.rows)});
 }
 let connectionCheck=null;
 function renderSettings(){
