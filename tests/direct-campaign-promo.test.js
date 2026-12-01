@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {saveCampaignPromo, campaignLinks, tagCheck, campaignPromoPrefill} from '../direct/js/campaign-promo.js';
+import {saveCampaignPromo, campaignLinks, tagCheck, campaignPromoPrefill, campaignPromoImports} from '../direct/js/campaign-promo.js';
 import {promoLinkTasks,linkCode,promoDoneKey} from '../writer/js/promolinks.js';
 const camp={id:71,name:'Вдова — покупки',track:'utm_litref=real123'}, books=[{id:'b',title:'Вдова'}], input={bookId:'b',url:'https://litnet.com/ref/ref123',utm:'utm_litref=real123',expires:'2026-12-08'}, options={now:'2026-12-01T12:00:00Z',newId:'new'};
 test('registering a campaign shares one record and the planner has a deep link and correct date',()=>{
  const row=saveCampaignPromo([],camp,books,input,options);
  assert.equal(row.directCampaignId,'71');assert.equal(linkCode(row),'real123');
  const tasks=promoLinkTasks([row],'2026-12-01');
- assert.equal(tasks.length,1);assert.equal(tasks[0].date,'2026-12-03');assert.equal(tasks[0].href,'../direct/#/c/71');assert.equal(tasks[0].to,'');
+ assert.equal(tasks.length,1);assert.equal(tasks[0].date,'2026-12-06');assert.equal(tasks[0].href,'../direct/#/c/71');assert.equal(tasks[0].to,'');
 });
 test('existing exact ref is reused rather than duplicated',()=>{
  const old={id:'old',bookId:'b',url:input.url,utm:input.utm,expires:input.expires,channel:'direct'};
@@ -65,4 +65,21 @@ test('existing unique exact tag supplies the referral and expiration, with no du
 test('conflicting or dynamic tags are not filled automatically',()=>{
  assert.equal(campaignPromoPrefill([],camp,[{cid:71,href:'https://litnet.com/ru/book/x-b1?utm_litref=other'}]).utm,'');
  assert.equal(campaignPromoPrefill([],{id:71,track:'utm_litref={campaign_id}'}).utm,'');
+});
+
+test('sync imports one undated campaign record with no guessed referral URL, then date alone creates a task',()=>{
+ const b=[{id:'b',title:'Вдова',direct:{link:'https://litnet.com/ru/book/x-b1'}}];
+ const ad=[{cid:71,href:'https://litnet.com/ru/book/x-b1'}];
+ const rows=campaignPromoImports([], [camp],ad,b,[],options.now);
+ assert.equal(rows.length,1);assert.equal(rows[0].url,'');assert.equal(rows[0].expires,'');
+ assert.equal(promoLinkTasks(rows,'2026-12-01').length,0);
+ assert.equal(campaignPromoImports(rows,[camp],ad,b,[],options.now).length,0);
+ const updated=saveCampaignPromo(rows,camp,b,{...input,url:''},{...options,id:rows[0].id});
+ assert.equal(updated.id,rows[0].id);assert.equal(promoLinkTasks([updated],'2026-12-01')[0].date,'2026-12-06');
+});
+test('same UTM on several campaigns or already archived does not generate duplicate auto records',()=>{
+ const b=[{id:'b',title:'Вдова',direct:{link:'https://litnet.com/ru/book/x-b1'}}];
+ const ad=[{cid:71,href:'https://litnet.com/ru/book/x-b1'},{cid:72,href:'https://litnet.com/ru/book/x-b1'}];
+ assert.equal(campaignPromoImports([], [camp,{...camp,id:72}],ad,b,[],options.now).length,0);
+ assert.equal(campaignPromoImports([{id:'arch',utm:input.utm,status:'archived'}],[camp],ad,b,[],options.now).length,0);
 });

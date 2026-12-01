@@ -52,12 +52,14 @@ export const promoSourceName = x => promoChannel(x) === 'social' ? String(x.soci
 export const promoSection = x => promoChannel(x) === 'social' ? '/social' : '/marketing';
 export const directPromoHref = x => promoChannel(x) === 'direct' && /^\d+$/.test(String(x.directCampaignId || '')) ? '../direct/#/c/' + x.directCampaignId : '';
 
+// Campaign-linked records use two calendar days; other legacy channels retain their schedule.
+export const promoRenewalDate = x => validDay(x?.expires) && promoChannel(x)==='direct' && x.directCampaignId ? addDays(x.expires,-2) : promoReminderDate(x?.expires);
 export const promoDoneKey = (x) => 'utm-renew:' + x.id + ':' + x.expires + ':' + linkCode(x);
 export function promoLinkTasks(links = [], today = '', { includeOverdue = true } = {}) {
   return links.filter(x => x && x.status !== 'archived' && validDay(x.expires) &&
       x.reminderDoneFor !== x.expires)
     .map(x => {
-      const due = promoReminderDate(x.expires);
+      const due = promoRenewalDate(x);
       return {
         id: x.id, bookId: x.bookId, expires: x.expires, due, doneKey: promoDoneKey(x),
         channel: promoChannel(x), source: promoSourceName(x),

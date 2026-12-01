@@ -11,6 +11,7 @@ import { todayISO } from '../../js/calc.js';
 import { ic } from '../../js/icons.js';
 import { takeTokenFromUrl, OUTAGE_TEXT } from './api.js';
 import { refresh, refreshMetrika, refreshSite } from './sync.js';
+import { syncCampaignPromos } from './campaign-promo.js';
 import { demo, snap, demoLog } from './demo.js';
 import { navSide } from './views/navside.js';
 import { booksAdsView, bookAdView } from './views/bookads.js';
@@ -81,7 +82,7 @@ export async function reload({ quiet = false } = {}) {
   };
   let metrikaJob;
   try {
-    const pull = () => {metrikaJob=pullMetrika();return refresh(app, { forceDetails:!quiet, onStep: (t) => { ui.busy = t; render(); } });};
+    const pull = async () => {metrikaJob=pullMetrika();await refresh(app, { forceDetails:!quiet, onStep: (t) => { ui.busy = t; render(); } });if(!demo.on)await syncCampaignPromos(app).catch(e=>console.warn('UTM registry:',e));};
     if (store.user?.uid && navigator.locks) {
       const ran = await navigator.locks.request('direct-refresh:' + store.user.uid, { ifAvailable: true }, async (lock) => {
         if (!lock) return false;

@@ -1,7 +1,7 @@
 // UTM/реферальные ссылки Литнета: единый реестр в Маркетинге + карточках книг.
 import { esc, acts, toast, openSheet, ask, opt, uid } from '../../../js/ui.js';
 import { fmtDate } from '../../../js/format.js';
-import { activePromoLinks, isLitnetLink, promoReminderDate, linkCode, utmToken, promoChannel, promoChannelName, PROMO_CHANNELS, PROFILE, PROFILE_NAME } from '../promolinks.js';
+import { activePromoLinks, isLitnetLink, promoReminderDate, promoRenewalDate, linkCode, utmToken, promoChannel, promoChannelName, PROMO_CHANNELS, PROFILE, PROFILE_NAME } from '../promolinks.js';
 
 const app = () => window.__app;
 const linkList = (c, bookId = '', channel = '') => activePromoLinks(c.data.w_promolinks || []).filter(x => (!bookId || x.bookId === bookId) && (!channel || promoChannel(x) === channel));
@@ -12,16 +12,16 @@ const displayLink = url => {
   const u = safeLink(url);
   return u ? `<a href="${esc(u)}" rel="noopener noreferrer" target="_blank" class="utm-url">${esc(u)}</a>` : '<span class="muted">нет ссылки</span>';
 };
-const status = (x, today) => x.expires < today ? 'Новые привязки завершены' : x.expires === today ? 'Последний день новых привязок' : 'Привязки до ' + human(x.expires);
+const status = (x, today) => !x.expires ? 'Указать срок' : x.expires < today ? 'Новые привязки завершены' : x.expires === today ? 'Последний день новых привязок' : 'Привязки до ' + human(x.expires);
 // На списке книг — только компактная кнопка и статус, а не целый пустой UTM-блок.
 // Полная карточка ссылок показывается после открытия книги → «Для таргета».
 export function promoLinksInline(c, bookId) {
   const items = linkList(c, bookId, 'direct');
   if (!items.length) return ''; // Никакой пустой секции и даже кнопки: ссылка добавляется внутри книги.
   const nearest = items[0];
-  const expired = nearest.expires < c.today;
+  const expired = !!nearest.expires && nearest.expires < c.today;
   return `<button type="button" class="mk-utm-action mk-utm-ready${expired ? ' is-expired' : ''}" data-act="mk.go" data-id="${esc(bookId)}" data-tab="target" title="${esc(nearest.campaign || 'Открыть UTM-ссылки')}">
-    UTM · ${items.length} <span>${expired ? 'истекла ' : 'до '}${human(nearest.expires)}</span>
+    UTM · ${items.length} <span>${nearest.expires ? (expired ? 'истекла ' : 'до ') + human(nearest.expires) : 'указать срок'}</span>
   </button>`;
 }
 export function promoLinksPanel(c, { bookId = '', compact = false, channel = '', title = '', hint = '', newChannel = '', newChannels = null } = {}) {
@@ -45,8 +45,8 @@ export function promoLinksPanel(c, { bookId = '', compact = false, channel = '',
         <div class="small muted utm-token">utm_litref=${esc(linkCode(x))} <button class="link" data-act="utm.copy" data-v="utm_litref=${esc(linkCode(x))}">Скопировать для Директа</button></div>
         ${x.destination ? `<div class="small muted">${displayLink(x.destination)}</div>` : ''}
         <div class="utm-meta">
-          <span class="${x.expires < c.today ? 'down' : 'muted'}">${esc(status(x,c.today))}</span>
-          <span>Напомнить: <b>${human(promoReminderDate(x.expires))}</b></span>
+          <span class="${x.expires && x.expires < c.today ? 'down' : 'muted'}">${esc(status(x,c.today))}</span>
+          <span>Напомнить: <b>${human(promoRenewalDate(x))}</b></span>
           ${Number.isFinite(Number(x.readers)) && x.readers !== '' ? `<span>Новых читателей: ${esc(String(x.readers))}</span>` : ''}
         </div>
       </div>`).join('')}</div>
@@ -65,7 +65,7 @@ const fields = (c, x={}, locked='', presetChannel='') => `
   <label>Кампания / площадка</label>
   <input name="campaign" value="${esc(x.campaign||'')}" maxlength="180" placeholder="Threads · шапка профиля / реклама таргетолога" required>
   <label>Ссылка для продвижения из Литнета</label>
-  <input name="url" type="url" value="${esc(x.url||'')}" placeholder="https://litnet.com/ref/..." required>
+  <input name="url" type="url" value="${esc(x.url||'')}" placeholder="https://litnet.com/ref/...">
   <label>UTM-метка из «Мой Литнет» (если отличается от кода ссылки)</label>
   <input name="utm" value="${esc(x.utm||'')}" placeholder="utm_litref=...">
   <label>Куда ведёт: книга или профиль (необязательно)</label>
@@ -81,7 +81,7 @@ function entry(fd, previous = {}) {
     expires=String(fd.get('expires')||''), rawReaders=String(fd.get('readers')||'').trim();
   if(bookId!==PROFILE && !app().ctx().wbooksById[bookId]) throw new Error('Выберите книгу или «Профиль автора»');
   if(!campaign) throw new Error('Впиши название кампании');
-  if(!isLitnetLink(url)) throw new Error('Нужна действительная ссылка вида https://litnet.com/ref/...');
+  if(url&&!isLitnetLink(url)||!url&&!(String(fd.get('channel')||promoChannel(previous))==='direct'&&utmToken(fd.get('utm')))) throw new Error('Нужна действительная ссылка Литнета или метка Директа');
   if(destination && !isLitnetLink(destination,'destination')) throw new Error('Ссылка на книгу должна вести на https://litnet.com/');
   if(!promoReminderDate(expires)) throw new Error('Укажите действительную дату окончания ссылки');
   if(rawReaders && (!/^\d+$/.test(rawReaders) || Number(rawReaders)>100000000)) throw new Error('Число новых читателей должно быть неотрицательным');
@@ -89,7 +89,7 @@ function entry(fd, previous = {}) {
   if(rawTag&&!token) throw new Error('Проверьте метку utm_litref');
   const changed = previous.url !== url || previous.expires !== expires || utmToken(previous.utm) !== token;
   const history = [...(previous.history||[])];
-  if (previous.url && changed) history.push({ url: previous.url, utm: previous.utm||'', expires: previous.expires, savedAt: new Date().toISOString() });
+  if ((previous.url || previous.utm) && changed) history.push({ url: previous.url, utm: previous.utm||'', expires: previous.expires, savedAt: new Date().toISOString() });
   const channel=String(fd.get('channel')||promoChannel(previous));
   if(!PROMO_CHANNELS.some(([k])=>k===channel)) throw new Error('Выберите канал');
   return { ...previous, bookId,book:bookId===PROFILE?PROFILE_NAME:(app().ctx().wbooksById[bookId]?.title||previous.book||''),campaign,channel,url,utm,destination,expires,readers:rawReaders===''?'':Number(rawReaders),

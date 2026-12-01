@@ -91,7 +91,7 @@ function fields(a,x={}) {
     <label>Кампания / площадка</label>
     <input name="campaign" value="${esc(x.campaign||'')}" placeholder="Threads · шапка профиля / реклама таргетолога" maxlength="180" required>
     <label>Персональная ссылка из «Мой Литнет»</label>
-    <input type="url" name="url" value="${esc(x.url||'')}" placeholder="https://litnet.com/ref/..." required>
+    <input type="url" name="url" value="${esc(x.url||'')}" placeholder="https://litnet.com/ref/...">
     <label>UTM-метка из «Мой Литнет» (если отличается от кода ссылки)</label><input name="utm" value="${esc(x.utm||'')}" placeholder="utm_litref=...">
     <div class="f2">
       <div><label>Действует до</label><input type="date" name="expires" value="${esc(x.expires||'')}" required></div>
@@ -109,7 +109,7 @@ function collect(a,fd,old={}) {
   const raw=String(fd.get('readers')||'').trim();
   if(!book)throw Error('Укажи книгу');
   if(!campaign)throw Error('Укажи кампанию или источник');
-  if(!isLitnetLink(url)||!exactTag(url))throw Error('Нужна персональная ссылка вида https://litnet.com/ref/...');
+  if(url&&!isLitnetLink(url)||!url&&!(channel==='direct'&&utmToken(fd.get('utm'))))throw Error('Нужна персональная ссылка Литнета или метка Директа');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(expires)||!promoReminderDate(expires))throw Error('Укажи дату окончания из Литнета');
   if(raw&&!/^\d{1,9}$/.test(raw))throw Error('Количество читателей должно быть целым неотрицательным числом');
   if(!['direct','social','litnet'].includes(channel))throw Error('Выбери канал');
@@ -124,7 +124,7 @@ function collect(a,fd,old={}) {
       readersHistory.push({at:old.modifiedAt||old.createdAt||new Date().toISOString(),readers:Number(old.readers)});
     readersHistory.push({at:new Date().toISOString(),readers});
   }
-  if(old.url&&changed)history.push({url:old.url,utm:old.utm||'',expires:old.expires,savedAt:new Date().toISOString()});
+  if((old.url||old.utm)&&changed)history.push({url:old.url,utm:old.utm||'',expires:old.expires,savedAt:new Date().toISOString()});
   return {...old,bookId,book,campaign,channel,directCampaignId,url,utm,expires,
     readers,readersHistory:readersHistory.slice(-90),status:'active',
     history:history.slice(-20),modifiedAt:new Date().toISOString(),

@@ -1,5 +1,6 @@
 import { activePromoLinks, promoChannel, promoReminderDate, isLitnetLink, linkCode, utmToken, promoToken, PROFILE, PROFILE_NAME } from '../../writer/js/promolinks.js';
 import { campaignTags } from './attribution.js';
+import { bookOfCampaign, campaignBookLinks } from './pult.js';
 
 export const directLinks = (rows=[]) => activePromoLinks(rows).filter(x=>promoChannel(x)==='direct');
 export const campaignLinks = (rows, cid) => directLinks(rows).filter(x=>String(x.directCampaignId||'')===String(cid));
@@ -16,6 +17,37 @@ export function campaignPromoPrefill(rows, camp, ads=[], bookId=''){
   const row=matches.length===1&&!matches[0].directCampaignId&&(!bookId||String(matches[0].bookId)===String(bookId)||matches[0].bookId===PROFILE)?matches[0]:null;
   return {tags,utm:token?'utm_litref='+token:'',row};
 }
+// Auto-import only unique, literal observed tags; never overwrite a dated record or guess a date.
+export function campaignPromoImports(rows=[], campaigns=[], ads=[], books=[], links=[], now=''){
+  const active=campaigns.filter(c=>c.state!=='ARCHIVED'&&c.state!=='ENDED');
+  const observed=active.map(c=>({c,...campaignPromoPrefill([],c,ads)}));
+  const result=[];
+  for(const {c,utm} of observed){
+    const token=utmToken(utm), cid=String(c.id);
+    if(!token||!/^\d+$/.test(cid)||observed.filter(x=>x.tags.includes(token)).length!==1)continue;
+    if(rows.some(x=>String(x.directCampaignId||'')===cid))continue;
+    const book=bookOfCampaign(c,ads,books,links);
+    if(!book?.id)continue;
+    const matches=rows.filter(x=>linkCode(x)===token);
+    if(matches.length){
+      if(matches.length!==1)continue;
+      const row=matches[0];
+      if(row.status==='archived'||promoChannel(row)!=='direct'||row.directCampaignId||String(row.bookId)!==String(book.id))continue;
+      result.push({...row,directCampaignId:cid,modifiedAt:now});
+    }else{
+      result.push({id:'utm_direct_'+cid+'_'+token,bookId:String(book.id),book:book.title,campaign:c.name||cid,channel:'direct',status:'active',directCampaignId:cid,utm,url:'',expires:'',createdAt:now,modifiedAt:now,autoDiscovered:true});
+    }
+  }
+  return result;
+}
+export async function syncCampaignPromos(a){
+  const c=a.ctx(), main=a.snap('main'), stats=a.snap('stats');
+  if(c.settings.direct?.sandbox||!main||!stats||stats.detailsError||stats.detailsPending||!stats.detailsAt||Date.now()-Date.parse(stats.detailsAt)>3600000)return;
+  if(a.store.mode==='firebase'&&['w_promolinks','w_books'].some(k=>!a.store.loaded?.[k]))return;
+  const rows=c.data.w_promolinks||[];
+  const imports=campaignPromoImports(rows,main.campaigns||[],main.ads||[],c.data.w_books||[],campaignBookLinks(c),new Date().toISOString());
+  for(const row of imports)await a.store.put('w_promolinks',row);
+}
 // Existing links are reused by their exact ref URL. Never take over a different campaign's record.
 export function saveCampaignPromo(rows, camp, books, input, {id, now, newId}){
   const cid=String(camp.id), active=directLinks(rows);
@@ -23,7 +55,7 @@ export function saveCampaignPromo(rows, camp, books, input, {id, now, newId}){
   const bookId=String(input.bookId||''), book=books.find(b=>String(b.id)===bookId);
   if(!book&&bookId!==PROFILE) throw Error('Выберите книгу или профиль автора');
   const url=String(input.url||'').trim(), rawTag=String(input.utm||'').trim(), token=utmToken(rawTag), utm=token?'utm_litref='+token:'', expires=String(input.expires||'');
-  if(!isLitnetLink(url)) throw Error('Нужна ссылка https://litnet.com/ref/...');
+  if(url&&!isLitnetLink(url)||!url&&!utm) throw Error('Нужна метка utm_litref или ссылка https://litnet.com/ref/...');
   if(rawTag&&!utm) throw Error('Проверьте метку utm_litref');
   if(!promoReminderDate(expires)) throw Error('Укажите дату окончания новых привязок');
   const destination=String(input.destination||'').trim();
@@ -44,6 +76,6 @@ export function saveCampaignPromo(rows, camp, books, input, {id, now, newId}){
   previous=previous||{};
   const changed=previous.url!==url||previous.expires!==expires||utmToken(previous.utm)!==token;
   const history=[...(previous.history||[])];
-  if(previous.url&&changed) history.push({url:previous.url,utm:previous.utm||'',expires:previous.expires,savedAt:now});
+  if((previous.url||previous.utm)&&changed) history.push({url:previous.url,utm:previous.utm||'',expires:previous.expires,savedAt:now});
   return {...previous,id:previous.id||newId,createdAt:previous.createdAt||now,modifiedAt:now,status:'active',channel:'direct',directCampaignId:cid,bookId,book:book?.title||PROFILE_NAME,campaign:String(camp.name||cid),url,utm,destination:destination||previous.destination||'',expires,history:history.slice(-20),...(changed?{reminderDoneFor:'',appliedTag:'',appliedAt:''}:{})};
 }
