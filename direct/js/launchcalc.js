@@ -207,4 +207,9 @@ export function budgetCheck(p, { cpc = null, cpcSrc = '', crLib = null, goals = 
   }
   return { cpc: c, cpcSrc: cpc > 0 ? cpcSrc : 'предположение', cr, libCost: Math.round(libCost), needWeek, ok, lines };
 }
+// A confirmed purchase-only strategy must not be downgraded by the generic launch heuristic.
+export function recommendedLaunchGoal(plan) {
+  if (plan.money?.purchaseOnly) return plan.buy || null;
+  return (plan.phase === 'paid' && plan.purchaseDataReady && plan.buy7 >= 10 ? plan.buy : plan.lib || plan.buy) || null;
+}
 export { sameBook };
