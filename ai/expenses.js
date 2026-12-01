@@ -171,13 +171,20 @@ export function chapterEconomics(chats=[],expenses=[],filtered=expenses){
   }
   const groups=[];
   for(const chat of chats){
-    const messages=chat.messages||[], tasks=new Map();
+    const messages=chat.messages||[], tasks=new Map(), jobRoots=new Map();
+    for(let i=0;i<messages.length;i++){
+      const m=messages[i];
+      if(m.role==="user"&&m.jobId){
+        jobRoots.set(m.jobId,jobRoots.has(m.jobId)?-1:i);
+      }
+    }
     let user=-1;
     for(let i=0;i<messages.length;i++){
       const m=messages[i];
       if(m.role==="user"){user=i;continue;}
       if(m.role!=="assistant")continue;
-      const root=Number.isInteger(m.chapterRoot)?m.chapterRoot:user;
+      // Background answers can arrive after unrelated messages.
+      const root=m.jobId?(jobRoots.get(m.jobId)??-1):Number.isInteger(m.chapterRoot)?m.chapterRoot:user;
       if(root<0||root>=i||messages[root]?.role!=="user")continue;
       if(!m.delivery&&!Number.isInteger(m.chapterRoot)&&messages[root].contextReceipt?.mode!=="Написать сцену")continue;
       const receipt=expenseFromMessage(m,chat,"",i);
@@ -235,7 +242,7 @@ function chapterEconomicsHtml(report,esc,providers){
         '<span class="f-muted">Достигли заданного объёма '+b.atTarget+' · короче '+b.short+' · объём не задан '+b.unknownTarget+' · завершение не подтверждено '+b.interrupted+'</span>'+
         (b.pending?'<span class="f-muted">Заданий с неполными списаниями: '+b.pending+'</span>':'')+
         '</div><div class="f-spend-row-money"><strong>'+esc(moneyList(b.totals))+'</strong><span class="f-muted">Подтверждённые списания</span>'+
-        (averages?'<span>Средняя цена задания с заданным объёмом: '+esc(averages)+'</span>':'')+'</div></li>';
+        (averages?'<span>Средняя цена завершённого задания, достигшего объёма: '+esc(averages)+'</span>':'')+'</div></li>';
     }).join("")+'</ul>'+
     (report.excluded?'<p class="f-muted">Не учтено заданий из-за границ фильтра или отсутствия однозначной связи с чеком: '+report.excluded+'.</p>':'')+
     '</details>';

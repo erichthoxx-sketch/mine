@@ -26,3 +26,13 @@ test("the expenses view shows chapter economics only when matched tasks exist",(
  const html=expensesHtml(r,filters,{esc:String,projects:[],chats:new Set(),providers:{apimira:"ApiMira"},chapterReport:chapterEconomics([chat],rows,r.rows)});
  assert.match(html,/Экономика написания глав/);assert.match(html,/вызовов 4/);assert.match(html,/Достижение объёма не означает литературного качества/);
 });
+
+test("background chapter receipts are matched by job ID rather than the nearest user message",()=>{
+ const c={id:"bg",messages:[{...user,jobId:"one"},{...user,jobId:"two"},answer("bg1",{jobId:"one",apimiraCostUsd:.3,delivery:stop}),answer("bg2",{jobId:"two",apimiraCostUsd:.2,delivery:stop})]};
+ const r=chapterEconomics([c],restoreExpenses({expenses:[],chats:[c],projects:[]})).groups[0];
+ assert.equal(r.tasks,2);assert.equal(r.atTarget,2);assert.equal(r.targetCounts.USD,2);assert.equal(r.targetCosts.USD,.5);
+});
+test("background answer without a unique matching prompt is not attached to an unrelated task",()=>{
+ const c={id:"bg",messages:[user,answer("bg1",{jobId:"missing",apimiraCostUsd:.3,delivery:stop})]};
+ assert.equal(chapterEconomics([c],restoreExpenses({expenses:[],chats:[c],projects:[]})).groups.length,0);
+});
