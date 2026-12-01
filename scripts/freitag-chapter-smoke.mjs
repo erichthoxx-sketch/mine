@@ -164,7 +164,7 @@ try {
             }
             controller.close();
           };
-          window.fragment("Начало. ");
+          if(!body.messages.at(-1)?.content.includes("--- ПРОДОЛЖЕНИЕ ТОГО ЖЕ ЗАДАНИЯ ---"))window.fragment("Начало. ");
         }}),{headers:{"Content-Type":"text/event-stream","X-Freitag-Request-Id":crypto.randomUUID()}}));
       };
     },providerOrigin);
@@ -290,7 +290,7 @@ try {
     const request=requests[0];
     assert.equal(request.provider,"apimira");
     assert.equal(request.bookId,"fixture");
-    assert.equal(request.outputTokenLimit,14000);
+    assert.equal(request.outputTokenLimit,32000);
     assert.equal(request.reasoningEffort,"medium");
     assert.deepEqual(request.apimiraQuote,{fingerprint:"fixture-apimira",estimateUsd:.20});
     assert.deepEqual(request.messages,[{role:"system",content:instruction+"\n\n"+project},{role:"user",content:prompt}]);
@@ -337,7 +337,7 @@ try {
         await page.locator("#f-message-input").fill(reason==="length"?"Второй тест. Не менее 18 000 знаков.":"Второй тест");
         await page.locator('#f-chat-form button[type="submit"]').click();
         await approve();
-        await page.waitForFunction(n=>window.submitted.length===n,["length",null,"content_filter"].indexOf(reason)+1);
+        await page.waitForFunction(n=>window.submitted.length===n,["length",null,"content_filter"].indexOf(reason)+1+(reason==="length"?0:1));
         await page.locator(".assistant .f-msg-text").last().filter({hasText:"Начало."}).waitFor();
         await page.evaluate(r=>window.finish(r),reason);
         await page.locator(".assistant").last().filter({hasText:"Генерация не завершена"}).waitFor();
@@ -345,7 +345,24 @@ try {
           const stats=await page.locator(".assistant").last().locator(".f-draft-delivery").innerText();
           assert.match(stats,/Задано 18\s000/);
           assert.match(stats,/Не хватает 17\s993/);
-          assert.match(stats,/Достигнут лимит 14\s000 токенов/);
+          assert.match(stats,/Достигнут лимит 32\s000 токенов/);
+          const resume=page.getByRole("button",{name:"Продолжить главу",exact:true});
+          await resume.click();
+          await quote.waitFor();
+          assert.equal(await page.evaluate(()=>window.submitted.length),1,"continuation must not send before confirmation");
+          const q=await page.evaluate(()=>window.quoted.at(-1));
+          assert.match(q.messages.at(-1).content,/Второй тест\. Не менее 18 000 знаков\./);
+          assert.match(q.messages.at(-1).content,/Начало\./);
+          assert.equal(q.outputTokenLimit,32000);
+          await approve();
+          await page.waitForFunction(()=>window.submitted.length===2);
+          const resumed=await page.evaluate(()=>window.submitted.at(-1));
+          assert.deepEqual(resumed.messages,q.messages);
+          await page.evaluate(()=>{window.fragment("Конец главы.");window.finish("stop");});
+          await page.locator(".assistant .f-msg-text").last().filter({hasText:"Конец главы."}).waitFor();
+          const [whole]=await Promise.all([page.waitForEvent("download"),page.locator(".assistant").last().getByRole("button",{name:"Скачать TXT",exact:true}).click()]);
+          assert.equal(await readFile(await whole.path(),"utf8"),"Начало.\n\nКонец главы.");
+          assert.equal(await resume.count(),0);
         }
       }
       await nav("settings");
@@ -360,10 +377,10 @@ try {
       assert.match(await quote.innerText(),/0,14[\s\S]*14\s000/);
       await quote.getByRole("button",{name:"Отмена",exact:true}).click();
       assert.equal(await page.locator("#f-message-input").inputValue(),prompt);
-      assert.equal(await page.evaluate(()=>window.submitted.length),3);
+      assert.equal(await page.evaluate(()=>window.submitted.length),4);
       await submit.click();
       await approve();
-      await page.waitForFunction(()=>window.submitted.length===4);
+      await page.waitForFunction(()=>window.submitted.length===5);
       const paid=await page.evaluate(()=>window.submitted.at(-1));
       assert.equal(paid.provider,"modelproxy");
       assert.equal(paid.messages.at(-1).content,prompt);
