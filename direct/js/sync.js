@@ -9,6 +9,7 @@ import { segRows } from './diagnose.js';
 import { requireGoalCoverage } from './dcalc.js';
 import { matchingSaleName } from './bookeconomics.js';
 import { bookOfCampaign, campaignBookLinks } from './pult.js';
+import { strategyTarget } from './strategy-target.js';
 import { SESSION_METRICS, goalMetric, mkRows, SITE_COUNTER, siteGoalIds } from './mcalc.js';
 import { reportId } from '../../js/parse.js';
 import { uid } from '../../js/ui.js';
@@ -35,7 +36,7 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
     cr = await getSafe(s, 'campaigns', { SelectionCriteria: {}, FieldNames: BASE, TextCampaignFieldNames: ['BiddingStrategy'], UnifiedCampaignFieldNames: ['BiddingStrategy'] }, { SelectionCriteria: {}, FieldNames: BASE.slice(0, 7) });
   }
   // цель стратегии (если стратегия на конверсии)
-  const goalOfStrategy = (st) => { for (const side of [st.Search, st.Network]) for (const v of Object.values(side || {})) if (v && typeof v === 'object' && v.GoalId) return Number(v.GoalId); return null; };
+
   // бюджет стратегии: недельный или на период (деньги в API — в миллионных долях рубля)
   const budgetOf = (side) => {
     for (const [k, v] of Object.entries(side || {})) {
@@ -46,16 +47,16 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
     return null;
   };
   // цена цели в стратегии с оплатой за конверсии / средней ценой конверсии (₽)
-  const cpaOf = (st) => { for (const side of [st.Search, st.Network]) for (const v of Object.values(side || {})) if (v && typeof v === 'object' && (v.Cpa || v.AverageCpa)) return rub(v.Cpa || v.AverageCpa); return null; };
+
   const campaigns = (cr.Campaigns || []).map((c) => {
-    const x = c.TextCampaign || c.UnifiedCampaign || {}, st = x.BiddingStrategy || {};
+    const x = c.TextCampaign || c.UnifiedCampaign || {}, st = x.BiddingStrategy || {}, target=strategyTarget(st,x.PriorityGoals?.Items||[]);
     return {
       id: c.Id, name: c.Name, state: c.State, status: c.Status, type: c.Type || '', start: c.StartDate || '',
       daily: rub(c.DailyBudget?.Amount), negatives: c.NegativeKeywords?.Items || [],
       strategy: { search: st.Search?.BiddingStrategyType || '', network: st.Network?.BiddingStrategyType || '' },
       ...(c.EndDate ? { end: c.EndDate } : {}),
-      ...(goalOfStrategy(st) ? { goal: goalOfStrategy(st) } : {}),
-      ...(cpaOf(st) ? { cpa: cpaOf(st) } : {}),
+      ...(target.goal ? { goal: target.goal } : {}),
+      ...(target.cpa ? { cpa: target.cpa } : {}),
       ...((budgetOf(st.Search) || budgetOf(st.Network)) ? { budget: budgetOf(st.Search) || budgetOf(st.Network) } : {}),
       ...(x.CounterIds !== undefined ? { counters: x.CounterIds?.Items || [] } : {}),
       ...(c.UnifiedCampaign && x.TrackingParams !== undefined ? { track: x.TrackingParams || '' } : {}),

@@ -9,7 +9,7 @@ import { actBtn } from './common.js';
 import { demo } from '../demo.js';
 import { bookCampaignsHtml } from './attribution.js';
 import { landingId, sameLandingCampaigns } from '../attribution.js';
-import { conversionEvidence } from '../evidence.js';
+import { campaignGoalEvidence, spendEvidence } from '../portfolio.js';
 import { readyGoalActs } from './pult.js';
 
 const app = () => window.__app;
@@ -67,8 +67,7 @@ export function launchView(a, id = null) {
   const bookId = landingId(p.bookUrl), peers = sameLandingCampaigns(bookId, main.campaigns, main.ads);
   const otherBuy = peers.some((x) => x.id !== p.picked?.id && x.state === 'ON' && p.buy && String(x.goal) === String(p.buy.id));
   const switchAction = !otherBuy ? readyGoalActs(a).find(x=>String(x.campaign)===String(p.picked?.id)) : null;
-  const evidence = conversionEvidence(stats, c.today);
-  const verifiedGoal = (g) => g && evidence.ready && stats.goalIds?.map(String).includes(String(g.id)) && stats.convFrom && stats.convFrom <= fl.actualStart && stats.convTo >= c.today && p.picked?.counters?.map(String).includes(String(L.m?.counterId)) ? g.id : null;
+  const verifiedGoal = (g) => g&&fl.actualStart&&p.picked&&spendEvidence(stats,fl.actualStart,c.today,{today:c.today}).ready&&campaignGoalEvidence(stats,p.picked,L.m,g.id,fl.actualStart,c.today,c.today) ? g.id : null;
   const xl = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.lib) });
   const xb = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.buy) });
   return { html: `

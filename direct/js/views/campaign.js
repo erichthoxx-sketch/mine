@@ -144,7 +144,7 @@ function verdictBlock(camp, r) {
   return `${line ? `<p class="small" style="margin:6px 0 0">${line}</p>` : ''}
     <p class="${TONE[e.verdict.kind]}" style="margin:6px 0 10px"><b>${esc(e.verdict.text.charAt(0).toUpperCase() + e.verdict.text.slice(1))}</b></p>
     ${r.alerts.map((x) => `<p class="small ${TONE[x.tone]}">${esc(x.title.replace(/^«[^»]*»: /, ''))}. <span class="muted">${esc(x.how)}</span></p>`).join('')}
-    ${d.impr ? `<div class="pult-funnel small">${steps.map(([k, n], i) => `<span><b>${num(n)}</b> ${k.toLowerCase()}${i ? ` <span class="muted">(${rate(n, steps[i - 1][1])})</span>` : ''}</span>`).join(' → ')}<span class="muted"> · за 30 дней</span></div>` : ''}`;
+    ${d.impr ? `<div class="pult-funnel small">${steps.map(([k, n], i) => `<span><b>${num(n)}</b> ${k.toLowerCase()}${i===1 ? ` <span class="muted">(${rate(n, steps[0][1])})</span>` : ''}</span>`).join(' · ')}<span class="muted"> · за 30 дней</span></div>` : ''}`;
 }
 
 export function campaignView(a, id) {

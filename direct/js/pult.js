@@ -18,7 +18,7 @@ export function goalsOf(metrika = {}, camp = null) {
   const lib = libraries.find((g) => String(g.id) === own) || libraries[0];
   const purchases = gs.filter((g) => paidName(g.name));
   const selected = purchases.find((g) => (metrika.main || []).map(String).includes(String(g.id)));
-  const buy = selected || (purchases.length === 1 ? purchases[0] : null);
+  const buy = purchases.find(g=>String(g.id)===own) || selected || (purchases.length === 1 ? purchases[0] : null);
   return { lib: lib ? String(lib.id) : null, buy: buy ? [String(buy.id)] : [], own };
 }
 
@@ -85,13 +85,17 @@ export function weekBudget(camp, daily, today) {
 
 // Деньги и цели кампании за 7 и 30 дней + вывод.
 // perSale — роялти с одной покупки (из «Доходов»), libShare — доля «библиотека → покупка» по Метрике автора.
-export function campaignEcon(camp, { daily = [], conv = [], today, goals, perSale = null, libShare = null, skip = null, convVerified = true }) {
+export function campaignEcon(camp, { daily = [], conv = [], today, goals, perSale = null, libShare = null, skip = null, convVerified = true, libVerified = convVerified, buyVerified = convVerified }) {
   const from7 = addDays(today, -6), from30 = addDays(today, -29), cid = camp.id;
   const d7 = totals(daily, from7, today, cid), d30 = totals(daily, from30, today, cid), dToday = totals(daily, today, today, cid);
-  const usable = convVerified && !missingConversionsDuringSpend(daily, from30, today, skip, cid);
-  const lib7 = usable && goals.lib ? convTotal(conv, from7, today, cid, [goals.lib], skip) : null;
-  const lib30 = usable && goals.lib ? convTotal(conv, from30, today, cid, [goals.lib], skip) : null;
-  const buy30 = usable && goals.buy?.length ? convTotal(conv, from30, today, cid, goals.buy, skip) : null;
+  const outage = missingConversionsDuringSpend(daily, from30, today, skip, cid);
+  const onBuy=!!camp.goal&&(goals.buy||[]).map(String).includes(String(camp.goal));
+  const onLib=!!camp.goal&&String(camp.goal)===String(goals.lib);
+  const libReady=libVerified&&!outage,buyReady=buyVerified&&!outage;
+  const usable=onBuy?buyReady:onLib?libReady:convVerified&&!outage;
+  const lib7 = libReady && goals.lib ? convTotal(conv, from7, today, cid, [goals.lib], skip) : null;
+  const lib30 = libReady && goals.lib ? convTotal(conv, from30, today, cid, [goals.lib], skip) : null;
+  const buy30 = buyReady && goals.buy?.length ? convTotal(conv, from30, today, cid, goals.buy, skip) : null;
   const cpaLib = lib30 ? d30.cost / lib30 : null, cpaBuy = buy30 ? d30.cost / buy30 : null;
   const revenue = perSale != null && buy30 != null ? buy30 * perSale : null;
   // ценность добавления: часть читательниц из библиотеки потом покупает
@@ -101,18 +105,21 @@ export function campaignEcon(camp, { daily = [], conv = [], today, goals, perSal
   let verdict;
   if (!usable) verdict = { kind: 'wait', text: 'Конверсии неполные или устарели: окупаемость пока неизвестна. Расход показан полностью.' };
   else if (!d30.cost) verdict = { kind: 'wait', text: 'расхода пока нет' };
+  else if (onBuy && ran<7) verdict={kind:'wait',text:`Обучение: день ${ran} из 7. ${buy30 ?? '—'} целевых визитов покупки; не менять стратегию по первым дням.`};
+  else if (onBuy && buy30<5) verdict={kind:'wait',text:`Покупок за период: ${buy30}. Данных пока мало; библиотечные добавления не оценивают эту стратегию.`};
   else if (buy30 >= 3 && revenue != null) {
     const ret = revenue / d30.cost;
     verdict = ret >= 1.2 ? { kind: 'good', text: `оценка окупаемости: на 1 ₽ — ${ret.toFixed(2).replace('.', ',')} ₽ роялти с покупок`, ret }
       : ret >= 0.9 ? { kind: 'even', text: `оценка близка к нулю: на 1 ₽ — ${ret.toFixed(2).replace('.', ',')} ₽ роялти`, ret }
         : { kind: 'bad', text: `оценка ниже безубыточности: на 1 ₽ — ${ret.toFixed(2).replace('.', ',')} ₽ роялти`, ret };
-  } else if (lib30 >= 5 && cpaLib != null) {
+  } else if(onBuy) verdict={kind:'even',text:`Цена целевого визита покупки: ${r0(cpaBuy)} ₽. Роялти конкретной книги по рекламе не подтверждены.`};
+  else if (onLib && lib30 >= 5 && cpaLib != null) {
     const over = target ? cpaLib / (target * VAT) : null;
     const worth = libValue != null ? cpaLib <= libValue : null;
     verdict = over != null && over > 1.5 ? { kind: 'bad', text: `добавление по ${r0(cpaLib)} ₽ — дороже цели ${r0(target * VAT)} ₽ с НДС в ${over.toFixed(1).replace('.', ',')} раза` }
       : worth === false ? { kind: 'warn', text: `добавление по ${r0(cpaLib)} ₽, а приносит в среднем ≈ ${r0(libValue)} ₽ — пока дороже, чем окупается` }
         : { kind: 'even', text: `добавление по ${r0(cpaLib)} ₽${target ? ` при цене цели ${r0(target)} ₽` : ''}; будущая окупаемость требует проверки по когортам` };
-  } else verdict = { kind: 'wait', text: ran < 7 ? `учится (день ${ran}) — выводы после 7 дней и 5 добавлений` : 'мало добавлений для выводов — нужно хотя бы 5 за 30 дней' };
+  } else verdict = { kind: 'wait', text: !onLib?'Цель стратегии не подтверждена; цену цели не сравниваем.':ran < 7 ? `учится (день ${ran}) — выводы после 7 дней и 5 добавлений` : 'мало добавлений для выводов — нужно хотя бы 5 за 30 дней' };
   return { today: dToday, d7, d30, usable, lib7, lib30, buy30, cpaLib, cpaBuy, revenue, libValue, libShare, target, ran, verdict };
 }
 
@@ -124,7 +131,8 @@ export function campaignEcon(camp, { daily = [], conv = [], today, goals, perSal
 export const NEED_BUYS = 10, RETARGET_MIN = 300;
 export function campaignStage(camp, { econ, st, goals, conv = [], today, subStart = '', perSale = null, skip = null, convVerified = true, wk = null }) {
   if (!['on', 'capped', 'idle'].includes(st?.key)) return null;
-  if (!convVerified || econ?.usable === false) return { key: 'data', title: 'Сначала восстановить аналитику',
+  const knownGoal=!!camp.goal&&(String(camp.goal)===String(goals.lib)||(goals.buy||[]).map(String).includes(String(camp.goal)));
+  if (!knownGoal || !convVerified || econ?.usable === false) return { key: 'data', title: 'Сначала восстановить аналитику',
     text: 'Недостаточно надежных конверсий: менять цель и масштабировать рекламу по этому периоду нельзя.',
     checks: [], next: { what: 'Проверить цели и обновить Директ', why: 'Расход и цели могли обновиться в разное время.' },
     second: 'Не принимать решение о новой кампании по неполным данным.', buy7: 0, open: false, onBuy: false };
@@ -139,8 +147,8 @@ export function campaignStage(camp, { econ, st, goals, conv = [], today, subStar
     const ret = perSale != null && econ.buy30 ? econ.buy30 * perSale / (econ.d30.cost || 1) : null;
     text = ret == null ? 'Покупок по этой кампании пока мало; цель покупки проверяем после открытия подписки, а не за 30 бесплатных дней.' : `Оценка по целевым событиям: за 30 дней на 1 ₽ рекламы — ${ret.toFixed(2).replace('.', ',')} ₽ предполагаемого роялти, не подтвержденная выручка.`;
     checks.push({ ok: buy7 >= NEED_BUYS, text: `покупок за 7 дней: ${buy7} (около ${NEED_BUYS} — ориентир для устойчивого обучения, не запрет теста)` });
-    next = buy7 < NEED_BUYS / 2 ? { what: 'Проверить открутку и цель покупки, не переключать стратегию автоматически', why: `покупок с рекламы за 7 дней — ${buy7}; редкая цель может ограничивать показы, но возврат на библиотеки не доказывает окупаемости. Сверьте дату открытия подписки, показы, корректность цели и расходы после смены стратегии` }
-      : ret != null && ret < 0.9 && econ.buy30 >= NEED_BUYS ? { what: 'Снизьте цену цели: покупка обходится дороже, чем приносит', why: 'расход превышает роялти с покупок по рекламе' }
+    next = learning ? {what:`Наблюдать до ${dm(learnTill)}`,why:'Новая кампания на покупки: проверять доставку и лимит, не менять цель и цену из-за малого объёма первых дней.'} : buy7 < NEED_BUYS / 2 ? { what: 'Проверить открутку и цель покупки, не переключать стратегию автоматически', why: `покупок с рекламы за 7 дней — ${buy7}; редкая цель может ограничивать показы, но возврат на библиотеки не доказывает окупаемости. Сверьте дату открытия подписки, показы, корректность цели и расходы после смены стратегии` }
+      : ret != null && ret < 0.9 && econ.buy30 >= NEED_BUYS ? { what: 'Проверить цену покупки и расчетную экономику', why: 'Расход превышает оценку роялти по событиям покупки; это не подтвержденный убыток конкретной книги.' }
         : { what: 'Ничего не менять — следить за отдачей раз в неделю', why: 'цель верная, данных стратегии хватает' };
   } else if (learning) {
     key = 'learn'; title = `Обучение — день ${econ.ran} из ${LEARN_DAYS}`;
@@ -160,11 +168,11 @@ export function campaignStage(camp, { econ, st, goals, conv = [], today, subStar
       : { what: 'Оставить цель «библиотека» и ждать покупок', why: `проверяю каждый день; как наберётся ${NEED_BUYS} за неделю — предложу сменить` };
   }
   // нужна ли вторая кампания
-  const second = st.key === 'capped' && econ.cpaLib != null && econ.libValue != null && econ.cpaLib < econ.libValue * 0.8 ? 'Не нужна: кампания упирается в бюджет при выгодных добавлениях — выгоднее поднять недельный бюджет этой, чем заводить новую.'
+  const second = onBuy ? 'Оценивать эту кампанию по покупкам, отдельно от библиотеки.' : st.key === 'capped' && econ.cpaLib != null && econ.libValue != null && econ.cpaLib < econ.libValue * 0.8 ? 'Не нужна: кампания упирается в бюджет при выгодных добавлениях — выгоднее поднять недельный бюджет этой, чем заводить новую.'
     : open && libAll >= RETARGET_MIN ? `Имеет смысл: за 30 дней ${libAll} добавлений — отдельная кампания-напоминание тем, кто добавил, но не купил (аудиторию создам в «Предложениях»).`
       : open ? `Пока не нужна: для кампании-напоминания добавивших мало (${libAll} из ${RETARGET_MIN}).`
         : 'Пока не нужна: одна кампания учится быстрее, а дробить бюджет до открытия подписки рано. Новая понадобится для следующей книги.';
-  const price = goalPrice(camp, { onBuy, econ, perSale, wk, learning });
+  const price = onBuy&&learning ? null : goalPrice(camp, { onBuy, econ, perSale, wk, learning });
   const eta = onBuy ? null : switchEta(camp, { conv, goals, today, subStart, open, econ, skip, buy7 });
   return { key, title, text, next, checks, second, buy7, open, onBuy, price, eta };
 }
@@ -244,7 +252,8 @@ export function campaignPayback(camp, { daily = [], conv = [], today, goals, per
 // рычаги по одной идущей кампании — от самого денежного. Только советы: цену цели и бюджет меняет владелица в кабинете Директа.
 // Расход в отчётах — с НДС, цена цели в стратегии — без: сравниваем через VAT.
 export const VAT = 1.22, LEARN_DAYS = 7;
-export function campaignLevers(camp, st, econ, wk, { ads = [], daily = [], today }) {
+export function campaignLevers(camp, st, econ, wk, { ads = [], daily = [], today, goals = null }) {
+  if (goals && (!camp.goal || String(camp.goal)!==String(goals.lib))) return {levers:[],forecast:null};
   if (!['on', 'capped'].includes(st.key)) return { levers: [], forecast: null };
   const out = [], mine = ads.filter((x) => x.cid === camp.id && x.state === 'ON' && x.status !== 'REJECTED');
   const learning = econ.ran < LEARN_DAYS, after = camp.start ? addDays(camp.start, LEARN_DAYS) : today;
@@ -283,6 +292,13 @@ export function campaignAlerts(camp, st, econ, { daily = [], conv = [], today, g
   if (st.key === 'idle') out.push({ tone: 'bad', title: `«${camp.name}»: нет показов со вчерашнего дня`, how: 'Частые причины — кончились деньги на счёте, недельный бюджет исчерпан, ставка/цена цели слишком низкие для аукциона. Проверьте баланс в кабинете Директа.' });
   if (st.key === 'capped') out.push({ tone: 'warn', title: `«${camp.name}»: недельный бюджет почти потрачен`, how: 'До понедельника показов почти не будет. Перед увеличением бюджета проверьте подтвержденные покупки и актуальность целей.' });
   if (econ.usable === false) return out;
+  const onBuy=!!camp.goal&&(goals.buy||[]).map(String).includes(String(camp.goal));
+  if(onBuy){
+    if(econ.ran>=8){const g=goalTotals(daily,conv,addDays(today,-7),addDays(today,-1),{cid:camp.id,goals:goals.buy});
+      if(g.conv>=5&&econ.target&&g.cpa>econ.target*VAT*1.5)out.push({tone:'warn',title:`«${camp.name}»: цена покупки выросла до ${r0(g.cpa)} ₽`,how:'Сравнить с ценой цели с НДС; проверить отчёт по покупкам, не менять цену автоматически.'});
+      if(!g.conv&&g.clicks>=100&&g.cost>0)out.push({tone:'warn',title:`«${camp.name}»: расход и клики без покупок`,how:'Проверить выбранную цель, страницу книги и атрибуцию. Не подменять покупку библиотекой.'});
+    }return out;
+  }
   // цена добавления за 3 последних дня — против цели
   if (econ.target && goals.lib && (!camp.goal || String(camp.goal) === goals.lib)) {
     const from = addDays(today, -2), g = goalTotals(daily, conv, from, today, { cid: camp.id, goals: [goals.lib] });
