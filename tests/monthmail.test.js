@@ -25,3 +25,8 @@ test('Готовность письма: все коллекции с серве
  assert.equal(monthDataReady({...store,pending:{sales:true}}),false);
  assert.equal(monthDataReady({...store,settingsServerLoaded:false}),false);
 });
+
+test('Расход переходящего отчёта распределяется так же, как в Доходах, а не целиком в старый месяц',()=>{
+ const data={campaigns:[{id:'x',channel:'litnet',start:'2026-11-29',end:'2026-12-05',budget:7000}],reports:[{campaignId:'x',start:'2026-11-29',end:'2026-12-05',spend:3000}],months:[{id:'2026-11',rocketFee:0}]};
+ const s=monthSummary(data,'2026-11','2026-12-01');assert.equal(s.spend,2000);assert.equal(s.rocketKnown,true);
+});

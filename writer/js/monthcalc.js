@@ -1,5 +1,5 @@
 // Monthly report: reuse the finance and publication models, not separate estimates.
-import {monthEnd, monthKey, addDays, spendByMonthChannel, monthFinance, litnetDiscounts, litnetMoneyByMonth, litnetPaymentsByMonth, incomeSeries, sumSeries} from '../../js/calc.js';
+import {monthEnd, monthKey, addDays, spendByMonthChannel, monthFinance, litnetDiscounts, litnetMoneyByMonth, litnetPaymentsByMonth, incomeSeries, sumSeries, monthSpendForecast, litnetDiscountBase} from '../../js/calc.js';
 import {financialLedger} from '../../js/sales-integrity.js';
 import {chapterOutDates, charsAt, isAuthorTab} from './wcalc.js';
 const R=v=>v==null?'нет данных':String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g,' ');
@@ -26,17 +26,17 @@ export function manuscriptMonth(b,month){
   const complete=baseline!=null&&(last===end||(finished&&finished>=from&&finished<=last))&&!(b.gainsDiag?.err);
   return {chars:gain,chapters,complete};
 }
-export function monthSummary(data={},month){
+export function monthSummary(data={},month,today=addDays(monthEnd(month),1)){
   const end=monthEnd(month),previous=prevMonth(month+'-01'),inM=d=>String(d||'').slice(0,7)===month;
   const {sales,warnings}=financialLedger(data.sales||[]),legacyDays=(data.days||[]).filter(x=>x.income!=null),campaigns=data.campaigns||[],reports=data.reports||[],settings=data.settings||{};
   const months=Object.fromEntries((data.months||[]).filter(x=>x.id||x.month).map(x=>[x.id||x.month,x]));
-  const spend=spendByMonthChannel(campaigns,reports,months,end);
+  const spend=spendByMonthChannel(campaigns,reports,months,today);
   // Match the closed-month calculation in Income. Future campaigns/months are not included.
-  const used=Object.fromEntries(Object.entries(spend).filter(([k])=>k<=month).map(([k,v])=>[k,v.litnet]));
+  const used=litnetDiscountBase(spend,monthSpendForecast(campaigns,reports,today),today);
   const litnet=litnetMoneyByMonth(sales.filter(s=>!s.platform||s.platform.toLowerCase()==='литнет'));
-  const caps=Object.fromEntries(Object.entries(litnet).filter(([k])=>k<=month).map(([k,v])=>[k,v.fee]));
-  const confirmed=Object.fromEntries(Object.entries(months).filter(([k,m])=>k<=month&&m.litnetDiscountConfirmed).map(([k,m])=>[k,{amount:m.litnetDiscountAmount}]));
-  const discounts=litnetDiscounts(used,{threshold:Number(settings.litnetThreshold??10000),pct:Number(settings.litnetPct??20)/100,payments:litnetPaymentsByMonth(campaigns),caps},confirmed);
+  const caps=Object.fromEntries(Object.entries(litnet).filter(([k])=>k<monthKey(today)).map(([k,v])=>[k,v.fee]));
+  const confirmed=Object.fromEntries(Object.entries(months).filter(([k,m])=>m.litnetDiscountConfirmed).map(([k,m])=>[k,{amount:m.litnetDiscountAmount}]));
+  const discounts=litnetDiscounts(used,{threshold:Number(settings.litnetThreshold??10000),pct:Number(settings.litnetPct??20)/100,payments:litnetPaymentsByMonth(campaigns),caps,forecastMonth:monthKey(today),toDate:{used:spend[monthKey(today)]?.litnet||0,fee:litnet[monthKey(today)]?.fee??0}},confirmed);
   const fin=monthFinance(month,{sales,legacyDays,spend,discounts,months,settings,litnet});
   const incomePrev=sumSeries(incomeSeries(sales,legacyDays,previous+'-01',monthEnd(previous)));
   const books=(data.w_books||[]).map(b=>({...manuscriptMonth(b,month),title:b.title||'Книга без названия'}));

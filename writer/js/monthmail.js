@@ -16,7 +16,7 @@ export function autoMonthMail(app){
     // Don't retain the context captured before waiting for mail/configuration.
     const c=app.ctx();
     if(c.settings.monthMailed===month)return;
-    const s=monthSummary(c.data,month);
+    const s=monthSummary(c.data,month,c.today);
     if(!s.income&&!s.chars&&!s.chapters)return;
     const L=monthLetter(s),r=await m.call({op:'note',subject:L.subject,text:L.text});
     if(r?.ok&&app.store.user?.uid===uid)await app.store.saveSettings({monthMailed:month});
