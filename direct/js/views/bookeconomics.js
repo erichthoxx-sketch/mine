@@ -34,6 +34,7 @@ const entry = (r) => {
       num(r.libraries7) + (r.costPerLibrary7 != null ? ' по ' + rub0(r.costPerLibrary7) : '')) +
     '; за 30 дней ' + (r.libraries30 == null ? 'нет надежных данных' :
       num(r.libraries30) + (r.costPerLibrary30 != null ? ' по ' + rub0(r.costPerLibrary30) : '')) + '</div>' +
+    '<div class="small"><b>Целевые визиты покупки:</b> за 7 дней '+(r.purchases7==null?'—':num(r.purchases7)+(r.costPerPurchase7!=null?' по '+rub0(r.costPerPurchase7):''))+'; за 30 дней '+(r.purchases30==null?'—':num(r.purchases30)+(r.costPerPurchase30!=null?' по '+rub0(r.costPerPurchase30):''))+'</div>'+
     (r.royaltiesAllChannels7 != null ? '<div class="small"><b>Книга, все источники:</b> за 7 дней ' +
       rub0(r.royaltiesAllChannels7) + ' (' + num(r.salesAllChannels7) + ' продаж); за 30 дней ' + roy + '</div>' :
       '<div class="small"><b>Книга, все источники:</b> ' + esc(roy) + '</div>') +

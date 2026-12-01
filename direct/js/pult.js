@@ -105,6 +105,7 @@ export function campaignEcon(camp, { daily = [], conv = [], today, goals, perSal
   let verdict;
   if (!usable) verdict = { kind: 'wait', text: 'Конверсии неполные или устарели: окупаемость пока неизвестна. Расход показан полностью.' };
   else if (!d30.cost) verdict = { kind: 'wait', text: 'расхода пока нет' };
+  else if(!onBuy&&!onLib) verdict={kind:'wait',text:'Цель стратегии не подтверждена; цену цели не сравниваем.'};
   else if (onBuy && ran<7) verdict={kind:'wait',text:`Обучение: день ${ran} из 7. ${buy30 ?? '—'} целевых визитов покупки; не менять стратегию по первым дням.`};
   else if (onBuy && buy30<5) verdict={kind:'wait',text:`Покупок за период: ${buy30}. Данных пока мало; библиотечные добавления не оценивают эту стратегию.`};
   else if (buy30 >= 3 && revenue != null) {
@@ -300,7 +301,7 @@ export function campaignAlerts(camp, st, econ, { daily = [], conv = [], today, g
     }return out;
   }
   // цена добавления за 3 последних дня — против цели
-  if (econ.target && goals.lib && (!camp.goal || String(camp.goal) === goals.lib)) {
+  if (econ.target && goals.lib && (String(camp.goal) === goals.lib)) {
     const from = addDays(today, -2), g = goalTotals(daily, conv, from, today, { cid: camp.id, goals: [goals.lib] });
     if (g.conv >= 3 && g.cpa > econ.target * VAT * 1.5) out.push({ tone: 'warn', title: `«${camp.name}»: добавление подорожало до ${r0(g.cpa)} ₽`, how: `За 3 дня — ${g.conv} добавл. при цели ${r0(econ.target * VAT)} ₽ с НДС. Посмотрите запросы и площадки: обычно дорожает из-за мусорного трафика.` });
     if (econ.ran >= 4 && econ.d7.impr > 300 && !econ.lib7) out.push({ tone: 'warn', title: `«${camp.name}»: показы есть, добавлений нет`, how: 'Проверьте, что ссылка ведёт на книгу и к кампании привязан нужный счётчик Метрики. При оплате за конверсии деньги не тратятся, но и читательниц нет: возможно, цена цели слишком низкая.' });

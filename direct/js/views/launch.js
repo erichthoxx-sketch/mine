@@ -91,7 +91,7 @@ export function launchView(a, id = null) {
         <div class="f2"><div><label>Первая глава</label><input name="publicationDate" type="date" value="${esc(p.pubDate)}"></div>
           <div><label>Старт подписки</label><input name="subscriptionDate" type="date" value="${esc(p.subDate)}"></div></div>
         <div class="f2">${p.money.src === 'direct' ? `<div><label>Бюджет — из Директа</label><input value="${esc(money(p.money.budget))}" disabled><span class="small muted">${esc(p.money.srcText)} в кампании «${esc(p.picked?.name || '')}»; меняется в кабинете</span></div>` : `<div><label>Бюджет, ₽ (пока нет кампании)</label><input name="budget" inputmode="decimal" value="${esc(fl.budget)}"></div>`}
-          <div><label>Доход с одной покупки, ₽</label><input name="royalty" inputmode="decimal" value="${esc(fl.royalty)}" placeholder="${p.royalty && !fl.royalty ? Math.round(p.royalty) + ' — из «Доходов»' : 'после выбора цены'}"></div></div>
+          <div><label>Доход с одной покупки, ₽</label><input value="${esc(p.royalty?money(p.royalty):'Нет продаж книги')}" disabled></div></div>
         <label>Ссылка на книгу на Литнете</label><input name="bookUrl" type="url" value="${esc(fl.bookUrl)}" placeholder="${esc(p.bookUrl || 'https://litnet.com/ru/book/...')}">
         <div class="row d-save"><button type="submit" class="primary">Сохранить</button></div>
       </form></details></div>
@@ -121,10 +121,10 @@ forms['fl.plan'] = async (fd) => {
   if (!(budget > 0)) { toast('Бюджет должен быть больше нуля'); return false; }
   const pub = fd.get('publicationDate') || '', sub = fd.get('subscriptionDate') || '';
   if (pub && sub && sub < pub) { toast('Подписка не может начаться раньше первой главы'); return false; }
-  const { plan } = resolvedLaunch(app()), royalty = N(fd.get('royalty'));
+  const { plan } = resolvedLaunch(app());
   // своё вписывается только если отличается от того, что пришло из Мастерской и с сайта — иначе источник остаётся главным
   await saveLaunch({
-    budget, royalty: royalty > 0 ? royalty : '',
+    budget, royalty: '',
     ...(pub && pub !== (plan.wb?.publishStart || '') ? { publicationDate: pub, pubManual: true } : { pubManual: false }),
     subscriptionDate: sub && sub !== (plan.sb?.startDate || '') ? sub : '',
     bookUrl: String(fd.get('bookUrl') || '').trim(),

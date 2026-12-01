@@ -10,6 +10,7 @@ import { goalTotals30, royaltyPerSale } from '../mcalc.js';
 import { metrikaOf } from './metrika.js';
 import { demo } from '../demo.js';
 import { bookOfCampaign, campaignBookLinks } from '../pult.js';
+import { matchingSaleName } from '../bookeconomics.js';
 import { campaignGoalEvidence } from '../portfolio.js';
 import { landingId, sameLandingCampaigns } from '../attribution.js';
 
@@ -28,7 +29,7 @@ export function resolvedLaunches(a) {
   const common = {
     today: t, wbooks: c.data.w_books || [], siteBooks: siteBooks(a), metrika: m,
     campaigns: demo.on ? [] : (a.snap('main')?.campaigns || []),
-    royalty: royaltyPerSale(c.data.sales || [], t)?.perSale || null,
+    royalty: null,
     // История переходов библиотека → покупка по одним и тем же читателям, не общие счетчики целей.
     cohorts: demo.on ? null : a.snap('cohorts'),
     mkTotals: tot ? { lib: lib ? tot.goals[lib.id] || 0 : 0, buy: buy ? tot.goals[buy.id] || 0 : 0 } : null,
@@ -44,7 +45,8 @@ export function resolvedLaunches(a) {
   const autoCamp = (id) => camps.find((k) => bookOfCampaign(k, main?.ads || [], c.data.w_books || [], links)?.id === id)?.id || '';
   return launchesOf(c.settings, c.data.w_books || []).map(({ id, cfg }) => {
     const fl = cfg.campaignId ? cfg : { ...cfg, campaignId: autoCamp(id) };
-    const base = launchPlan(fl, common);
+    const name=matchingSaleName(fl.book,c.data.sales||[]), actual=name?royaltyPerSale(c.data.sales||[],t,{book:name}):null;
+    const base = launchPlan({...fl,royalty:''},{...common,royalty:actual?.qty>0?actual.perSale:null});
     const skip = outageSet(c.data.days || []), from = addDays(t, -6);
     const dataValid = st && base.picked && campaignGoalEvidence(st, base.picked, m, base.buy?.id, from, t, t, { skip });
     const buy7 = dataValid ? convTotal(st.conv || [], from, t, base.picked.id, [String(base.buy.id)], skip) : null;

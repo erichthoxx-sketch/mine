@@ -67,7 +67,7 @@ export function pultModel(a) {
     // старт подписки книги: Мастерская («О книге») или сайт
     const wb = book ? (c.data.w_books || []).find((x) => x.id === book.id) : null, sbk = book && !demo.on ? siteBooks(a).find((x) => String(x.title || '').toLowerCase() === String(book.title || '').toLowerCase()) : null;
     const subStart = wb?.subStart || sbk?.startDate || '';
-    const stage = campaignStage(camp, { econ, st, goals, conv, today: t, subStart, perSale, skip, convVerified: ownVerified, wk: wk0 });
+    const stage = campaignStage(camp, { econ, st, goals, conv, today: t, subStart, perSale, skip, convVerified: ownVerified && (String(camp.goal)===String(goals.buy[0])||verified), wk: wk0 });
     return { camp, goals, book, st, econ, perSale, stage, subStart, visible: demo.on ? null : visibleMetrics({stats,camp,metrika:m,goals,today:t,skip}), convReady: verified && econ.usable, pay: campaignPayback(camp, { daily, conv, today: t, goals, perSale, libValue: econ.libValue, skip, convVerified: lifetimeVerified }), wk: wk0, lev: campaignLevers(camp, st, { ...econ, libValue: null }, wk0, { ads, daily, today: t,goals }), alerts: campaignAlerts(camp, st, econ, { daily, conv, today: t, goals }) };
   }).sort((x, y) => (ORDER[x.st.key] ?? 9) - (ORDER[y.st.key] ?? 9));
   return { c, main, stats, m, rows, conversionEvidence: ev };
