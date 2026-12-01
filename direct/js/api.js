@@ -30,7 +30,7 @@ export const OUTAGE_TEXT = 'Яндекс сейчас отвечает с пер
 function transientErr(msg) { const e = new Error(msg); e.transient = true; return e; }
 async function post(url, s, body, extra, retry = 1) {
   let res;
-  try { res = await fetch(url, { method: 'POST', headers: headers(s, extra), body: JSON.stringify(body) }); } catch { throw transientErr('Нет связи с переходником. Проверьте интернет и адрес переходника в Настройках.'); }
+  try { res = await fetch(url, { method: 'POST', headers: headers(s, extra), body: JSON.stringify(body), signal: AbortSignal.timeout(20000) }); } catch { throw transientErr('Нет связи с переходником. Проверьте интернет и адрес переходника в Настройках.'); }
   if (res.status >= 500 && retry > 0) { await sleep(3000); return post(url, s, body, extra, retry - 1); }
   return res;
 }
@@ -112,7 +112,7 @@ export async function metrika(s, path, params = {}, retry = 1) {
   if (!s.directToken) throw new Error('Сначала войдите через Яндекс в Настройках.');
   const url = `${d.proxy.replace(/\/+$/, '')}/metrika/${path}${Object.keys(params).length ? '?' + new URLSearchParams(params) : ''}`;
   let res;
-  try { res = await fetch(url, { headers: { Authorization: 'OAuth ' + s.directToken } }); } catch { throw transientErr('Нет связи с переходником — проверьте интернет.'); }
+  try { res = await fetch(url, { headers: { Authorization: 'OAuth ' + s.directToken }, signal: AbortSignal.timeout(20000) }); } catch { throw transientErr('Нет связи с переходником — проверьте интернет.'); }
   if (res.status >= 500 && retry > 0) { await sleep(3000); return metrika(s, path, params, retry - 1); }
   const text = await res.text();
   let data = null;

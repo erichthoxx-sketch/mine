@@ -3,8 +3,8 @@
 // Поэтому роялти книги из «Доходов» — по ВСЕМ источникам; это не рекламная атрибуция.
 import { addDays } from '../../js/calc.js';
 import { totals, convTotal } from './dcalc.js';
-import { bookOfCampaign } from './pult.js';
-import { litnetPage } from './mcalc.js';
+import { bookOfCampaign, campaignBookLinks } from './pult.js';
+import { litnetPage, royaltyPerSale } from './mcalc.js';
 import { conversionEvidence, missingConversionsDuringSpend } from './evidence.js';
 
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е')
@@ -19,6 +19,16 @@ const isMatch = (book, sale) => {
 export function matchingSaleName(title, sales = []) {
   const names = [...new Set(sales.filter((x) => isMatch(title, x.book)).map((x) => x.book))];
   return names.length === 1 ? names[0] : null;
+}
+// Read from the same sales collection as «Доходы»; never persist a duplicate amount.
+export function automaticRoyalty(ctx={}, camp=null, ads=[]) {
+  const sales=ctx.data?.sales||[], today=ctx.today;
+  if(!today)return null;
+  const book=camp?bookOfCampaign(camp,ads,ctx.data?.w_books||[],campaignBookLinks(ctx)):null;
+  const name=matchingSaleName(book?.title,sales);
+  const actual=name?royaltyPerSale(sales,today,{book:name}):null;
+  const portfolio=royaltyPerSale(sales,today);
+  return {book:book?.title||null,bookSale:actual?.qty>0?actual:null,portfolio:portfolio?.qty>0?portfolio:null};
 }
 const rollup = (list, from, to) => list.reduce((t, r) => {
   if (r.date < from || r.date > to) return t;

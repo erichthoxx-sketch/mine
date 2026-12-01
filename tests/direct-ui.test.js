@@ -31,3 +31,13 @@ test('Изолированная сборка всех приложений: Д�
    assert.match(readFileSync(join(out,'direct/index.html'),'utf8'),/vtestdirect\/direct\/js\/app\.js/);
  } finally {rmSync(out,{recursive:true,force:true});}
 });
+
+
+test('Директ проверяет обновление открытой страницы и не перезагружает окно поверх формы',()=>{
+ const html=readFileSync(fileURLToPath(new URL('../direct/index.html',import.meta.url)),'utf8');
+ assert.match(html,/setInterval\(check, 60000\)/);
+ assert.match(html,/dialog\[open\]/);
+ assert.match(html,/__app\.ui\.busy/);
+ assert.match(html,/directVersionAttempt:/);
+ assert.match(html,/html\.indexOf\('\/' \+ v \+ '\/direct\/js\/app\.js'\)/);
+});

@@ -26,17 +26,36 @@ window.__V = '__APPV__';
 (function () {
   if (window.__V.indexOf('__') === 0) return; // локальная разработка
   var url = (location.pathname.indexOf('/direct/') >= 0 ? '../' : '') + 'version.txt';
+  var checking = false, navigating = false, lastAttempt = 0;
   function check() {
+    if (checking || navigating || document.hidden) return;
+    if (window.__app && window.__app.ui && window.__app.ui.busy) return;
+    if (document.querySelector('dialog[open], input:focus, textarea:focus, select:focus, [contenteditable=true]:focus')) return;
+    checking = true;
     fetch(url + '?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (v) {
       v = (v || '').trim();
-      if (!v || v === window.__V) return;
-      try { if (sessionStorage.getItem('appV') === v) return; sessionStorage.setItem('appV', v); } catch (e) {}
-      location.replace(location.pathname + '?v=' + v + location.hash);
-    }).catch(function () {});
+      if (!/^v[0-9a-f]{8}$/.test(v) || v === window.__V || Date.now() - lastAttempt < 60000) return;
+      var next = location.pathname + '?v=' + v + '&t=' + Date.now();
+      // Pages may briefly serve a new version marker with old HTML. Confirm the page before navigation.
+      return fetch(next, { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+        if (html.indexOf('/' + v + '/direct/js/app.js') < 0 || html.indexOf("window.__V = '" + v + "'") < 0) return;
+        if (document.hidden || (window.__app && window.__app.ui && window.__app.ui.busy) ||
+            document.querySelector('dialog[open], input:focus, textarea:focus, select:focus, [contenteditable=true]:focus')) return;
+        try {
+          var key = 'directVersionAttempt:' + v, previous = Number(sessionStorage.getItem(key) || 0);
+          if (Date.now() - previous < 60000) return;
+          sessionStorage.setItem(key, Date.now());
+        } catch (e) {}
+        lastAttempt = Date.now(); navigating = true;
+        location.replace(next + location.hash);
+      });
+    }).catch(function () {}).finally(function () { checking = false; });
   }
   // ускоритель: файлы версии — из кэша телефона (sw.js в корне, общий для трёх приложений)
   if ('serviceWorker' in navigator) navigator.serviceWorker.register((/\/(workshop|pisatel|direct)\//.test(location.pathname) ? '../' : '') + 'sw.js?v=' + window.__V).catch(function () {});
   window.addEventListener('load', check);
+  window.addEventListener('focus', check);
+  setInterval(check, 60000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
 })();
 </script>

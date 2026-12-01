@@ -520,3 +520,28 @@ test('дневник изменений: итог через 7 дней по ц�
   assert.equal(r[0].state, 'wait'); assert.equal(r[1].state, 'better'); assert.equal(r[1].by, 'cpa');
   assert.ok(Math.abs(r[1].delta + 0.5) < 0.01);
 });
+
+
+test('Разбор: настроенный счётчик не объявляется отключённым при неполном отчёте', async () => {
+  const {auditCampaign}=await import('../direct/js/dcalc.js');
+  const camp={id:1,start:'2026-11-10',type:'UNIFIED_CAMPAIGN',strategy:{search:'PAY_FOR_CONVERSION'},negatives:['скачать']};
+  const base={camp,today:'2026-11-30',stats:{daily:[],conv:[]},m:{counterId:42,main:['11']},goalsReady:false,goalIssue:'Яндекс вернул неполные значения этой цели'};
+  const r=auditCampaign(base);
+  assert.ok(r.items.some(x=>x.title==='Отчёт по покупкам неполный'&&x.why===base.goalIssue));
+  assert.ok(!r.items.some(x=>x.title==='Метрика не подключена'||x.title==='Стратегия на конверсии при малом числе покупок'));
+  const n=auditCampaign({...base,m:{counterId:42,main:[]}});
+  assert.ok(n.items.some(x=>x.title==='Цель покупки не выбрана'));
+  assert.ok(!n.items.some(x=>x.title==='Метрика не подключена'));
+});
+
+
+test('Дневник: совпадающие окна не дают отдельной оценки, а неполный отчет не дает совета об откате',async()=>{
+ const {changeDiary,diaryNextStep}=await import('../direct/js/dcalc.js');
+ const daily=[],conv=[];for(let i=1;i<=29;i++){const date='2026-11-'+String(i).padStart(2,'0');daily.push({date,cid:1,cost:i<19?70:100,clicks:50,impr:1000});conv.push({date,cid:1,conv:{7:i<19?7:5}});}
+ const a={at:'2026-11-19T10:00:00Z',cid:1,ok:true,reviewGoal:'7',text:'аудитория'},b={at:'2026-11-13T10:00:00Z',cid:1,ok:true,text:'минус'};
+ const camp={id:1,goal:7,state:'ON'};
+ const mixed=changeDiary(daily,conv,[a,b],'2026-11-30',{lib:'7'});assert.equal(mixed[0].state,'mixed');assert.equal(mixed[0].observed,'worse');assert.match(diaryNextStep(mixed[0],camp),/Не откатывать/);
+ const isolated=changeDiary(daily,conv,[a],'2026-11-30',{lib:'7'})[0];assert.equal(isolated.state,'worse');assert.match(diaryNextStep(isolated,camp),/контролируемый тест/);
+ const missing=changeDiary(daily,conv,[a],'2026-11-30',{lib:'7',reviewReady:()=>false})[0];assert.equal(missing.state,'unknown');assert.match(diaryNextStep(missing,camp),/отчёт/);
+ const legacy=changeDiary(daily,conv,[{...a,reviewGoal:null,text:'Группа получила аудиторию «добавили, но не купили»'}],'2026-11-30',{lib:'7'})[0];assert.match(diaryNextStep(legacy,camp,{lib:'7'}),/отдельный тест/);
+});
