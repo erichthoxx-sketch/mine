@@ -17,6 +17,7 @@ import { diagHtml } from './diagnose.js';
 import { attributionHtml, bookCampaignsHtml } from './attribution.js';
 import { campaignLanding } from '../attribution.js';
 import { campaignPromoHtml } from './campaign-promo.js';
+import { piracyPlacesHtml } from './piracy-places.js';
 
 const app = () => window.__app;
 const maxBid = () => Number(app().ctx().settings.direct?.maxBid) || DEFAULT_MAX_BID;
@@ -167,6 +168,7 @@ export function campaignView(a, id) {
       ${incomeLink(camp, c)}
       <div class="row">${camp.state === 'SUSPENDED' ? actBtn({ do: 'resume', target: 'campaign', ids: [camp.id] }, 'Запустить кампанию', '') : camp.state === 'ON' ? actBtn({ do: 'pause', target: 'campaign', ids: [camp.id] }, 'Остановить кампанию', '') : ''}</div></div>
     ${campaignPromoHtml(a, camp, r?.book)}
+    ${piracyPlacesHtml(a,camp)}
     ${attributionHtml(a, camp)}
     ${bookCampaignsHtml(a, campaignLanding(camp, main.ads))}
     <div class="card"><div class="lg-tabs an-tabs">${TABS.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="d.tab" data-k="${k}">${l}</button>`).join('')}</div>

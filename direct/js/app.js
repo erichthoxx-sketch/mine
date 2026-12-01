@@ -41,7 +41,7 @@ import { aiView } from './views/ai.js';
 import { logView } from './views/log.js';
 import { settingsView } from './views/settings.js';
 
-const store = createStore({ colls: ['d_snap', 'd_log', 'd_tests', 'd_keywords', 'd_kw_bindings', 'd_competitors', 'w_promolinks', 'w_books', 'w_links', 'campaigns', 'reports', 'books', 'days', 'sales'], localKey: 'authorDirect.v1' });
+const store = createStore({ colls: ['d_snap', 'd_log', 'd_tests', 'd_keywords', 'd_kw_bindings', 'd_competitors', 'w_promolinks', 'w_piracy', 'w_books', 'w_links', 'campaigns', 'reports', 'books', 'days', 'sales'], localKey: 'authorDirect.v1' });
 initAccent(store);
 keepNavDown(); // iPhone: нижнее меню не «повисает» посреди экрана // цвет акцентов — общий для всех приложений (выбирается в Мастерской)
 const campaignRoute = /^#(\/c\/\d+)$/.exec(window.location.hash || '')?.[1];
