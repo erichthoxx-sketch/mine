@@ -1391,6 +1391,8 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
       estimate=await res.json().catch(()=>({}));
       if(!res.ok||!estimate.ok)throw Error(estimate.error||"Не удалось получить бесплатную оценку.");
       if(fullBook && estimate.source?.scope!=="full")throw Error("Шлюз ещё не подтвердил всю рукопись. Обнови Freitag и повтори оценку.");
+      if(continuation?.receipt?.updatedAt && bookId && estimate.source?.updatedAt!==continuation.receipt.updatedAt)
+        throw Error("Снимок рукописи изменился после начала главы. Продолжение не отправлено, оплаченный текст сохранён.");
       if(selectedChat!==draftKey()||provider!==state.settings.provider||outputLimit!==chapterOutputLimit()||effort!==chapterEffort()||
         draftBeforeQuote!==$("#f-message-input")?.value||modeBeforeQuote!==$("#f-writing-mode")?.value)
         return notice("Задание или настройки изменились. Получи новую оценку.");
