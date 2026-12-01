@@ -9,7 +9,7 @@ import { actBtn } from './common.js';
 import { demo } from '../demo.js';
 import { bookCampaignsHtml } from './attribution.js';
 import { landingId, sameLandingCampaigns } from '../attribution.js';
-import { conversionEvidence } from '../evidence.js';
+import { campaignGoalEvidence, spendEvidence } from '../portfolio.js';
 import { readyGoalActs } from './pult.js';
 
 const app = () => window.__app;
@@ -67,8 +67,7 @@ export function launchView(a, id = null) {
   const bookId = landingId(p.bookUrl), peers = sameLandingCampaigns(bookId, main.campaigns, main.ads);
   const otherBuy = peers.some((x) => x.id !== p.picked?.id && x.state === 'ON' && p.buy && String(x.goal) === String(p.buy.id));
   const switchAction = !otherBuy ? readyGoalActs(a).find(x=>String(x.campaign)===String(p.picked?.id)) : null;
-  const evidence = conversionEvidence(stats, c.today);
-  const verifiedGoal = (g) => g && evidence.ready && stats.goalIds?.map(String).includes(String(g.id)) && stats.convFrom && stats.convFrom <= fl.actualStart && stats.convTo >= c.today && p.picked?.counters?.map(String).includes(String(L.m?.counterId)) ? g.id : null;
+  const verifiedGoal = (g) => g&&fl.actualStart&&p.picked&&spendEvidence(stats,fl.actualStart,c.today,{today:c.today}).ready&&campaignGoalEvidence(stats,p.picked,L.m,g.id,fl.actualStart,c.today,c.today) ? g.id : null;
   const xl = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.lib) });
   const xb = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.buy) });
   return { html: `
@@ -92,7 +91,7 @@ export function launchView(a, id = null) {
         <div class="f2"><div><label>Первая глава</label><input name="publicationDate" type="date" value="${esc(p.pubDate)}"></div>
           <div><label>Старт подписки</label><input name="subscriptionDate" type="date" value="${esc(p.subDate)}"></div></div>
         <div class="f2">${p.money.src === 'direct' ? `<div><label>Бюджет — из Директа</label><input value="${esc(money(p.money.budget))}" disabled><span class="small muted">${esc(p.money.srcText)} в кампании «${esc(p.picked?.name || '')}»; меняется в кабинете</span></div>` : `<div><label>Бюджет, ₽ (пока нет кампании)</label><input name="budget" inputmode="decimal" value="${esc(fl.budget)}"></div>`}
-          <div><label>Доход с одной покупки, ₽</label><input name="royalty" inputmode="decimal" value="${esc(fl.royalty)}" placeholder="${p.royalty && !fl.royalty ? Math.round(p.royalty) + ' — из «Доходов»' : 'после выбора цены'}"></div></div>
+          <div><label>Доход с одной покупки, ₽</label><input value="${esc(p.royalty?money(p.royalty):'Нет продаж книги')}" disabled></div></div>
         <label>Ссылка на книгу на Литнете</label><input name="bookUrl" type="url" value="${esc(fl.bookUrl)}" placeholder="${esc(p.bookUrl || 'https://litnet.com/ru/book/...')}">
         <div class="row d-save"><button type="submit" class="primary">Сохранить</button></div>
       </form></details></div>
@@ -122,10 +121,10 @@ forms['fl.plan'] = async (fd) => {
   if (!(budget > 0)) { toast('Бюджет должен быть больше нуля'); return false; }
   const pub = fd.get('publicationDate') || '', sub = fd.get('subscriptionDate') || '';
   if (pub && sub && sub < pub) { toast('Подписка не может начаться раньше первой главы'); return false; }
-  const { plan } = resolvedLaunch(app()), royalty = N(fd.get('royalty'));
+  const { plan } = resolvedLaunch(app());
   // своё вписывается только если отличается от того, что пришло из Мастерской и с сайта — иначе источник остаётся главным
   await saveLaunch({
-    budget, royalty: royalty > 0 ? royalty : '',
+    budget, royalty: '',
     ...(pub && pub !== (plan.wb?.publishStart || '') ? { publicationDate: pub, pubManual: true } : { pubManual: false }),
     subscriptionDate: sub && sub !== (plan.sb?.startDate || '') ? sub : '',
     bookUrl: String(fd.get('bookUrl') || '').trim(),

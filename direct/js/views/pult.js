@@ -54,18 +54,21 @@ export function pultModel(a) {
     const goalIds = [goals.lib, ...goals.buy].filter(Boolean);
     const covered = (from) => goalIds.length > 0 && spendEvidence(stats, from, t, { today: t }).ready &&
       goalIds.every((id) => campaignGoalEvidence(stats, camp, m, id, from, t, t, { skip }));
-    const from30 = addDays(t, -29);
-    const verified = demo.on ? ev.ready : covered(camp.start && camp.start > from30 && camp.start <= t ? camp.start : from30);
+    const from30 = addDays(t, -29), from=camp.start&&camp.start>from30&&camp.start<=t?camp.start:from30;
+    const verified = demo.on ? ev.ready : covered(from);
+    const verifiedGoal=id=>demo.on?ev.ready:!!id&&spendEvidence(stats,from,t,{today:t}).ready&&campaignGoalEvidence(stats,camp,m,id,from,t,t,{skip});
+    const libVerified=verifiedGoal(goals.lib),buyVerified=verifiedGoal(goals.buy[0]);
+    const ownVerified=String(camp.goal||'')===String(goals.buy[0]||'missing')?buyVerified:String(camp.goal||'')===String(goals.lib||'missing')?libVerified:false;
     const lifetimeVerified = demo.on ? verified : !!camp.start && camp.start <= t && covered(camp.start);
     const perSale = sold?.qty >= 5 ? sold.perSale : null;
     const st = campaignState(camp, { daily, ads, today: t });
-    const econ = campaignEcon(camp, { daily, conv, today: t, goals, perSale, libShare: lv?.share ?? null, skip, convVerified: verified });
+    const econ = campaignEcon(camp, { daily, conv, today: t, goals, perSale, libShare: lv?.share ?? null, skip, convVerified: verified,libVerified,buyVerified });
     const wk0 = weekBudget(camp, daily, t);
     // старт подписки книги: Мастерская («О книге») или сайт
     const wb = book ? (c.data.w_books || []).find((x) => x.id === book.id) : null, sbk = book && !demo.on ? siteBooks(a).find((x) => String(x.title || '').toLowerCase() === String(book.title || '').toLowerCase()) : null;
     const subStart = wb?.subStart || sbk?.startDate || '';
-    const stage = campaignStage(camp, { econ, st, goals, conv, today: t, subStart, perSale, skip, convVerified: verified, wk: wk0 });
-    return { camp, goals, book, st, econ, perSale, stage, subStart, visible: demo.on ? null : visibleMetrics({stats,camp,metrika:m,goals,today:t,skip}), convReady: verified && econ.usable, pay: campaignPayback(camp, { daily, conv, today: t, goals, perSale, libValue: econ.libValue, skip, convVerified: lifetimeVerified }), wk: wk0, lev: campaignLevers(camp, st, { ...econ, libValue: null }, wk0, { ads, daily, today: t }), alerts: campaignAlerts(camp, st, econ, { daily, conv, today: t, goals }) };
+    const stage = campaignStage(camp, { econ, st, goals, conv, today: t, subStart, perSale, skip, convVerified: ownVerified && (String(camp.goal)===String(goals.buy[0])||verified), wk: wk0 });
+    return { camp, goals, book, st, econ, perSale, stage, subStart, visible: demo.on ? null : visibleMetrics({stats,camp,metrika:m,goals,today:t,skip}), convReady: verified && econ.usable, pay: campaignPayback(camp, { daily, conv, today: t, goals, perSale, libValue: econ.libValue, skip, convVerified: lifetimeVerified }), wk: wk0, lev: campaignLevers(camp, st, { ...econ, libValue: null }, wk0, { ads, daily, today: t,goals }), alerts: campaignAlerts(camp, st, econ, { daily, conv, today: t, goals }) };
   }).sort((x, y) => (ORDER[x.st.key] ?? 9) - (ORDER[y.st.key] ?? 9));
   return { c, main, stats, m, rows, conversionEvidence: ev };
 }
@@ -123,7 +126,7 @@ function card(r, decision = null) {
     ${wk && (!v||v.week) ? `<div class="progress ${wk.share >= 0.9 ? 'warn' : ''}"><i style="width:${Math.min(100, wk.share * 100).toFixed(1)}%"></i></div>` : ''}
     ${v&&(v.d30||v.historical)?(()=>{const t=v.d30||v.historical;return `<p class="small muted">${t.cached?'Сохранённые строки · ':''}${period(t)} · расход ${money(t.cost)} · показов ${num(t.impr)} · кликов ${num(t.clicks)} · CTR ${t.ctr!=null?num(t.ctr*100,1)+' %':'—'} · клик ${t.cpc!=null?rub(t.cpc,2):'—'}</p>`;})():''}
     ${v?.comparison?.delta!=null?`<p class="small"><b>Цена цели: ${rub(v.comparison.before.cpa,2)} → ${rub(v.comparison.recent.cpa,2)}</b> · ${v.comparison.delta>0?'+':''}${num(v.comparison.delta*100,1)}% · ${period(v.comparison.recent)} к предыдущей неделе</p>`:''}
-    <p class="small ${TONE[e.verdict.kind]}" style="margin:10px 0 0">${esc(v&&!r.convReady?'Окупаемость не рассчитана: не все показатели подтверждены.':e.verdict.text.charAt(0).toUpperCase() + e.verdict.text.slice(1))}${e.revenue != null && e.buy30 ? ` · расчет роялти по событиям покупки ≈ ${money(e.revenue)} (не подтвержденные продажи книги)` : ''}</p>
+    <p class="small ${TONE[e.verdict.kind]}" style="margin:10px 0 0">${esc(v&&!e.usable?'Цель стратегии или её статистика не подтверждена.':e.verdict.text.charAt(0).toUpperCase() + e.verdict.text.slice(1))}${e.revenue != null && e.buy30 ? ` · расчет роялти по событиям покупки ≈ ${money(e.revenue)} (не подтвержденные продажи книги)` : ''}</p>
     ${e.libValue != null && r.perSale ? `<p class="small muted" style="margin:4px 0 0">≈ ${money(e.libValue)} за добавление — это оценка, а не деньги этой кампании: среднее роялти по книге × ${Math.round(e.libShare * 100)} % купивших в течение 30 дней после добавления. Учтены читательницы, пришедшие на эту книгу из кампании. Цель покупки может относиться и к другой книге автора.</p>` : ''}
     ${pay && pay.total != null ? `<p class="small" style="margin:6px 0 0"><b>С начала (${pay.days} дн.):</b> потрачено ${money(pay.cost)} · расчетный эквивалент роялти ${money(pay.back || 0)} → <span class="muted">события покупки любой книги: на 1 ₽ ≈ ${pay.ret.toFixed(2).replace('.', ',')} ₽ (оценка по средней цене продажи, не прибыль)</span></p>` : ''}
     ${decision ? '' : r.stage ? stageHtml(r) : ''}

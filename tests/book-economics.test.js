@@ -39,15 +39,15 @@ test('Когорты: библиотека -> ПОСЛЕДУЮЩАЯ покуп�
 });
 
 const inputs=()=>({
-  campaigns:[{id:715,name:'Вдова',state:'ON',start:'2026-11-10'}],
+  campaigns:[{id:715,name:'Вдова',state:'ON',start:'2026-11-10',counters:[42]}],
   ads:[{cid:715,href:'https://litnet.com/ru/book/razvod-dlya-chernoi-vdovy-b639097'}],
   books:[{id:'w2',title:'Развод для черной вдовы',litnetUrl:'https://litnet.com/ru/book/razvod-dlya-chernoi-vdovy-b639097'}],
   sales:[{date:'2026-11-14',book:'Развод для черной вдовы (подписка)',qty:2,royalty:180},
     {date:'2026-11-14',book:'Другая книга',qty:5,royalty:500}],
   daily:[{date:'2026-11-13',cid:715,cost:200,clicks:40},{date:'2026-11-14',cid:715,cost:100,clicks:20}],
   conv:[{date:'2026-11-13',cid:715,conv:{215:10,220:1}}],
-  stats:{mAt:'2026-11-14T14:00:00Z'},
-  metrika:{goals:[{id:215,name:'Добавление в библиотеку'}, {id:220,name:'Покупка книги'}]},
+  stats:{at:'2026-11-14T14:00:00Z',mAt:'2026-11-14T14:00:00Z',spendFrom:'2026-11-01',spendTo:'2026-11-14',convFrom:'2026-11-01',convTo:'2026-11-14',goalIds:['215','220']},
+  metrika:{counterId:42,goals:[{id:215,name:'Добавление в библиотеку'}, {id:220,name:'Покупка книги'}]},
   cohorts:{at:'2026-11-14T15:00:00Z',from:'2026-08-15',to:'2026-11-13',
     camps:{715:{n:50,lib:20,buy:3}}, campBooks:{715:{639097:{n:30,lib:15,buy:2,libToBuy:{7:{eligible:20,buyers:2,rate:0.1}}}}}},
   today:'2026-11-14', now: Date.parse('2026-11-14T16:00:00Z')
@@ -94,3 +94,5 @@ test('Роялти из общих продаж: отдельная книга �
  assert.ok(audit.items.some(x=>x.title.includes('100')));assert.ok(!audit.items.some(x=>x.title==='Не задан доход с покупателя'));
  assert.equal(automaticRoyalty(ctx,{id:2,name:'Нет книги'}).bookSale,null);
 });
+
+test('Покупочная кампания: неполная библиотека не скрывает CPA покупки и не доказывает ROI',()=>{const x=inputs();x.campaigns[0].goal=220;x.stats.convMissing=[{cid:715,goal:'215',date:'2026-11-13'}];const [r]=campaignBookEconomics(x);assert.equal(r.libraries30,null);assert.equal(r.purchases30,1);assert.equal(r.costPerPurchase30,300);assert.equal(r.conversionAvailable,true);assert.equal(r.attributedBookROI,null);});

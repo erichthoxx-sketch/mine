@@ -3,9 +3,9 @@
 // Поэтому роялти книги из «Доходов» — по ВСЕМ источникам; это не рекламная атрибуция.
 import { addDays } from '../../js/calc.js';
 import { totals, convTotal } from './dcalc.js';
-import { bookOfCampaign, campaignBookLinks } from './pult.js';
+import { bookOfCampaign, campaignBookLinks, goalsOf } from './pult.js';
 import { litnetPage, royaltyPerSale } from './mcalc.js';
-import { conversionEvidence, missingConversionsDuringSpend } from './evidence.js';
+import { campaignGoalIssue, spendEvidence } from './portfolio.js';
 
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е')
   .replace(/\([^)]*\)/g, ' ').replace(/[^a-zа-я0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
@@ -42,8 +42,7 @@ export function campaignBookEconomics({
 } = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(today || ''))) return [];
   const from7 = addDays(today, -6), from30 = addDays(today, -29), from90 = addDays(today, -89);
-  const e = conversionEvidence(stats, today, { now });
-  const libId = metrika.goals?.find((g) => /библиотек/i.test(g.name || ''))?.id;
+
   const results = [];
   for (const campaign of campaigns.filter((x) => x.state !== 'ARCHIVED')) {
     const campaignAds = ads.filter((x) => String(x.cid) === String(campaign.id));
@@ -61,9 +60,17 @@ export function campaignBookEconomics({
     const perSale = sale90?.qty > 0 ? sale90.royalty / sale90.qty : null;
     const spend7 = totals(daily, from7, today, campaign.id).cost;
     const spend30 = totals(daily, from30, today, campaign.id).cost;
-    const convAvailable = e.ready && (!stats.goalIds || stats.goalIds.includes(String(libId))) && !missingConversionsDuringSpend(daily, from30, today, outageDays, campaign.id);
-    const libraries7 = convAvailable && libId ? convTotal(conv, from7, today, campaign.id, [String(libId)], outageDays) : null;
-    const libraries30 = convAvailable && libId ? convTotal(conv, from30, today, campaign.id, [String(libId)], outageDays) : null;
+    const g=goalsOf(metrika,campaign), from=f=>campaign.start&&campaign.start>f?campaign.start:f;
+    const measure=(id,f)=>{
+      const a=from(f);if(a>today)return {count:null,reason:'Кампания ещё не запущена'};
+      const e=spendEvidence(stats,a,today,{now,today});
+      const issue=!e.ready?e.reason:campaignGoalIssue(stats,campaign,metrika,id,a,today,today,{skip:outageDays,now});
+      return {count:issue?null:convTotal(conv,a,today,campaign.id,[id],outageDays),reason:issue||''};
+    };
+    const l7=measure(g.lib,from7),l30=measure(g.lib,from30),b7=measure(g.buy[0],from7),b30=measure(g.buy[0],from30);
+    const libraries7=l7.count,libraries30=l30.count,purchases7=b7.count,purchases30=b30.count;
+    const ownBuy=!!campaign.goal&&String(campaign.goal)===g.buy[0];
+    const primary=ownBuy?b30:l30,convAvailable=primary.count!=null;
     const landingId = !mixed && landingIds.length === 1 ? landingIds[0] : null;
     const group = cohorts?.camps?.[String(campaign.id)] || null;
     const bookGroup = landingId ? cohorts?.campBooks?.[String(campaign.id)]?.[landingId] || null : null;
@@ -82,7 +89,8 @@ export function campaignBookEconomics({
       from7, from30, today, spend7: money(spend7), spend30: money(spend30),
       libraries7, libraries30, costPerLibrary7: libraries7 > 0 ? money(spend7 / libraries7) : null,
       costPerLibrary30: libraries30 > 0 ? money(spend30 / libraries30) : null,
-      conversionAvailable: convAvailable, conversionReason: convAvailable ? '' : e.reason || 'Есть расход во время сбоя учета целей',
+      purchases7,purchases30,costPerPurchase7:purchases7>0?money(spend7/purchases7):null,costPerPurchase30:purchases30>0?money(spend30/purchases30):null,
+      conversionAvailable:convAvailable,conversionReason:primary.reason,
       royaltiesAllChannels7: sale7 && money(sale7.royalty), royaltiesAllChannels30: sale30 && money(sale30.royalty),
       salesAllChannels7: sale7?.qty ?? null, salesAllChannels30: sale30?.qty ?? null,
       royaltyPerBookSale: perSale != null ? money(perSale) : null,

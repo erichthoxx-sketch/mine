@@ -3,6 +3,7 @@ import { esc, acts, openSheet } from '../../../js/ui.js';
 import { rub, num, fmtShort } from '../../../js/format.js';
 import { outageSet } from '../../../js/calc.js';
 import { diagnose, SEG_NAME } from '../diagnose.js';
+import { purchaseDiagnosis } from '../purchase-diagnosis.js';
 import { placementRows } from '../qualitycalc.js';
 import { logOf } from '../demo.js';
 import './recommendations.js';
@@ -19,7 +20,7 @@ const VERD = { cut: ['утечка', 'down'], boost: ['работает лучш
 // диагноз кампании по её строке Пульта (там уже книга, цели, ценность добавления)
 export function diagOf(a, camp, row = null) {
   const r = row || pultModel(a).rows.find((x) => x.camp.id === camp.id);
-  if (!r || !r.convReady) return null;
+  if (!r || !r.convReady || goalKind(r)!=='lib') return null;
   const stats = a.snap('stats') || {}, main = a.snap('main') || {}, c = a.ctx();
   return diagnose({
     camp, daily: stats.daily || [], conv: r.convReady ? stats.conv || [] : [], adDaily: r.convReady ? stats.adDaily || [] : [], ads: main.ads || [],
@@ -61,6 +62,12 @@ export function diagHtml(a, camp) {
   const decision=decisionsOf(a,M).items.find(x=>String(x.cid)===String(camp.id));
   const summary=decision?`<p class="small"><b>${esc(decision.title)}</b> · ${esc(decision.reason)}</p>`:'';
   const button = `<div class="row" style="margin-bottom:10px"><button class="primary" data-act="dg.recommend" data-cid="${camp.id}">Предложить изменения</button></div>`;
+  if(row&&goalKind(row)==='buy'){
+    const D=purchaseDiagnosis({row,stats:M.stats,today:M.c.today,metrika:M.m});
+    const t=D.target, fmt=v=>v==null?'—':rub(v,2), count=v=>v==null?'—':num(v);
+    const sections=D.groups.map(g=>`<h3>${esc(g.label)}</h3><div class="list">${g.rows.map(x=>`<div class="item"><b>${esc(x.label)}</b><div class="small muted">Расход ${fmt(x.cost)} · ${count(x.clicks)} кликов · покупок ${count(x.count)} · CPA ${fmt(x.cpa)}</div></div>`).join('')}</div>`).join('');
+    return `<div class="dg-wrap">${summary}${button}<h3>Покупки</h3><div class="tiles dg-econ"><div><div class="k">Целевые визиты покупки</div><div class="v">${count(t.count)}</div></div><div><div class="k">Цена покупки с НДС</div><div class="v">${fmt(t.cpa)}</div></div><div><div class="k">Роялти с продажи книги</div><div class="v">${fmt(row.perSale)}</div></div></div><p class="small muted">${t.from&&t.to?esc(t.from+' — '+t.to):''}${t.cached?' · сохранённые события, CPA не подтверждена':''}${t.issue?' · '+esc(t.issue):''}. Покупка может относиться к другой книге; это не доказанный ROI.</p>${D.comparison?.delta!=null?`<p class="small">CPA за завершённые недели: ${fmt(D.comparison.before.cpa)} → ${fmt(D.comparison.recent.cpa)}.</p>`:''}${sections}</div>`;
+  }
   if (row && !row.convReady) {const v=row.visible;const t=v?.d30||v?.historical; return summary+(t?`<p class="small">${t.cached?'Сохранённые строки · ':''}${esc(t.from)} — ${esc(t.to)} · расход <b>${rub(t.cost,0)}</b> · ${num(t.impr)} показов · ${num(t.clicks)} кликов · CTR ${t.ctr!=null?pc(t.ctr):'—'} · CPC ${t.cpc!=null?rub(t.cpc,2):'—'}</p>`:'')+(v?.comparison?`<p class="small">Цена цели за 7 завершённых дней: ${rub(v.comparison.before.cpa,2)} → ${rub(v.comparison.recent.cpa,2)}. ${v.comparison.recent.count} событий против ${v.comparison.before.count}; кликов ${v.comparison.recent.clicks} против ${v.comparison.before.clicks}.</p>`:'')+`<p class="small muted">Библиотеки: ${v?.lib.count!=null?num(v.lib.count):esc(v?.lib.issue||'нет отчёта')}. Покупки: ${v?.buy.count!=null?num(v.buy.count):esc(v?.buy.issue||'нет отчёта')}.</p>`+button;}
   const D = diagOf(a, camp, row);
   if (!D) return '<p class="muted">Нет данных по кампании.</p>';
