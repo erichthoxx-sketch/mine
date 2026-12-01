@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {saveCampaignPromo, campaignLinks, tagCheck} from '../direct/js/campaign-promo.js';
-import {promoLinkTasks,linkCode} from '../writer/js/promolinks.js';
+import {promoLinkTasks,linkCode,promoDoneKey} from '../writer/js/promolinks.js';
 const camp={id:71,name:'Вдова — покупки',track:'utm_litref=real123'}, books=[{id:'b',title:'Вдова'}], input={bookId:'b',url:'https://litnet.com/ref/ref123',utm:'utm_litref=real123',expires:'2026-12-08'}, options={now:'2026-12-01T12:00:00Z',newId:'new'};
 test('registering a campaign shares one record and the planner has a deep link and correct date',()=>{
  const row=saveCampaignPromo([],camp,books,input,options);
@@ -10,7 +10,7 @@ test('registering a campaign shares one record and the planner has a deep link a
  assert.equal(tasks.length,1);assert.equal(tasks[0].date,'2026-12-03');assert.equal(tasks[0].href,'../direct/#/c/71');assert.equal(tasks[0].to,'');
 });
 test('existing exact ref is reused rather than duplicated',()=>{
- const old={id:'old',bookId:'b',url:input.url,expires:input.expires,channel:'direct'};
+ const old={id:'old',bookId:'b',url:input.url,utm:input.utm,expires:input.expires,channel:'direct'};
  const row=saveCampaignPromo([old],camp,books,input,options);
  assert.equal(row.id,'old');assert.equal(campaignLinks([row],71).length,1);
 });
@@ -33,4 +33,17 @@ test('actual snapshot match, conflicting tags, and missing API data stay separat
 test('invalid expiration and referral links are rejected',()=>{
  assert.throws(()=>saveCampaignPromo([],camp,books,{...input,expires:'2026-02-31'},options),/дату/);
  assert.throws(()=>saveCampaignPromo([],camp,books,{...input,url:'https://example.com/ref/ref123'},options),/ссылка/);
+});
+
+test('short explicit tags are preserved, and a renewed link has a new completion key',()=>{
+ const old=saveCampaignPromo([],camp,books,{...input,utm:'utm_litref=abc'},options);
+ assert.equal(linkCode(old),'abc');
+ const renewed=saveCampaignPromo([old],camp,books,{...input,expires:'2027-01-08'},{...options,id:old.id});
+ assert.notEqual(promoDoneKey(old),promoDoneKey(renewed));
+ assert.equal(promoLinkTasks([renewed], '2026-12-01')[0].doneKey,promoDoneKey(renewed));
+});
+test('an existing reference with a different tag is not silently overwritten from the new-link form',()=>{
+ const old={id:'old',bookId:'b',url:input.url,utm:'utm_litref=other',expires:input.expires,channel:'direct'};
+ assert.throws(()=>saveCampaignPromo([old],camp,books,input,options),/Привязать/);
+ assert.throws(()=>saveCampaignPromo([{...old,channel:'social'}],camp,books,input,options),/другого канала/);
 });

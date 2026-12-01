@@ -85,9 +85,9 @@ function entry(fd, previous = {}) {
   if(destination && !isLitnetLink(destination,'destination')) throw new Error('Ссылка на книгу должна вести на https://litnet.com/');
   if(!promoReminderDate(expires)) throw new Error('Укажите действительную дату окончания ссылки');
   if(rawReaders && (!/^\d+$/.test(rawReaders) || Number(rawReaders)>100000000)) throw new Error('Число новых читателей должно быть неотрицательным');
-  const rawTag=String(fd.get('utm')||'').trim(), utm=utmToken(rawTag);
-  if(rawTag&&!utm) throw new Error('Проверьте метку utm_litref');
-  const changed = previous.url !== url || previous.expires !== expires || (utmToken(previous.utm)||'') !== utm;
+  const rawTag=String(fd.get('utm')||'').trim(), token=utmToken(rawTag), utm=token?'utm_litref='+token:'';
+  if(rawTag&&!token) throw new Error('Проверьте метку utm_litref');
+  const changed = previous.url !== url || previous.expires !== expires || utmToken(previous.utm) !== token;
   const history = [...(previous.history||[])];
   if (previous.url && changed) history.push({ url: previous.url, utm: previous.utm||'', expires: previous.expires, savedAt: new Date().toISOString() });
   const channel=String(fd.get('channel')||promoChannel(previous));
