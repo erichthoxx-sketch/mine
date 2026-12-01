@@ -7,6 +7,7 @@ import { renderMarkdown } from './markdown.js';
 import { projectHomeHtml } from './project-view.js';
 import { feedbackForContext, isServiceReply, materialMode, projectMemoryContext, rejectedReply, usableReply } from './project-context.js';
 import { draftDelivery, draftDeliveryLabel } from './draft-delivery.js';
+import { chapterContinuation, joinChapter, chapterExportText, CONTINUE_CHAPTER } from './chapter-continuation.js';
 import { ensureDriveAccess, refreshLinkedBook } from './live-context.js';
 import { DEFAULT_CHAPTER_LIMIT, CHAPTER_LIMITS, DEFAULT_CHAPTER_EFFORT, CHAPTER_EFFORTS } from './chapter-limits.js';
 import { MAX_MATERIAL_LENGTH, readMaterial } from './materials.js';
@@ -278,6 +279,8 @@ function renderSettings(){
 }
 const activeBotHubModel=()=>state.settings.bothubModel==="claude-opus-5.5"?"claude-opus-5.5":"claude-sonnet-5.5";
 function chapterOutputLimit(){
+  // ApiMira's provider ceiling is 32000 including reasoning. No lower app ceiling for chapters.
+  if(state.settings.provider==='apimira')return 32000;
   const limit=Number(state.settings.sceneOutputTokens);
   return CHAPTER_LIMITS.includes(limit)?limit:DEFAULT_CHAPTER_LIMIT;
 }
@@ -313,7 +316,7 @@ function chatListLabel(c,list){
 }
 function renderChat(){
   const outputLimit=chapterOutputLimit();
-  const chapterOptions=CHAPTER_LIMITS.map(limit=>'<option value="'+limit+'" '+
+  const chapterOptions=(state.settings.provider==='apimira'?[32000]:CHAPTER_LIMITS).map(limit=>'<option value="'+limit+'" '+
     (limit===outputLimit?"selected":"")+'>'+limit.toLocaleString("ru-RU")+'</option>').join("");
   const effortOptions=CHAPTER_EFFORTS.map(effort=>'<option value="'+effort+'" '+
     (effort===chapterEffort()?"selected":"")+'>'+effortLabels[effort]+'</option>').join("");
@@ -360,6 +363,8 @@ function renderChat(){
       Number.isFinite(m.costRub)||Number.isFinite(m.apimiraCostUsd)||Number.isFinite(m.bothubCostRub)||Number.isFinite(m.bothubCostCaps)))+'</p>':"")+
     (m.jobError?'<p class="f-mini">'+esc(m.jobError)+'</p>':"")+
     (Number.isSafeInteger(m.delivery?.characters)?'<p class="f-mini f-draft-delivery">'+esc(draftDeliveryLabel(m.delivery))+'</p>':"")+
+    (m.interruption?'<p class="f-mini">'+esc(m.interruption)+'</p>':"")+
+    (i===c.messages.length-1&&!busy&&paidProviders.includes(state.settings.provider)&&chapterContinuation(c.messages,CONTINUE_CHAPTER)?'<div class="f-feedback-actions"><button type="button" class="f-btn" data-action="resume-chapter">Продолжить главу</button></div>':"")+
     (m.receiving && !busy?'<p class="f-mini">Получен фрагмент. Завершение главы не подтверждено.</p>':"")+
     diagnostics+
     (failure && preceding && !busy?'<div class="f-feedback-actions"><button type="button" class="f-inline-btn" data-action="return-task" data-i="'+i+'">Вернуть задание в поле ввода</button>'+
@@ -419,7 +424,7 @@ function renderChat(){
       '<label class="f-compact-label" for="f-quick-model">Модель</label>'+
       '<select id="f-quick-model" class="f-select f-quick-model" aria-label="Модель для следующего ответа" '+(busy?"disabled":"")+'>'+modelChoices()+'</select>'+
       (p?'<span id="f-chapter-limit-wrap"><label class="f-compact-label" for="f-chapter-limit">Лимит главы</label>'+
-      '<select class="f-select" id="f-chapter-limit" title="Верхняя граница ответа в токенах" '+(busy?"disabled":"")+'>'+chapterOptions+'</select></span>':
+      '<select class="f-select" id="f-chapter-limit" title="Лимит провайдера на текст и рассуждения; перед списанием показывается оценка" '+(busy?"disabled":"")+'>'+chapterOptions+'</select></span>':
       '<label class="f-compact-label" for="f-writing-mode">Тип ответа</label>'+
       '<select class="f-select" id="f-writing-mode" '+(busy?"disabled":"")+'>'+modeOptions+'</select>')+
       (supportsEffort(state.settings.provider)?'<span id="f-effort-wrap" class="f-effort-choice" '+
@@ -605,7 +610,7 @@ function modelproxyMessages(c, manifest){
   // full user request in every chapter chat and no injected style templates.
   const p=project(c.projectId);
   const messages=c.messages.filter(m=>(m.role==="user"||m.role==="assistant")&&typeof m.content==="string");
-  const latest=messages.at(-1)?.content||"";
+  const latest=c.continuation?.request||messages.at(-1)?.content||"";
   let cues=p && !c.compactBotHub && c.mode==="draft" ? chapterCues(latest) : "";
   let projectInstructions=[
     userInstruction(state.settings.globalInstruction),
@@ -627,7 +632,7 @@ function modelproxyMessages(c, manifest){
   // a paid provider call rather than silently dropping author material.
   // A retry after HTTP 524 must not bill the same 40k-character prompt twice
   // inside its own history. Keep the latest author request verbatim.
-  const previous=messages.slice(0,-1)
+  const previous=(c.continuation?[]:messages.slice(0,-1))
     .filter(m=>!(m.role==="user"&&m.content===latest) && usableReply(m,c.id,state.feedback)).slice(-6);
   let remaining=p?Math.max(0,Math.min(14000,180000-projectInstructions.length-latest.length)):Infinity;
   const history=[];
@@ -1313,14 +1318,17 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
   }
   const previousDraft=draftKey();
   const msg=text, current=chat()||{projectId:state.activeProjectId,mode:pendingMode,messages:[]};
+  const continuation=isPaidProvider?chapterContinuation(current.messages,msg):null;
+  if(continuation&&background)return notice("Продолжение главы запускается обычной отправкой с подтверждением цены.");
+  if(continuation?.receipt?.updatedAt&&project(current.projectId)?.masterBookId)sourceRevision=continuation.receipt.updatedAt;
   const lightweight=isSimpleGreeting(msg) || (!current.messages.length && isAcknowledgement(msg));
-  const requestMode=lightweight?"dialog":(current.mode||(current.projectId?"draft":"dialog"));
+  const requestMode=continuation?"draft":lightweight?"dialog":(current.mode||(current.projectId?"draft":"dialog"));
   const bookId=lightweight?null:(project(current.projectId)?.masterBookId||null);
   const previous=current.messages.findLast(m=>m.role==="user")?.content||"";
   const sourceTask={task:msg.slice(0,6000),previous:previous.slice(0,450),mode:requestMode,bookId};
-  const plan=sourcePlan(sourceTask);
+  const plan=continuation?{kinds:[],draft:true,question:msg}:sourcePlan(sourceTask);
   const effectiveMode=requestMode==="draft" && !plan.draft ? "dialog" : requestMode;
-  const fullBook=Boolean(bookId && effectiveMode==="draft" && usesFullManuscript(project(current.projectId),provider));
+  const fullBook=Boolean(bookId && effectiveMode==="draft" && (continuation?.receipt?.scope?continuation.receipt.scope==="full":usesFullManuscript(project(current.projectId),provider)));
   const compactBotHub=provider==="bothub" && bookId && effectiveMode==="draft" && !fullBook;
   const business=plan.kinds.length>0 && !plan.kinds.includes("book");
   let sourceMessage, sources=[];
@@ -1348,19 +1356,23 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
   }
   if(background&&effectiveMode!=="draft")return notice("Выбери режим «Написать сцену».");
   if((background||previewOnly)&&!isPaidProvider)return;
-  const userMessage={role:"user",content:msg,at:stamp()};
+  const userMessage={role:"user",content:msg,at:stamp(),...(continuation?{chapterRoot:continuation.rootIndex}: {})};
   const projectDocs=state.docs.filter(d=>d.projectId===current.projectId);
   const manifest={projectName:project(current.projectId)?.name||"",mode:WRITING_MODES[effectiveMode]?.name||"Диалог",
-    taskChars:msg.length,history:0,rules:[],sources:[],materials:[],decisions:[],chats:[],
+    taskChars:continuation?continuation.request.length:msg.length,history:0,rules:[],sources:[],materials:[],decisions:[],chats:[],
     available:projectDocs.filter(d=>materialMode(d)!=="archive").length,archived:projectDocs.filter(d=>materialMode(d)==="archive").length};
   const reasoningEffort=effectiveMode==="draft"&&supportsEffort(provider)?effort:undefined;
   const questionMessages=[{role:"user",content:msg}];
   if(business && plan.question.includes("\n") && previous)
     questionMessages.unshift({role:"user",content:previous.slice(0,450)});
   const payload=isPaidProvider?{provider,model:provider==="bothub"?selectedModel:undefined,
-    messages:lightweight||business?questionMessages:modelproxyMessages({...current,mode:effectiveMode,compactBotHub,messages:[...current.messages,userMessage]},manifest),
+    messages:lightweight||business?questionMessages:modelproxyMessages({...current,mode:effectiveMode,compactBotHub,continuation,messages:[...current.messages,userMessage]},manifest),
     mode:effectiveMode,outputTokenLimit:effectiveMode==="draft"?outputLimit:undefined,reasoningEffort,bookId,sourceRevision,
     ...(bookId && effectiveMode==="draft" && !compactBotHub?{manuscriptScope:fullBook?"full":"auto"}:{}),freitagContext:true}:null;
+  if(continuation&&payload){
+    if(payload.messages.some(m=>m.content.length>130000)||payload.messages.reduce((n,m)=>n+m.content.length,0)>180000)
+      return notice("Полное задание и уже написанная глава превышают предел шлюза. Запрос не отправлен, текст сохранён.");
+  }
   if(business)manifest.history=questionMessages.length-1;
   if(payload && sourceMessage) payload.messages.unshift(sourceMessage);
   manifest.sources=sources.map(s=>({label:s.label,period:s.period||"",updatedAt:s.updatedAt||""}));
@@ -1392,7 +1404,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         effort:effortLabels[reasoningEffort],recent,previewOnly,background,
         toolCalls:false});
       if(!confirmed)return;
-      if(bookId && effectiveMode==="draft" && fullBook!==usesFullManuscript(project(current.projectId),provider))
+      if(!continuation && bookId && effectiveMode==="draft" && fullBook!==usesFullManuscript(project(current.projectId),provider))
         return notice("Выбор рукописи изменился. Проверь новую оценку.");
       if(provider==="bothub" && fullBook)fullBotHubDraftKey=null;
       if(isMira)payload.apimiraQuote={fingerprint:estimate.fingerprint,estimateUsd:estimate.estimateUsd};
@@ -1420,7 +1432,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
       sourceMessage.content.slice(0,max)+"\n[Выдержка сокращена для локальной модели]"});
   }
   const assistant={role:"assistant",provider:isPaidProvider?(provider==="bothub"?activeClaudeName():"Claude Opus 5.5"):"Qwen",
-    ...(isPaidProvider?{apiProvider:provider,expenseId:uid(),costEstimate:savedEstimate(estimate)}:{}),content:"",at:stamp()};
+    ...(isPaidProvider?{apiProvider:provider,expenseId:uid(),costEstimate:savedEstimate(estimate)}:{}),...(continuation?{chapterRoot:continuation.rootIndex,chapterText:continuation.paid}:{}),content:"",at:stamp()};
   await save();render();
   c.messages.push(assistant);
   const el=document.createElement("div");el.className="f-msg assistant";
@@ -1491,6 +1503,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         if(obj.message?.content)assistant.content+=obj.message.content;
       }
       if(assistant.content){
+        if(continuation)assistant.chapterText=joinChapter(continuation,assistant.content);
         const follow=log&&nearEnd(log);
         target.classList.remove("pending");target.textContent=assistant.content;
         if(follow)log.scrollTop=log.scrollHeight;
@@ -1512,12 +1525,12 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     pending+=decoder.decode();
     if(pending.trim())consume(pending.trimEnd());
     if(!assistant.content)throw Error("Модель не вернула текст. Проверь баланс и лимиты у провайдера.");
-    if(isPaidProvider&&effectiveMode==="draft")assistant.delivery=draftDelivery(msg,assistant.content,finishReason,outputLimit);
+    if(isPaidProvider&&effectiveMode==="draft")assistant.delivery=draftDelivery(continuation?.prompt||msg,continuation?assistant.chapterText:assistant.content,finishReason,outputLimit);
     if(isPaidProvider&&(!streamFinished||(finishReason&&finishReason!=="stop"))){
       assistant.incomplete=true;
       // Preserve the paid partial chapter rather than pretending that a broken
       // stream or max_tokens cutoff is a complete manuscript.
-      assistant.content+="\n\n[Генерация не завершена: "+(finishReason==="length"?"достигнут лимит длины ответа.":finishReason?"провайдер остановил выдачу.":"поток прервался до подтверждения завершения.")+" Уже полученный текст сохранен. Не отправляй запрос повторно автоматически.]";
+      assistant.interruption="Генерация не завершена: "+(finishReason==="length"?"достигнут лимит провайдера (включая рассуждения).":finishReason?"провайдер остановил выдачу.":"поток прервался до подтверждения завершения.")+" Текст сохранён. Продолжение — отдельный запрос после оценки стоимости.";
     }
     connectOk=true;connectText=isPaidProvider?activeProviderLabel()+" подключен":"Ollama доступна";
   }catch(e){
@@ -1525,7 +1538,8 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     assistant.noText=!assistant.content;
     assistant.incomplete=true;
     const prefix=e.name==="AbortError"?"Ответ остановлен.":(isPaidProvider?"Ошибка Claude: ":"Ошибка Ollama: ")+e.message;
-    assistant.content=assistant.content?(assistant.content+"\n\n["+prefix+"]"):prefix;
+    if(assistant.content)assistant.interruption=prefix;
+    else assistant.content=prefix;
     target.textContent=assistant.content;target.classList.remove("pending");
     connectOk=false;connectText=isPaidProvider?"Ошибка Claude":"Нет соединения";
   }finally{
@@ -1809,14 +1823,14 @@ document.addEventListener("click",async(e)=>{
   if(a==="copy-answer"){
     const message=chat()?.messages[Number(b.dataset.i)];
     if(message?.role!=="assistant" || !message.content)return;
-    try{await navigator.clipboard.writeText(message.content);notice("Ответ скопирован.");}
+    try{await navigator.clipboard.writeText(chapterExportText(message));notice("Ответ скопирован.");}
     catch{notice("Не удалось скопировать. Выдели текст ответа вручную.");}
   }
   if(a==="download-answer"){
     const c=chat(),message=c?.messages[Number(b.dataset.i)];
     if(message?.role!=="assistant"||!message.content)return;
     const title=String(c.title||"Ответ").replace(/[<>:"/\\|?*\u0000-\u001f]/g," ").trim().slice(0,80);
-    download((title||"Ответ")+".txt",message.content,"text/plain;charset=utf-8");
+    download((title||"Ответ")+".txt",chapterExportText(message),"text/plain;charset=utf-8");
   }
   if(a==="expand-draft"){
     const input=$("#f-message-input"),key=draftKey();
@@ -1864,6 +1878,13 @@ document.addEventListener("click",async(e)=>{
   if(a==="export-context"){const v=$("#f-message-input")?.value||"";if(v.trim()){await prepareExternal(v);}else notice("Сначала напиши задачу, чтобы подготовить контекст книги.");}
   if(a==="paste-external")await saveExternalAnswer();
   if(a==="open-expenses"){tab="expenses";render();void refreshExpenses();return;}
+  if(a==="resume-chapter"&&!busy&&!preparingPaid){
+    const c=chat(),field=$("#f-message-input");
+    if(!field||!chapterContinuation(c?.messages||[],CONTINUE_CHAPTER))return;
+    if(field.value.trim()&&field.value.trim()!==CONTINUE_CHAPTER)return notice("В поле есть другое задание. Сохрани его перед продолжением.");
+    field.value=CONTINUE_CHAPTER;rememberDraft(field.value);await save();
+    await sendMessage(field.value);return;
+  }
   if(a==="return-task" && !busy){
     const c=chat(), field=$("#f-message-input");
     const original=c?.messages.slice(0,Number(b.dataset.i)).findLast(m=>m.role==="user");
