@@ -110,7 +110,16 @@ export function launchPlan(cfg, { today, wbooks = [], siteBooks = [], metrika = 
   const freeDays = pubDate && subDate ? Math.max(1, dayDiff(pubDate, subDate)) : 14;
   const bs = budgetFrom(picked, cfg, freeDays + 21), budget = bs.total;
   const freeBudget = Math.round(budget * 0.33 / 100) * 100, paidBudget = budget - freeBudget;
+  const purchaseOnly = !!picked?.goal && !!buy?.id && String(picked.goal) === String(buy.id);
   const money = { budget, src: bs.src, srcText: bs.text, freeDays, freeBudget, paidBudget, freeWeek: Math.round(freeBudget / freeDays * 7 / 10) * 10, paidWeek: Math.round(paidBudget / 3 / 10) * 10 };
+  if (purchaseOnly) {
+    // An independent purchase campaign has no free-chapter allocation.
+    // Preserve the actual budget type; do not extrapolate a weekly cap into a total.
+    const week = bs.week > 0 ? bs.week : bs.day > 0 ? bs.day * 7 : null;
+    const limit = bs.week || bs.day || (bs.src === 'direct' ? bs.total : null);
+    Object.assign(money, { purchaseOnly: true, budget: limit, freeBudget: 0, freeWeek: 0,
+      paidBudget: limit, paidWeek: week, limitKind: bs.week ? 'week' : bs.day ? 'day' : bs.src === 'direct' ? 'period' : null });
+  }
   const step = (id, ok, text, how = '') => ({ id, ok: !!ok, text, how });
   const steps = {
     prep: [
@@ -127,7 +136,7 @@ export function launchPlan(cfg, { today, wbooks = [], siteBooks = [], metrika = 
     ],
     paid: [
       step('switch', cfg.buySwitched || (picked?.goal && buy && Number(picked.goal) === Number(buy.id)), `Цель «${buy?.name || 'Покупка книги'}» — проверить после открытия подписки`, 'Покупки можно тестировать после открытия платного доступа; без накопленных рекламных покупок алгоритм может сократить показы. Ориентир 10 покупок в неделю, но это не запрет на тест. Изменение цели — только вручную.'),
-      step('limit2', cfg.limit2Verified, `Недельный бюджет ≈ ${money.paidWeek} ₽ на подписку`),
+      step('limit2', cfg.limit2Verified, purchaseOnly ? (money.paidWeek != null ? `Лимит на покупки: ${money.paidWeek} ₽ в неделю${money.limitKind === 'day' ? ' (из дневного лимита)' : ''}` : 'Проверить фактический лимит кампании на покупки в Директе') : `Недельный бюджет ≈ ${money.paidWeek} ₽ на подписку`),
     ],
   };
   const next = phase === 'prep' ? { date: pubDate, text: 'первая глава — включаем рекламу' } : phase === 'free' ? { date: subDate, text: subDate ? 'старт подписки — проверяем первые покупки, цель пока не меняем' : 'дата старта подписки ещё не известна' } : { date: subDate ? addD(subDate, 14) : '', text: 'две недели подписки — подводим итоги' };
@@ -166,6 +175,16 @@ export function budgetFrom(picked, cfg, days = 35) {
 export const LEARN_WEEK = 10;
 export function budgetCheck(p, { cpc = null, cpcSrc = '', crLib = null, goals = {} } = {}) {
   const lines = [], c = cpc > 0 ? cpc : 9, cr = crLib > 0 ? crLib * 0.5 : 0.08;
+  if (p.money.purchaseOnly) {
+    const limit = p.money.budget, week = p.money.paidWeek;
+    const unit = { week: 'в неделю', day: 'в день', period: 'на период' }[p.money.limitKind];
+    lines.push({ k: 'limit', ok: limit != null, text: limit != null
+      ? `Лимит кампании на покупки: ${limit} ₽ ${unit}. Не распределяем его на бесплатные главы.`
+      : 'Лимит кампании на покупки не подтверждён API. Проверьте его в кабинете Директа.' });
+    if (p.royalty > 0) lines.push({ k: 'buy', ok: true, text: `Среднее роялти книги: ${p.royalty.toFixed(2)} ₽. Это условный предел CPA с НДС, только если событие означает оплаченный экземпляр этой книги.${week != null ? ' При полном расходе недельного лимита нужно не менее ' + Math.ceil(week / p.royalty) + ' таких покупок для безубыточности.' : ''} Фактическая окупаемость не подтверждена.` });
+    else lines.push({ k: 'buy', ok: false, text: 'Нет подтвержденного роялти книги для расчета порога окупаемости.' });
+    return { cpc: null, cpcSrc: '', cr: null, libCost: null, needWeek: null, ok: limit != null, lines };
+  }
   const libCost = c / cr; // ожидаемая цена одного добавления в библиотеку
   const needWeek = Math.round(LEARN_WEEK * libCost / 10) * 10;
   const gotWeek = Math.round(p.money.freeWeek / libCost);
