@@ -14,7 +14,8 @@ import { readyGoalActs } from './pult.js';
 
 const app = () => window.__app;
 const saveLaunch = (patch) => saveL(app(), app().ui.launchId, patch); // план открытой книги
-const money = (v) => rub(v, 0);
+const money = (v) => v == null ? '—' : rub(v, 0);
+const limitLabel = (p) => p.money.purchaseOnly ? (p.money.budget == null ? 'лимит не подтверждён' : money(p.money.budget) + ' ' + ({week:'в неделю',day:'в день',period:'на период'}[p.money.limitKind] || '')) : money(p.money.budget);
 const SRC = { workshop: 'из Мастерской', site: 'с сайта', plan: 'вписано здесь' };
 const MANUAL = ['creativeReady', 'limitVerified', 'goalVerified', 'buySwitched', 'limit2Verified'];
 const phaseRange = (p, id) => (id === 'prep' ? (p.pubDate ? `до ${fmtShort(p.pubDate)}` : '') : id === 'free' ? (p.pubDate ? `${fmtShort(p.pubDate)}${p.subDate ? ' – ' + fmtShort(p.subDate) : ''}` : '') : p.subDate ? `с ${fmtShort(p.subDate)}` : 'дата не известна');
@@ -44,6 +45,10 @@ function retargetHtml(p) {
 
 // Настройка кампании под книгу — конкретно, на цифрах плана
 function setupHtml(p) {
+  if (p.money.purchaseOnly) return `<div class="list fl-how">
+    <div class="item"><b>Цель</b><div class="small">Только «${esc(p.buy.name)}». Не заменять библиотекой и не смешивать статистику двух кампаний.</div></div>
+    <div class="item"><b>Лимит</b><div class="small">${esc(limitLabel(p))}. Сверять с кабинетом; приложение не меняет настройки.</div></div>
+    <div class="item"><b>Первые дни</b><div class="small">Проверять показы, расходы и поступление целевых событий. Не менять цену цели из-за первых малых выборок. Целевое событие не доказывает продажу конкретной книги.</div></div></div>`;
   const lib = p.lib?.name || 'Добавление в библиотеку', buy = p.buy?.name || 'Покупка книги', lv = p.libValue;
   return `<div class="list fl-how">
     <div class="item"><b>Тип и места</b><div class="small">Единая перфоманс-кампания: поиск и рекламная сеть вместе. На поиске — те, кто ищет такие книги; в сетях — обложка, которая цепляет глаз.</div></div>
@@ -68,8 +73,8 @@ export function launchView(a, id = null) {
   const otherBuy = peers.some((x) => x.id !== p.picked?.id && x.state === 'ON' && p.buy && String(x.goal) === String(p.buy.id));
   const switchAction = !otherBuy ? readyGoalActs(a).find(x=>String(x.campaign)===String(p.picked?.id)) : null;
   const verifiedGoal = (g) => g&&fl.actualStart&&p.picked&&spendEvidence(stats,fl.actualStart,c.today,{today:c.today}).ready&&campaignGoalEvidence(stats,p.picked,L.m,g.id,fl.actualStart,c.today,c.today) ? g.id : null;
-  const xl = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.lib) });
-  const xb = launchMetrics({ ...fl, budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.buy) });
+  const xl = launchMetrics({ ...fl, royalty: '', budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.lib) });
+  const xb = launchMetrics({ ...fl, royalty: p.royalty || '', budget: p.money.budget }, { daily: stats.daily || [], conv: stats.conv || [], today: c.today, goalId: verifiedGoal(p.buy) });
   return { html: `
     ${demo.on ? '<div class="alert">Открыт пример данных: план можно заполнять, но кампании примера к нему не привязываются.</div>' : ''}
     <div class="card fl-panel">
@@ -80,17 +85,17 @@ export function launchView(a, id = null) {
       ${otherBuy ? '<p class="small muted">На эту книгу уже включена отдельная кампания на покупки. Не меняйте цель основной автоматически; сравните обе кампании.</p>' : ''}
       ${switchAction ? `<div class="row" style="margin-top:10px">${actBtn(switchAction, `Сменить цель на «${esc(p.buy.name)}»`, 'primary')}<span class="small muted">проверь цену покупки и бюджет перед подтверждением</span></div>` : ''}
     </div>
-    <div class="card fl-panel"><div class="row between"><h2 style="margin:0">Деньги</h2><span class="small muted">${money(p.money.budget)} ${p.money.src === 'direct' ? '· из Директа' : '· план'}</span></div>
+    <div class="card fl-panel"><div class="row between"><h2 style="margin:0">Деньги</h2><span class="small muted">${esc(limitLabel(p))} ${p.money.src === 'direct' ? '· из Директа' : p.money.purchaseOnly ? '' : '· план'}</span></div>
       <div class="fl-checklist">${bc.lines.map((l) => `<div class="fl-check-item ${l.ok ? 'fl-check-done' : ''}"><span class="fl-check-icon" aria-hidden="true">${l.ok ? '✓' : '!'}</span><span>${l.k === 'month' ? `${esc(fmtMonth(l.month))}: ` : ''}${esc(l.text)}</span></div>`).join('')}</div>
-      <p class="small muted">Цена клика — ${esc(bc.cpcSrc)} (${String(Math.round(bc.cpc * 10) / 10).replace('.', ',')} ₽), доля «в библиотеку» для рекламы — ${String(Math.round(bc.cr * 1000) / 10).replace('.', ',')} % (половина от вашей по Метрике). Цели месяцев — из «Доходов». Пересчитывается само, когда появятся данные кампании.</p></div>
+      ${p.money.purchaseOnly ? '<p class="small muted">Расход и цели покупки оцениваются отдельно от библиотеки. Роялти из «Доходов» — по всем источникам.</p>' : `      <p class="small muted">Цена клика — ${esc(bc.cpcSrc)} (${String(Math.round(bc.cpc * 10) / 10).replace('.', ',')} ₽), доля «в библиотеку» для рекламы — ${String(Math.round(bc.cr * 1000) / 10).replace('.', ',')} % (половина от вашей по Метрике). Цели месяцев — из «Доходов». Пересчитывается само, когда появятся данные кампании.</p>`}</div>
     <div class="card fl-panel"><details class="d-more"${p.phase === 'prep' ? ' open' : ''}><summary>Как настроить кампанию под книгу</summary>${setupHtml(p)}</details></div>
-    ${p.phase !== 'prep' ? retargetHtml(p) : ''}
+    ${p.phase !== 'prep' && !p.money.purchaseOnly ? retargetHtml(p) : ''}
     <div class="card fl-panel"><details class="d-more"${!p.subDate || !p.bookUrl ? ' open' : ''}><summary>Даты, ссылка и деньги</summary>
       <p class="small muted">Первая глава — ${p.pubDate ? `${fmtShort(p.pubDate)} (${SRC[p.src.pub]})` : 'не задана'} · старт подписки — ${p.subDate ? `${fmtShort(p.subDate)} (${SRC[p.src.sub]})` : 'пока не известен: поставьте на сайте в книге «Дата старта подписки» или здесь'} · ссылка — ${p.bookUrl ? SRC[p.src.url] : 'нет'}${p.royalty ? ` · доход с покупки ≈ ${money(p.royalty)}` : ''}</p>
       <form data-form="fl.plan" class="settings-form fl-form">
         <div class="f2"><div><label>Первая глава</label><input name="publicationDate" type="date" value="${esc(p.pubDate)}"></div>
           <div><label>Старт подписки</label><input name="subscriptionDate" type="date" value="${esc(p.subDate)}"></div></div>
-        <div class="f2">${p.money.src === 'direct' ? `<div><label>Бюджет — из Директа</label><input value="${esc(money(p.money.budget))}" disabled><span class="small muted">${esc(p.money.srcText)} в кампании «${esc(p.picked?.name || '')}»; меняется в кабинете</span></div>` : `<div><label>Бюджет, ₽ (пока нет кампании)</label><input name="budget" inputmode="decimal" value="${esc(fl.budget)}"></div>`}
+        <div class="f2">${p.money.src === 'direct' || p.money.purchaseOnly ? `<div><label>Лимит — из Директа</label><input value="${esc(limitLabel(p))}" disabled><span class="small muted">${esc(p.money.srcText)} в кампании «${esc(p.picked?.name || '')}»; меняется в кабинете</span></div>` : `<div><label>Бюджет, ₽ (пока нет кампании)</label><input name="budget" inputmode="decimal" value="${esc(fl.budget)}"></div>`}
           <div><label>Доход с одной покупки, ₽</label><input value="${esc(p.royalty?money(p.royalty):'Нет продаж книги')}" disabled></div></div>
         <label>Ссылка на книгу на Литнете</label><input name="bookUrl" type="url" value="${esc(fl.bookUrl)}" placeholder="${esc(p.bookUrl || 'https://litnet.com/ru/book/...')}">
         <div class="row d-save"><button type="submit" class="primary">Сохранить</button></div>
@@ -106,7 +111,7 @@ export function launchView(a, id = null) {
         <form data-form="fl.launch" class="settings-form fl-form"><label>День начала показов</label><input type="date" name="actualStart" value="${c.today}" max="${c.today}" required>
         <div class="row d-save"><button class="primary" type="submit"${p.picked ? '' : ' disabled'}>Я включила рекламу</button></div></form>${p.picked ? '' : '<p class="small muted">Сначала выберите кампанию выше.</p>'}`
       : `<div class="tiles d-tiles fl-tiles">
-          <div><div class="k">Расход</div><div class="v">${money(xl.spent)}</div><div class="s">из ${money(xl.budget)}</div></div>
+          <div><div class="k">Расход</div><div class="v">${money(xl.spent)}</div><div class="s">${p.money.purchaseOnly ? 'за весь выбранный период' : 'из ' + money(xl.budget)}</div></div>
           <div><div class="k">Клики</div><div class="v">${num(xl.clicks)}</div></div>
           <div><div class="k">В библиотеку</div><div class="v">${xl.conversions == null ? '—' : num(xl.conversions)}</div><div class="s">${xl.cpa != null ? `по ${money(xl.cpa)}` : ''}</div></div>
           <div><div class="k">Покупки</div><div class="v">${xb.conversions == null ? '—' : num(xb.conversions)}</div><div class="s">${xb.cpa != null ? `по ${money(xb.cpa)}` : ''}</div></div>

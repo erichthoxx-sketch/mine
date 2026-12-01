@@ -5,7 +5,7 @@ import { loadSite } from '../../../js/sitepub.js';
 import { addDays, buildPlan, planOverridesOf, outageSet } from '../../../js/calc.js';
 import { totals, convTotal } from '../dcalc.js';
 import { conversionEvidence } from '../evidence.js';
-import { launchPlan, libraryGoal, buyGoal, launchesOf, budgetCheck } from '../launchcalc.js';
+import { launchPlan, libraryGoal, buyGoal, launchesOf, budgetCheck, recommendedLaunchGoal } from '../launchcalc.js';
 import { goalTotals30, royaltyPerSale } from '../mcalc.js';
 import { metrikaOf } from './metrika.js';
 import { demo } from '../demo.js';
@@ -66,7 +66,7 @@ export async function saveLaunch(a, id, patch) {
   await a.store.saveSettings({ direct: { ...d, launches: { ...(d.launches || {}), [cur.id]: { ...cur.fl, ...patch } } } });
 }
 // Цель не переключаем только из-за даты подписки: требуется 10 рекламных покупок за 7 дней.
-export const launchGoal = (plan) => (plan.phase === 'paid' && plan.purchaseDataReady && plan.buy7 >= 10 ? plan.buy : plan.lib || plan.buy) || null;
+export const launchGoal = recommendedLaunchGoal;
 
 // Смена цели допускается только после достоверных 10 покупок за 7 дней; кнопка ручная.
 export function goalSwitch(plan) {
