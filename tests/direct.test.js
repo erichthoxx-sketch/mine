@@ -156,7 +156,7 @@ test('загрузка из Директа: поля, отчёты в очере
   assert.equal(sent[0].headers.Authorization, 'Bearer T');
   assert.ok(sent.every((x) => !x.headers['Client-Login']));
   const main = data.d_snap.find((x) => x.id === 'main'), stats = data.d_snap.find((x) => x.id === 'stats');
-  assert.deepEqual(main.campaigns[0], { id: 7, name: 'Книга', state: 'ON', status: 'ACCEPTED', type: '', start: today, daily: 500, negatives: ['скачать'], strategy: { search: 'HIGHEST_POSITION', network: 'SERVING_OFF' } });
+  assert.deepEqual(main.campaigns[0], { id: 7, name: 'Книга', state: 'ON', status: 'ACCEPTED', type: '', start: today, daily: 500, negatives: ['скачать'], budgetState: 'unknown', strategy: { search: 'HIGHEST_POSITION', network: 'SERVING_OFF' } });
   assert.equal(main.keywords[0].bid, 12);
   assert.equal(main.ads[0].title, 'Заголовок');
   assert.deepEqual(stats.daily, [{ date: today, cid: 7, name: 'Книга', impr: 100, clicks: 5, cost: 45.5 }]);

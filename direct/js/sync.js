@@ -11,6 +11,7 @@ import { matchingSaleName } from './bookeconomics.js';
 import { bookOfCampaign, campaignBookLinks } from './pult.js';
 import { strategyTarget } from './strategy-target.js';
 import { campaignBudget } from './campaign-budget.js';
+import { refreshIdentity, assertRefreshIdentity } from './refresh-identity.js';
 import { SESSION_METRICS, goalMetric, mkRows, SITE_COUNTER, siteGoalIds } from './mcalc.js';
 import { reportId } from '../../js/parse.js';
 import { uid } from '../../js/ui.js';
@@ -25,7 +26,7 @@ async function getSafe(s, service, full, basic) {
 }
 
 export async function refresh(app, { onStep = () => {}, forceDetails = true } = {}) {
-  const s = app.ctx().settings, user = app.store.user?.uid;
+  const s = app.ctx().settings, identity=refreshIdentity(app);
   if (isDemo()) { await putSnap(app, [...demoSnapshot(todayISO()), demoMetrikaSnap(todayISO()), demoSiteSnap(todayISO())]); return; }
   const today = todayISO();
   onStep('Кампании…');
@@ -60,12 +61,7 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
   const cids = campaigns.filter((c) => c.state !== 'ARCHIVED').map((c) => c.id);
   const m = s.direct?.metrika || {}, goalIds = [...new Set([...campaigns.map((c) => c.goal).filter(Boolean).map(String), ...(m.goals || []).map((g) => String(g.id))])].slice(0, 10);
   const old = snap(app, 'stats');
-  const assertCurrent = () => {
-    const current=app.ctx().settings;
-    if(user!==app.store.user?.uid || s.directToken!==current.directToken || Boolean(s.direct?.sandbox)!==Boolean(current.direct?.sandbox) ||
-      s.direct?.clientLogin!==current.direct?.clientLogin || s.direct?.proxy!==current.direct?.proxy ||
-      m.counterId!==current.direct?.metrika?.counterId || JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[])) throw Error('Подключение изменилось во время загрузки.');
-  };
+  const assertCurrent = () => assertRefreshIdentity(identity,refreshIdentity(app));
   const coreAt=new Date().toISOString(), previousMain=snap(app,'main')||{};
   // The campaign catalog is useful before impressions or any reporting data exist.
   assertCurrent();
@@ -226,13 +222,6 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
     } catch (e) { mrowsErr = e.message || String(e); }
   }
   assertCurrent();
-  const current = app.ctx().settings;
-  if (user !== app.store.user?.uid || s.directToken !== current.directToken ||
-    Boolean(s.direct?.sandbox) !== Boolean(current.direct?.sandbox) ||
-    s.direct?.clientLogin !== current.direct?.clientLogin || s.direct?.proxy !== current.direct?.proxy ||
-    m.counterId !== current.direct?.metrika?.counterId) {
-    throw new Error('Настройки подключения изменились во время загрузки. Обновите данные ещё раз.');
-  }
   await sendIncome(ads,!detailsError);
   assertCurrent();
   const at = coreAt;
@@ -389,7 +378,7 @@ function patchSnap(main, a, negatives) {
 // ---------- Метрика сама по себе (работает, даже пока Директ не подключён или отказывает) ----------
 // d_snap/mk: по дням за 8 недель, источники, детальные источники, устройства, страницы входа — за 30 дней
 export async function refreshMetrika(app, {forceDetails=true}={}) {
-  const s = app.ctx().settings, m = s.direct?.metrika, user=app.store.user?.uid;
+  const s = app.ctx().settings, m = s.direct?.metrika, identity=refreshIdentity(app);
   if (isDemo()) { await putSnap(app, [demoMetrikaSnap(todayISO())]); return; }
   if (!m?.counterId || !s.directToken) return;
   const goals = (m.goals || []).map((g) => g.id).slice(0, 10);
@@ -405,7 +394,7 @@ export async function refreshMetrika(app, {forceDetails=true}={}) {
   const prior=snap(app,'mk')||{};
   const sameCounter=String(prior.counterId)===String(m.counterId);
   const base=sameCounter?prior:{};
-  const check=()=>{const current=app.ctx().settings;if(user!==app.store.user?.uid||s.directToken!==current.directToken||m.counterId!==current.direct?.metrika?.counterId||JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[]))throw Error('Настройки Метрики изменились.');};
+  const check=()=>assertRefreshIdentity(identity,refreshIdentity(app));
   check();
   const at=daily!==null?new Date().toISOString():base.at||null;
   const sameGoals=JSON.stringify((base.goals||[]).map(String).sort())===JSON.stringify(goals.map(String).sort());

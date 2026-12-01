@@ -33,6 +33,7 @@ import { convTotal } from '../dcalc.js';
 import {visibleMetrics} from '../visible-metrics.js';
 import { logOf } from '../demo.js';
 import { campaignBudgetText } from '../campaign-budget.js';
+import { syncIndicatorHtml } from './sync-status.js';
 
 const TONE = { good: 'up', bad: 'down', warn: 'warnc', even: '', wait: 'muted', muted: 'muted' };
 const ORDER = { idle: 0, rejected: 0, capped: 1, on: 2, soon: 3, moderation: 4, stopped: 5, draft: 6, ended: 7, archived: 8 };
@@ -137,22 +138,6 @@ function card(r, decision = null) {
     <div class="row dl-row"><button class="dl" data-act="go" data-to="/c/${camp.id}">Открыть кампанию</button>${book?.id ? `<button class="dl" data-act="go" data-to="/book/${esc(book.id)}">Книга</button>` : ''}</div></div>`;
 }
 
-function syncStatus(a, M) {
-  const { c, stats } = M, d = c.settings.direct || {}, sales = c.data.sales || [];
-  const mk = a.snap('mk');
-  const time = (iso) => iso ? new Date(iso).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'ожидает загрузки';
-  const lastSale = sales.reduce((last, row) => row.date > last ? row.date : last, '');
-  const lines = [
-    ['Кампании и бюджеты', time(M.main.catalogAt || M.main.at)],
-    ['Расход', (d.lastError ? d.lastError.text+' · ' : '') + time(stats.at) + (stats.spendTo?' · по '+stats.spendTo:'')],
-    ['Цели рекламы', time(stats.mAt)+(stats.convTo?' · по '+stats.convTo:'')+(M.conversionEvidence.ready?'':' · '+M.conversionEvidence.reason)],
-    ['Метрика автора', d.metrikaError || mk?.errors?.[0] || time(mk?.at)],
-    ['Передача в «Доходы»', stats.incomeError || (d.sandbox ? 'Песочница' : time(stats.incomeAt))],
-    ['Продажи из «Доходов»', lastSale ? 'последняя дата продаж ' + lastSale.split('-').reverse().join('.') : 'нет загруженных продаж'],
-  ];
-  return `<details class="card"${!M.conversionEvidence.ready&&!a.ui.busy?' open':''}><summary>Синхронизация данных${a.ui.busy ? ' · обновляется' : ''}</summary><div class="list">${lines.map(([name, value]) => `<div class="item"><b>${esc(name)}</b><div class="small muted">${esc(value)}</div></div>`).join('')}</div></details>`;
-}
-
 export function pultView(a) {
   const c = a.ctx(), main = a.snap('main');
   if (!main) return homeView(a); // подключение, пример, загрузка — как раньше
@@ -175,7 +160,7 @@ export function pultView(a) {
   return {
     html: `${!M.m?.counterId ? `<div class="alert">Подключите Метрику автора (⚙ Настройки) — без неё не видно добавлений в библиотеку и покупок, а значит, и окупаемости.</div>` : ''}
     ${portfolioCard(a)}
-    ${!demo.on ? syncStatus(a, M) : ''}
+    ${!demo.on ? syncIndicatorHtml(a) : ''}
     ${decisionCard(a, M, D)}
     ${todayCard(a, M, tasks, wkOpen)}
     ${live.map(r=>card(r,byDecision.get(String(r.camp.id)) || (useCenter ? {title:'Справочные данные',reason:'Решения для этой кампании пока не формируются.'} : null))).join('') || '<div class="card"><p class="muted">Сейчас нет идущих кампаний.</p></div>'}

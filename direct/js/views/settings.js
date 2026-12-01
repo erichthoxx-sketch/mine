@@ -6,6 +6,7 @@ import { syncDirectAccessQuiet } from '../../../js/aidirect.js';
 import { proxyCard } from '../../../js/proxycard.js';
 import { setupCard } from './setup.js';
 import { metrikaCard } from './metrika.js';
+import { syncDiagnosticsHtml } from './sync-status.js';
 import { DEFAULT_MAX_BID, DEFAULT_TEST_BUDGET } from '../dcalc.js';
 
 const app = () => window.__app;
@@ -24,6 +25,7 @@ export function settingsView(a) {
       <p class="small">${left != null ? `Действует ещё ${left} дн.` : 'Сохранён.'} ${left != null && left < 14 ? '<b>Скоро истечёт — войдите заново.</b>' : ''}</p>
       <div class="row"><button data-act="d.login"${d.clientId ? '' : ' disabled'}>Войти заново</button><button class="link danger" data-act="d.off">Отключить</button></div></div>` : '') + `    <div class="card"><details><summary class="small">Вставить ключ Яндекса вручную</summary><form data-form="d.token"><input name="t" type="password" autocomplete="off" placeholder="OAuth-токен Яндекса"><div class="row"><button type="submit">Сохранить ключ</button></div></form></details></div>`, { sub: on ? (left != null ? (left < 14 ? `скоро истечёт: ${left} дн.` : `подключён · ещё ${left} дн.`) : 'подключён') : 'не подключён', open: on && left != null && left < 14 })}
     ${on ? fold('ds-mk', 'Метрика', metrikaCard(a.ctx()), { sub: d.metrika?.counterId ? 'подключена' : 'не подключена' }) : ''}
+    ${on ? fold('ds-sync', 'Диагностика синхронизации', syncDiagnosticsHtml(a), { sub: 'источники и даты обновления' }) : ''}
     ${fold('ds-safe', 'Тест и предохранители', `    <div class="card"><h2>Тест и предохранители</h2>
       <form data-form="d.opts" class="settings-form">
         <div class="f2"><div><label>Тестовый бюджет, ₽</label><input name="testBudget" inputmode="decimal" value="${esc(d.testBudget ?? DEFAULT_TEST_BUDGET)}"></div><div><label>Тест с даты</label><input type="date" name="testFrom" value="${esc(d.testFrom || '')}"></div></div>

@@ -13,6 +13,7 @@ import { takeTokenFromUrl, OUTAGE_TEXT } from './api.js';
 import { refresh, refreshMetrika, refreshSite } from './sync.js';
 import { syncCampaignPromos } from './campaign-promo.js';
 import { campaignBudgetText } from './campaign-budget.js';
+import { refreshIdentity, sameAccount, retryChangedConnection } from './refresh-identity.js';
 import { demo, snap, demoLog } from './demo.js';
 import { navSide } from './views/navside.js';
 import { booksAdsView, bookAdView } from './views/bookads.js';
@@ -83,7 +84,13 @@ export async function reload({ quiet = false } = {}) {
   };
   let metrikaJob;
   try {
-    const pull = async () => {metrikaJob=pullMetrika();await refresh(app, { forceDetails:!quiet, onStep: (t) => { ui.busy = t; render(); } });if(!demo.on)await syncCampaignPromos(app).catch(e=>console.warn('UTM registry:',e));};
+    const pull = async () => {
+      const identity=refreshIdentity(app);
+      const read=()=>refresh(app,{forceDetails:!quiet,onStep:t=>{ui.busy=t;render();}});
+      metrikaJob=pullMetrika();
+      await retryChangedConnection(read,()=>sameAccount(identity,refreshIdentity(app)),()=>{ui.busy='Повторная проверка подключения…';render();});
+      if(!demo.on)await syncCampaignPromos(app).catch(e=>console.warn('UTM registry:',e));
+    };
     if (store.user?.uid && navigator.locks) {
       const ran = await navigator.locks.request('direct-refresh:' + store.user.uid, { ifAvailable: true }, async (lock) => {
         if (!lock) return false;
