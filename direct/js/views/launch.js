@@ -95,7 +95,7 @@ export function launchView(a, id = null) {
       <form data-form="fl.plan" class="settings-form fl-form">
         <div class="f2"><div><label>Первая глава</label><input name="publicationDate" type="date" value="${esc(p.pubDate)}"></div>
           <div><label>Старт подписки</label><input name="subscriptionDate" type="date" value="${esc(p.subDate)}"></div></div>
-        <div class="f2">${p.money.src === 'direct' ? `<div><label>Бюджет — из Директа</label><input value="${esc(limitLabel(p))}" disabled><span class="small muted">${esc(p.money.srcText)} в кампании «${esc(p.picked?.name || '')}»; меняется в кабинете</span></div>` : `<div><label>Бюджет, ₽ (пока нет кампании)</label><input name="budget" inputmode="decimal" value="${esc(fl.budget)}"></div>`}
+        <div class="f2">${p.money.src === 'direct' || p.money.purchaseOnly ? `<div><label>Лимит — из Директа</label><input value="${esc(limitLabel(p))}" disabled><span class="small muted">${esc(p.money.srcText)} в кампании «${esc(p.picked?.name || '')}»; меняется в кабинете</span></div>` : `<div><label>Бюджет, ₽ (пока нет кампании)</label><input name="budget" inputmode="decimal" value="${esc(fl.budget)}"></div>`}
           <div><label>Доход с одной покупки, ₽</label><input value="${esc(p.royalty?money(p.royalty):'Нет продаж книги')}" disabled></div></div>
         <label>Ссылка на книгу на Литнете</label><input name="bookUrl" type="url" value="${esc(fl.bookUrl)}" placeholder="${esc(p.bookUrl || 'https://litnet.com/ru/book/...')}">
         <div class="row d-save"><button type="submit" class="primary">Сохранить</button></div>
