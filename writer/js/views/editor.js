@@ -121,8 +121,8 @@ async function pullFresh(b) {
     if (!content || ed !== current || ed.saving) return;
     const nextBlocks = contentToBlocks(content), nextText = blocksText(nextBlocks);
     const nextNamed = tab ? namedStylesOf(tab) : {}, nextBase = nextNamed.NORMAL_TEXT?.run?.z || 12;
-    if (nextText === ed.baseText && blocksToHtml(nextBlocks, nextNamed, nextBase) === ed.html) return;
-    if (ed.dirty && nextText === ed.baseText) return; // не заменяем несохранённый текст при изменении только оформления
+    const nextHtml = blocksToHtml(nextBlocks, nextNamed, nextBase);
+    if (nextText === ed.baseText && nextHtml === ed.baseHtml) return;
     if (ed.dirty) { ed.conflict = true; const st = document.getElementById('edstat'); if (st) st.textContent = 'глава менялась в Документе — сохраните вручную'; return; }
     await load(current.key, b, current.title, { doc });
   } catch { /* нет сети — в следующий раз */ }
@@ -183,7 +183,7 @@ async function load(key, b, title, { authorize = false, doc = null } = {}) {
     ls.set(previewKey(b, title), { blocks, named, base, tabId: tab?.tabProperties?.tabId || '', at: new Date().toISOString() });
     pullAt = Date.now(); // первый рендер не запускает повторную загрузку всей книги
     ed = { key, bookId: b.id, title, tabId: tab?.tabProperties?.tabId || '', status: 'ready', named, base, font: named.NORMAL_TEXT?.run?.f || '',
-      html, baseText: text, dirty: false, startChars: textStats(blocks).chars,
+      html, baseHtml: html, baseText: text, dirty: false, startChars: textStats(blocks).chars,
       draft: draft && (draft.text !== text || (typeof draft.html === 'string' && draft.html !== html)) ? draft : null };
   } catch (e) {
     if (ed !== current) return;
@@ -355,13 +355,17 @@ async function save({ auto = false } = {}) {
     const content = tab ? tab.documentTab?.body?.content : (doc.tabs ? null : doc.body?.content);
     if (!content || (current.tabId && tab?.tabProperties?.tabId !== current.tabId)) throw new Error('вкладка главы не найдена');
     const now = blocksText(contentToBlocks(content));
-    if (now !== current.baseText) {
+    const remoteNamed = tab ? namedStylesOf(tab) : {}, remoteBase = remoteNamed.NORMAL_TEXT?.run?.z || 12;
+    const remoteHtml = blocksToHtml(contentToBlocks(content), remoteNamed, remoteBase);
+    if (now !== current.baseText || (current.baseHtml != null && remoteHtml !== current.baseHtml)) {
       if (auto) { current.conflict = true; return; }
       if (!(await ask('Эту главу изменили в Google Документе после того, как вы её открыли здесь. Сохранить вашу версию поверх?', 'Сохранить поверх'))) return;
     }
     if (ed !== current) return;
     await drive.docUpdate(b.fileId, saveRequests(blocks, current.tabId, contentEnd(content)), { revisionId: doc.revisionId });
     const clean = completeEditorSave(current, snapshot);
+    // The browser serializes HTML differently from Docs; confirm the new baseline with a read.
+    current.baseHtml = null;
     if (ed === current && clean) {
       draftBuffer.flush();
       ls.del(draftKey(current.key));
@@ -369,8 +373,8 @@ async function save({ auto = false } = {}) {
     }
     // A different open chapter, or changes made during the request, must never be marked saved.
     try { const { refreshOne } = await import('./books.js'); await refreshOne(app(), app().ctx().wbooksById[b.id], true); } catch { /* не страшно */ }
-    if (ed === current && !current.dirty) {
-      try { const d2 = await drive.getChapterDoc(b.fileId), t2 = findTab(d2, current.tabId || current.title), c2 = t2 ? t2.documentTab?.body?.content : (d2.tabs ? null : d2.body?.content); if (c2 && ed === current && !current.dirty) current.baseText = blocksText(contentToBlocks(c2)); } catch { /* в следующий раз */ }
+    if (ed === current) {
+      try { const d2 = await drive.getChapterDoc(b.fileId), t2 = findTab(d2, current.tabId || current.title), c2 = t2 ? t2.documentTab?.body?.content : (d2.tabs ? null : d2.body?.content); if (c2 && ed === current && (!current.tabId || t2?.tabProperties?.tabId === current.tabId)) { const named2=t2?namedStylesOf(t2):{}; const blocks2=contentToBlocks(c2); if(blocksText(blocks2)===snapshot.text){ current.baseText=snapshot.text;current.baseHtml=blocksToHtml(blocks2,named2,named2.NORMAL_TEXT?.run?.z||12); } } } catch { /* в следующий раз */ }
     }
   } catch (e) { if (!auto && ed === current) toast('Не сохранилось: ' + e.message + ' Текст остался в черновике на устройстве.'); }
   finally {
@@ -635,7 +639,7 @@ acts['ed.reload'] = () => {
   a.rerender();
   return false;
 };
-acts['ed.useDraft'] = () => { ed.html = ed.draft.html; ed.draft = null; ed.dirty = true; app().rerender(); };
+acts['ed.useDraft'] = () => { ed.html = ed.draft.html; ed.draft = null; ed.dirty = true; app().rerender(); document.getElementById('ed')?.dispatchEvent(new Event('input')); };
 acts['ed.dropDraft'] = () => { draftBuffer.flush(); ls.del(draftKey(ed.key)); ed.draft = null; app().rerender(); };
 import { changes } from '../../../js/ui.js';
 changes['ed.pick'] = (v) => app().go(`/ed/${ed.bookId}/${encodeURIComponent(v)}`);
