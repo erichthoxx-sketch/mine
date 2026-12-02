@@ -4,6 +4,7 @@
 // статистика (слова, знаки, а.л., за сессию), переход между главами.
 import { esc, acts, toast, ask, openSheet, copyRich } from '../../../js/ui.js';
 import { chapterFromExport } from '../chapter-export.js';
+import { createDraftBuffer, completeEditorSave } from '../editor-session.js';
 import { fmtDate, num, plural } from '../../../js/format.js';
 import { ic } from '../../../js/icons.js';
 import * as drive from '../drive.js';
@@ -120,8 +121,8 @@ async function pullFresh(b) {
     if (!content || ed !== current || ed.saving) return;
     const nextBlocks = contentToBlocks(content), nextText = blocksText(nextBlocks);
     const nextNamed = tab ? namedStylesOf(tab) : {}, nextBase = nextNamed.NORMAL_TEXT?.run?.z || 12;
-    if (nextText === ed.baseText && blocksToHtml(nextBlocks, nextNamed, nextBase) === ed.html) return;
-    if (ed.dirty && nextText === ed.baseText) return; // не заменяем несохранённый текст при изменении только оформления
+    const nextHtml = blocksToHtml(nextBlocks, nextNamed, nextBase);
+    if (nextText === ed.baseText && nextHtml === ed.baseHtml) return;
     if (ed.dirty) { ed.conflict = true; const st = document.getElementById('edstat'); if (st) st.textContent = 'глава менялась в Документе — сохраните вручную'; return; }
     await load(current.key, b, current.title, { doc });
   } catch { /* нет сети — в следующий раз */ }
@@ -159,6 +160,7 @@ async function exportPreview(current, b) {
 }
 // ---------- загрузка главы ----------
 async function load(key, b, title, { authorize = false, doc = null } = {}) {
+  draftBuffer.flush(); clearTimeout(autoTimer); clearTimeout(hist.timer);
   const current = { key, bookId: b.id, title, status: 'loading', preview: ls.get(previewKey(b, title)) };
   ed = current;
   let reserveTimer;
@@ -181,8 +183,8 @@ async function load(key, b, title, { authorize = false, doc = null } = {}) {
     ls.set(previewKey(b, title), { blocks, named, base, tabId: tab?.tabProperties?.tabId || '', at: new Date().toISOString() });
     pullAt = Date.now(); // первый рендер не запускает повторную загрузку всей книги
     ed = { key, bookId: b.id, title, tabId: tab?.tabProperties?.tabId || '', status: 'ready', named, base, font: named.NORMAL_TEXT?.run?.f || '',
-      html, baseText: text, dirty: false, startChars: textStats(blocks).chars,
-      draft: draft && draft.text !== text ? draft : null };
+      html, baseHtml: html, baseText: text, dirty: false, startChars: textStats(blocks).chars,
+      draft: draft && (draft.text !== text || (typeof draft.html === 'string' && draft.html !== html)) ? draft : null };
   } catch (e) {
     if (ed !== current) return;
     Object.assign(current, { status: 'error', auth: e instanceof drive.NeedAuth, err: e.message });
@@ -234,12 +236,15 @@ export function editorView(a, bookId, title) {
 function statusText() {
   if (!ed || ed.status !== 'ready') return '';
   if (ed.saving) return 'сохраняю…';
+  if (ed.conflict) return 'глава менялась в Документе — сохраните вручную';
   if (ed.dirty) return 'не сохранено в Документ · черновик на устройстве';
   return ed.savedAt ? `✓ сохранено в ${ed.savedAt}` : '✓ как в Google Документе';
 }
 const setStatus = () => { const st = document.getElementById('edstat'); if (st) st.textContent = statusText(); };
 
-let draftTimer, autoTimer;
+let autoTimer;
+const draftBuffer = createDraftBuffer((key, draft) => ls.set(draftKey(key), draft));
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => draftBuffer.flush());
 function stats(el) {
   const s = textStats(htmlToBlocks(el)), box = document.getElementById('edstats');
   if (!box) return;
@@ -268,12 +273,14 @@ function wire() {
   if (!el) return;
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); document.execCommand('styleWithCSS', false, false); } catch { /* старый браузер */ }
   stats(el);
+  const current = ed;
   const changed = () => {
-    ed.html = el.innerHTML; ed.dirty = true; setStatus();
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(() => { ls.set(draftKey(ed.key), { html: ed.html, text: blocksText(htmlToBlocks(el)), at: new Date().toISOString() }); stats(el); }, 500);
+    if (ed !== current) return;
+    current.html = el.innerHTML; current.dirty = true; setStatus();
+    draftBuffer.stage(current.key, { html: current.html, text: blocksText(htmlToBlocks(el)), at: new Date().toISOString() });
+    stats(el);
     clearTimeout(autoTimer);
-    if (pref('auto', true)) autoTimer = setTimeout(() => save({ auto: true }), 30000);
+    if (pref('auto', true)) autoTimer = setTimeout(() => { if (ed === current) save({ auto: true }); }, 30000);
   };
   el.addEventListener('input', () => { clearWatermarkHighlights(true); changed(); snap(el); });
   hist.stack = [{ html: el.innerHTML, caret: null }]; hist.i = 0;
@@ -330,34 +337,56 @@ const freshToken = (e) => {
 if (typeof document !== 'undefined') { document.addEventListener('mousedown', freshToken, true); document.addEventListener('touchend', freshToken, true); }
 // сохранить в Google Документ (вручную или авто)
 async function save({ auto = false } = {}) {
-  const el = document.getElementById('ed'), c = app().ctx(), b = ed && c.wbooksById[ed.bookId];
-  if (!el || !b || ed.saving) return;
-  if (auto && (!ed.dirty || !navigator.onLine || !drive.hasFreshToken())) return;
+  const current = ed, el = document.getElementById('ed'), c = app().ctx(), b = current && c.wbooksById[current.bookId];
+  if (!el || !b || current.saving) return;
+  if (auto && (!current.dirty || !navigator.onLine || !drive.hasFreshToken())) return;
   const blocks = htmlToBlocks(el);
-  ed.saving = true; setStatus();
+  const snapshot = { html: el.innerHTML, text: blocksText(blocks), at: new Date().toISOString() };
+  current.html = snapshot.html;
+  draftBuffer.flush();
+  if (current.dirty) ls.set(draftKey(current.key), snapshot);
+  current.saving = true; setStatus();
   try {
     if (!auto) await drive.ensureToken();
-    // перед записью — свежая версия: если главу правили в Документе после открытия — спрашиваем (авто — не трогаем)
+    if (ed !== current) return;
     const doc = await drive.getChapterDoc(b.fileId);
-    const tab = findTab(doc, ed.tabId || ed.title);
-    const content = tab ? tab.documentTab?.body?.content : doc.body?.content;
-    if (!content) throw new Error('вкладка главы не найдена');
+    if (ed !== current) return;
+    const tab = findTab(doc, current.tabId || current.title);
+    const content = tab ? tab.documentTab?.body?.content : (doc.tabs ? null : doc.body?.content);
+    if (!content || (current.tabId && tab?.tabProperties?.tabId !== current.tabId)) throw new Error('вкладка главы не найдена');
     const now = blocksText(contentToBlocks(content));
-    if (now !== ed.baseText) {
-      if (auto) { ed.saving = false; ed.conflict = true; const st = document.getElementById('edstat'); if (st) st.textContent = 'глава менялась в Документе — сохраните вручную'; return; }
-      if (!(await ask('Эту главу изменили в Google Документе после того, как вы её открыли здесь. Сохранить вашу версию поверх?', 'Сохранить поверх'))) { ed.saving = false; setStatus(); return; }
+    const remoteNamed = tab ? namedStylesOf(tab) : {}, remoteBase = remoteNamed.NORMAL_TEXT?.run?.z || 12;
+    const remoteHtml = blocksToHtml(contentToBlocks(content), remoteNamed, remoteBase);
+    if (now !== current.baseText || (current.baseHtml != null && remoteHtml !== current.baseHtml)) {
+      if (auto) { current.conflict = true; return; }
+      if (!(await ask('Эту главу изменили в Google Документе после того, как вы её открыли здесь. Сохранить вашу версию поверх?', 'Сохранить поверх'))) return;
     }
-    await drive.docUpdate(b.fileId, saveRequests(blocks, ed.tabId, contentEnd(content)), { revisionId: doc.revisionId });
-    ed.baseText = blocksText(blocks); ed.html = el.innerHTML; ed.dirty = false; ed.conflict = false;
-    ed.savedAt = new Date().toTimeString().slice(0, 5);
-    ls.del(draftKey(ed.key));
-    if (!auto) toast('Глава сохранена в Google Документ');
+    if (ed !== current) return;
+    await drive.docUpdate(b.fileId, saveRequests(blocks, current.tabId, contentEnd(content)), { revisionId: doc.revisionId });
+    const clean = completeEditorSave(current, snapshot);
+    // The browser serializes HTML differently from Docs; confirm the new baseline with a read.
+    current.baseHtml = null;
+    if (ed === current && clean) {
+      draftBuffer.flush();
+      ls.del(draftKey(current.key));
+      if (!auto) toast('Глава сохранена в Google Документ');
+    }
+    // A different open chapter, or changes made during the request, must never be marked saved.
     try { const { refreshOne } = await import('./books.js'); await refreshOne(app(), app().ctx().wbooksById[b.id], true); } catch { /* не страшно */ }
-    // обновление книги само выравнивает строку с названием главы в Документе — запоминаем главу такой, какой она стала,
-    // иначе следующее автосохранение решит, что главу правили в Документе, и остановится («сохраните вручную»)
-    try { const d2 = await drive.getChapterDoc(b.fileId), t2 = findTab(d2, ed.tabId || ed.title), c2 = t2 ? t2.documentTab?.body?.content : d2.body?.content; if (c2 && !ed.dirty) { ed.baseText = blocksText(contentToBlocks(c2)); } } catch { /* в следующий раз */ }
-  } catch (e) { if (!auto) toast('Не сохранилось: ' + e.message + ' Текст остался в черновике на устройстве.'); }
-  ed.saving = false; setStatus();
+    if (ed === current) {
+      try { const d2 = await drive.getChapterDoc(b.fileId), t2 = findTab(d2, current.tabId || current.title), c2 = t2 ? t2.documentTab?.body?.content : (d2.tabs ? null : d2.body?.content); if (c2 && ed === current && (!current.tabId || t2?.tabProperties?.tabId === current.tabId)) { const named2=t2?namedStylesOf(t2):{}; const blocks2=contentToBlocks(c2); if(blocksText(blocks2)===snapshot.text){ current.baseText=snapshot.text;current.baseHtml=blocksToHtml(blocks2,named2,named2.NORMAL_TEXT?.run?.z||12); } } } catch { /* в следующий раз */ }
+    }
+  } catch (e) { if (!auto && ed === current) toast('Не сохранилось: ' + e.message + ' Текст остался в черновике на устройстве.'); }
+  finally {
+    current.saving = false;
+    if (ed === current) {
+      setStatus();
+      if (current.dirty && !current.conflict && current.baseText === snapshot.text && pref('auto', true)) {
+        clearTimeout(autoTimer);
+        autoTimer = setTimeout(() => { if (ed === current) save({ auto: true }); }, 30000);
+      }
+    }
+  }
 }
 
 // ---------- история правок: снимки текста с положением курсора; много шагов назад и вперёд ----------
@@ -610,8 +639,8 @@ acts['ed.reload'] = () => {
   a.rerender();
   return false;
 };
-acts['ed.useDraft'] = () => { ed.html = ed.draft.html; ed.draft = null; ed.dirty = true; app().rerender(); };
-acts['ed.dropDraft'] = () => { ls.del(draftKey(ed.key)); ed.draft = null; app().rerender(); };
+acts['ed.useDraft'] = () => { ed.html = ed.draft.html; ed.draft = null; ed.dirty = true; app().rerender(); document.getElementById('ed')?.dispatchEvent(new Event('input')); };
+acts['ed.dropDraft'] = () => { draftBuffer.flush(); ls.del(draftKey(ed.key)); ed.draft = null; app().rerender(); };
 import { changes } from '../../../js/ui.js';
 changes['ed.pick'] = (v) => app().go(`/ed/${ed.bookId}/${encodeURIComponent(v)}`);
 changes['ed.auto'] = (v, el) => { setPref('auto', el.checked); toast(el.checked ? 'Автосохранение включено: через полминуты после правки' : 'Автосохранение выключено'); };

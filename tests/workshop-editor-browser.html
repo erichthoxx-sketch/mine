@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>Workshop editor regression</title><div id="host"></div><pre id="result">RUNNING</pre>
+<script type="module">
+import {editorView} from '../writer/js/views/editor.js';
+import {acts} from '../js/ui.js';
+import * as drive from '../writer/js/drive.js';
+import {findTab,blocksText,contentToBlocks} from '../writer/js/docedit.js';
+const check=(x,msg)=>{if(!x)throw Error(msg)};
+const book={id:'testbook',fileId:'mock-editor-regression',title:'Test',mimeType:drive.MIME.doc,tabs:[{title:'Глава 1',chars:20},{title:'Глава 2',chars:20}]};
+let title='Глава 1';
+const host=document.getElementById('host'), result=document.getElementById('result');
+const app={ui:{route:'/ed/testbook/1'},store:{user:{uid:'test'},put:async()=>{}},ctx:()=>({wbooksById:{testbook:book}}),rerender(){const r=editorView(app,book.id,title);host.innerHTML=r.html;r.after?.();},go(){},};
+window.__app=app;
+const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('timeout')};
+const edit=(html)=>{const el=document.getElementById('ed');el.innerHTML=html;el.dispatchEvent(new Event('input'));};
+async function open(t){title=t;app.rerender();await wait(()=>document.getElementById('ed'));}
+try {
+ await drive.connect();
+ await open('Глава 1');
+ edit('<p>FIRST <b>draft</b></p>');
+ await open('Глава 2'); // no 500 ms wait: draft must survive rapid switch
+ edit('<p>SECOND <i>draft</i></p>');
+ await open('Глава 1');
+ check(!!document.querySelector('[data-act="ed.useDraft"]'),'chapter 1 draft missing');
+ acts['ed.useDraft']();
+ check(document.getElementById('ed').innerHTML.includes('<b>draft</b>'),'formatting lost');
+ await open('Глава 2');
+ check(!!document.querySelector('[data-act="ed.useDraft"]'),'chapter 2 draft missing');
+ acts['ed.useDraft']();
+ check(document.getElementById('ed').innerHTML.includes('SECOND'),'chapter 2 draft overwritten');
+ check(document.getElementById('ed').innerHTML.includes('<i>draft</i>'),'chapter 2 formatting lost');
+ result.textContent='PASS';
+} catch(e) {result.textContent='FAIL: '+(e.stack||e);}
+</script>
