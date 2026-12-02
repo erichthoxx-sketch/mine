@@ -34,7 +34,9 @@ export function syncDiagnosticsHtml(a){
  ['Цели рекламы',time(stats.mAt)+(stats.convTo?' · по '+stats.convTo:'')+(ev.ready?'':' · '+ev.reason)],
  ['Метрика автора',d.metrikaError||mk.errors?.[0]||time(mk.at)],
  ['Передача в «Доходы»',stats.incomeError||(d.sandbox?'Песочница':time(stats.incomeAt))],
- ['Продажи из «Доходов»',lastSale||'нет загруженных продаж']
+ ['Продажи из «Доходов»',lastSale||'нет загруженных продаж'],
+ ['Когорты — последняя сохранённая сводка',time(a.snap('cohorts')?.at)],
+ ['Когорты — последняя попытка',time(d.cohortsAttemptAt||d.cohortsAt)+(d.cohortsErr?' · '+d.cohortsErr:'')]
  ];
  return '<div class="list">'+lines.map(([name,value])=>'<div class="item"><b>'+esc(name)+'</b><div class="small muted">'+esc(value)+'</div></div>').join('')+'</div><div class="row"><button data-act="d.reload">Обновить данные</button></div>';
 }
