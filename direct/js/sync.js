@@ -272,8 +272,12 @@ async function autoLinkIncome(app, campaigns, ads, daily) {
 export async function pushToIncome(app, daily, links = app.ctx().settings.direct?.links || {}, replaceFrom = null) {
   const c = app.ctx();
   if (c.settings.direct?.sandbox) return;
-  const items = [];
+  const items = [], issues = new Set();
+  const targets=Object.values(links).filter(Boolean);
+  const blocked = new Set(targets.filter((id,i)=>targets.indexOf(id)!==i));
+  for(const id of blocked)issues.add('Несколько кампаний Яндекса связаны с одной записью в «Доходах»: '+id);
   for (const [dcid, incomeId] of Object.entries(links)) {
+    if(blocked.has(incomeId))continue;
     if (!incomeId || (!(c.data.campaigns || []).some((k) => k.id === incomeId) && incomeId !== 'direct_' + dcid)) continue;
     const weeks = {};
     for (const x of daily) {
@@ -284,19 +288,29 @@ export async function pushToIncome(app, daily, links = app.ctx().settings.direct
     }
     for (const r of Object.values(weeks)) {
       if(replaceFrom&&r.start<replaceFrom)continue;
-      if(c.data.reports.some(x=>x.id===reportId(incomeId,r.start)&&x.src!=='direct'))continue;
+      // Exact coverage from a freshly requested full week, including days with no spend.
+      if(replaceFrom)r.end=[addDays(r.start,6),c.today].sort()[0];
+      const manual=c.data.reports.find(x=>x.campaignId===incomeId&&x.src!=='direct'&&x.start<=r.end&&x.end>=r.start);
+      if(manual){issues.add('Ручной отчёт пересекается с данными Яндекса: '+r.start+' — '+r.end+' ('+incomeId+').');continue;}
+      const prior=c.data.reports.find(x=>x.id===reportId(incomeId,r.start));
+      if(prior?.directCampaignId&&String(prior.directCampaignId)!==String(dcid)){issues.add('Отчёт относится к другой кампании Яндекса: '+incomeId);continue;}
       if (!r.spend && !r.impressions && !c.data.reports.some((x) => x.id === reportId(incomeId, r.start) && x.src === 'direct')) continue;
-      items.push({ id: reportId(incomeId, r.start), campaignId: incomeId, start: r.start, end: r.end, spend: Math.round(r.spend * 100) / 100, impressions: r.impressions, clicks: r.clicks, dailySpend: r.dailySpend, src: 'direct' });
+      items.push({ id: reportId(incomeId, r.start), campaignId: incomeId, start: r.start, end: r.end, spend: Math.round(r.spend * 100) / 100, impressions: r.impressions, clicks: r.clicks, dailySpend: r.dailySpend, src: 'direct', directCampaignId: String(dcid) });
     }
   }
   if (replaceFrom) for (const r of c.data.reports) {
-    if (r.src === 'direct' && r.start >= replaceFrom && r.end <= c.today && Object.values(links).includes(r.campaignId) && (r.spend || r.impressions || r.clicks || !r.dailySpend) && !items.some((x) => x.id === r.id)) {
-      items.push({ ...r, spend: 0, clicks: 0, impressions: 0, dailySpend: {} });
+    if (r.src === 'direct' && r.start >= replaceFrom && r.end <= c.today && targets.includes(r.campaignId) && !blocked.has(r.campaignId) && (r.spend || r.impressions || r.clicks || !r.dailySpend) && !items.some((x) => x.id === r.id)) {
+      const dcid=Object.keys(links).find(k=>links[k]===r.campaignId);
+      if(r.directCampaignId&&String(r.directCampaignId)!==dcid){issues.add('Отчёт относится к другой кампании Яндекса: '+r.campaignId);continue;}
+      if(daily.some(x=>String(x.cid)===dcid&&x.date>=r.start&&x.date<=addDays(r.start,6)))continue;
+      if(c.data.reports.some(x=>x.campaignId===r.campaignId&&x.src!=='direct'&&x.start<=r.end&&x.end>=r.start))continue;
+      items.push({ ...r, end:[addDays(r.start,6),c.today].sort()[0], spend: 0, clicks: 0, impressions: 0, dailySpend: {},directCampaignId:dcid });
     }
   }
-  const same = (a, b) => a && a.end === b.end && a.spend === b.spend && a.clicks === b.clicks && a.impressions === b.impressions && JSON.stringify(a.dailySpend) === JSON.stringify(b.dailySpend);
+  const same = (a, b) => a && a.directCampaignId === b.directCampaignId && a.end === b.end && a.spend === b.spend && a.clicks === b.clicks && a.impressions === b.impressions && JSON.stringify(a.dailySpend) === JSON.stringify(b.dailySpend);
   const changed = items.filter((x) => !same(c.data.reports.find((r) => r.id === x.id), x));
   if (changed.length) await app.store.putMany('reports', changed);
+  if(issues.size)throw Error([...issues].join(' '));
 }
 
 // Имена для понятных описаний действий

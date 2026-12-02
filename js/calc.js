@@ -305,24 +305,26 @@ export function inferPriceChanges(sales, bookId) {
 export const budgetPerDay = (c) => (c.budget && c.start && c.end && c.end >= c.start ? Number(c.budget) / countDays(c.start, c.end) : 0);
 export function campaignDailySpend(c, reports, cap = null) {
   const out = {};
-  const covered = new Set();
-  for (const r of reports) {
+  const covered = new Set(), exact = new Set();
+  const ordered=[...reports].sort((a,b)=>Number(b.src==='direct'&&!!b.dailySpend)-Number(a.src==='direct'&&!!a.dailySpend));
+  for (const r of ordered) {
     if (r.campaignId !== c.id || !r.start || !r.end || r.spend == null || r.spend === '') continue;
     if (cap && r.start > cap) continue;
     // отчёт, конец которого ещё в будущем, — его сумма за уже прошедшие дни
     const e = cap && r.end > cap ? cap : r.end;
     if (r.src === 'direct' && r.dailySpend && typeof r.dailySpend === 'object') {
       for (const d of eachDay(r.start, e)) {
-        out[d] = (out[d] || 0) + (Number(r.dailySpend[d]) || 0);
-        covered.add(d);
+        if(exact.has(d))continue;
+        out[d] = Number(r.dailySpend[d]) || 0;
+        exact.add(d);covered.add(d);
       }
       continue;
     }
     const n = countDays(r.start, e);
     if (n <= 0) continue;
-    for (const d of eachDay(r.start, e)) { out[d] = (out[d] || 0) + Number(r.spend) / n; covered.add(d); }
+    for (const d of eachDay(r.start, e)) { if(exact.has(d))continue;out[d] = (out[d] || 0) + Number(r.spend) / n; covered.add(d); }
   }
-  const per = budgetPerDay(c);
+  const per = c.src==='direct' ? 0 : budgetPerDay(c);
   if (per) {
     const last = cap && cap < c.end ? cap : c.end;
     if (last >= c.start) for (const d of eachDay(c.start, last)) if (!covered.has(d)) out[d] = (out[d] || 0) + per;
@@ -331,6 +333,11 @@ export function campaignDailySpend(c, reports, cap = null) {
 }
 
 // Расход одной кампании по календарным месяцам (сумма расходов по дням)
+// Existing overlapping reports need review; exact daily Direct amounts take priority.
+export function directSpendConflicts(campaigns=[],reports=[],from='',to='9999-12-31'){
+ const ids=new Set(campaigns.map(c=>c.id)), rows=reports.filter(r=>ids.has(r.campaignId)&&r.start<=to&&r.end>=from);
+ return rows.filter(r=>r.src==='direct'&&rows.some(x=>x!==r&&x.campaignId===r.campaignId&&x.start<=r.end&&x.end>=r.start&&x.start<=to&&x.end>=from));
+}
 export function campaignSpendByMonth(c, reports, cap = null) {
   const out = {};
   for (const [d, v] of Object.entries(campaignDailySpend(c, reports, cap))) { const k = monthKey(d); out[k] = (out[k] || 0) + v; }
@@ -577,7 +584,8 @@ export function campaignMetrics(c, ctx) {
   const spendPerDay = days ? spendTotal / days : 0;
   const myReps = ctx.reports.filter((r) => r.campaignId === c.id && r.start && r.end);
   const coveredDays = during.filter((x) => myReps.some((r) => x.date >= r.start && x.date <= r.end)).length;
-  const spendSource = !coveredDays ? 'budget' : coveredDays === days ? 'reports' : 'mixed';
+  const incompleteSpend = c.src==='direct' && coveredDays<days;
+  const spendSource = incompleteSpend?'incomplete':!coveredDays ? 'budget' : coveredDays === days ? 'reports' : 'mixed';
 
   // Прирост по дням. В дни пересечения с другими кампаниями прирост делится между ними
   // пропорционально расходу в день (поровну, если расход неизвестен) — доход дня не считается дважды.
@@ -597,7 +605,7 @@ export function campaignMetrics(c, ctx) {
     if (baseQty != null) extraQtySum += (x.qty - baseQty) * share;
   }
   const uplift = baseline == null ? null : upliftSum / days;
-  const payback = uplift == null ? null : uplift - spendPerDay;
+  const payback = uplift == null || incompleteSpend ? null : uplift - spendPerDay;
   const extraQtyPerDay = baseQty == null ? null : extraQtySum / days;
   return {
     status: c.end && c.end < dataEnd ? 'finished' : 'active',
@@ -608,10 +616,10 @@ export function campaignMetrics(c, ctx) {
     uplift: uplift == null ? null : r2(uplift),
     payback: payback == null ? null : r2(payback),
     paybackTotal: payback == null ? null : r2(payback * days),
-    threshold: baseline == null ? null : r2(baseline + spendPerDay), // доход/день, при котором реклама окупается
+    threshold: baseline == null || incompleteSpend ? null : r2(baseline + spendPerDay), // доход/день, при котором реклама окупается
     qtyDuring,
-    costPerSale: qtyDuring ? r2(spendTotal / qtyDuring) : null,
-    costPerExtraSale: extraQtyPerDay && extraQtyPerDay > 0 ? r2(spendPerDay / extraQtyPerDay) : null,
+    costPerSale: qtyDuring && !incompleteSpend ? r2(spendTotal / qtyDuring) : null,
+    costPerExtraSale: !incompleteSpend && extraQtyPerDay && extraQtyPerDay > 0 ? r2(spendPerDay / extraQtyPerDay) : null,
     paysOff: payback == null ? null : payback >= 0,
   };
 }
