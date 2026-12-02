@@ -70,34 +70,50 @@ export function buildCohortData(tsvParts = [], { from, to, goals }) {
 
 // ---------- выгрузка: раз в сутки, в фоне ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let busy = false;
+let busy = false, retryAfter = 0;
+// Retry token retrieval, not Logs API create.
+export const cohortAuthNetworkError = e => e?.code==='auth/network-request-failed'||/auth\/network-request-failed/.test(String(e?.message||''));
+export async function cohortIdToken(user, wait=sleep){
+  try{return await user.getIdToken();}
+  catch(e){if(!cohortAuthNetworkError(e))throw e;await wait(1500);return user.getIdToken();}
+}
+export function cohortDue(d={},now=Date.now()){
+  const success=Date.parse(d.cohortsAt||'')||0, attempt=Date.parse(d.cohortsAttemptAt||d.cohortsAt||'')||0;
+  if(d.cohortsErr){
+    const auth=d.cohortsRetryable===true || (d.cohortsRetryable===undefined && /auth\/network-request-failed/.test(d.cohortsErr));
+    return now-attempt >= (auth?15*60000:20*3600000);
+  }
+  return now-success>=20*3600000;
+}
 export async function autoCohorts(store, { days = 90 } = {}) {
   const s = store?.data?.settings || {}, base = String(s.bookAiWorker || '').replace(/\/+$/, ''), m = s.direct?.metrika || {};
   const user = store?.auth?.currentUser;
   if (busy || !base || !user || store.mode !== 'firebase' || !m.counterId || !s.directToken || s.aiDirectLive === 'off') return;
-  const last = Date.parse(s.direct?.cohortsAt || '') || 0;
-  if (Date.now() - last < 20 * 3600000) return;
+  if ((typeof navigator!=='undefined'&&!navigator.onLine) || Date.now()<retryAfter || !cohortDue(s.direct)) return;
   busy = true;
+  const check = () => { const cur=store.data.settings||{}; if(store.auth?.currentUser?.uid!==user.uid || cur.directToken!==s.directToken || String(cur.direct?.metrika?.counterId)!==String(m.counterId) || String(cur.bookAiWorker||'').replace(/\/+$/,'')!==base) throw Error('Подключение для когорт изменилось.'); };
   const call = async (op, body = {}) => {
-    const r = await fetch(base + '/sync/logs', { method: 'POST', headers: { Authorization: 'Bearer ' + await user.getIdToken(), 'Content-Type': 'application/json' }, body: JSON.stringify({ op, counter: String(m.counterId), ...body }) });
+    check(); const tok=await cohortIdToken(user); check();
+    const r = await fetch(base + '/sync/logs', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ op, counter: String(m.counterId), ...body }) });
     if (!r.ok) { let t = ''; try { t = (await r.json()).message || ''; } catch { /* не JSON */ } throw Error(`Logs API (${op}): ${r.status}${t ? ' — ' + t : ''}`); }
     return op === 'download' ? r.text() : r.json();
   };
   const put = async (data) => {
-    const tok = await user.getIdToken();
+    check(); const tok = await cohortIdToken(user); check();
     const res = await fetch(base + '/sync/section/cohorts', { method: 'PUT',
       headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' },
       body: JSON.stringify({ section: 'cohorts', generatedAt: new Date().toISOString(), at: new Date().toISOString(), ...data }) });
     if (!res.ok) throw Error('Когорты не сохранены для нейросети (HTTP ' + res.status + ')');
   };
   const save = (patch) => store.saveSettings({ direct: { ...(store.data.settings.direct || {}), ...patch } });
-  let id = null;
+  let id = null, createAttempted=false;
   try {
     const today = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
     const to = addD(today, -1), from = addD(to, -days); // Logs API — только до вчерашнего дня
     const q = { date1: from, date2: to, fields: LOG_FIELDS.join(','), attribution: 'LAST' };
     const ev = (await call('evaluate', q)).log_request_evaluation || {};
     if (!ev.possible) throw Error('Метрика говорит, что выгрузить логи за ' + days + ' дней сейчас нельзя (квота или права доступа к счётчику).');
+    createAttempted=true;
     id = (await call('create', q)).log_request?.request_id;
     if (!id) throw Error('Метрика не создала запрос логов');
     let info = null;
@@ -113,11 +129,13 @@ export async function autoCohorts(store, { days = 90 } = {}) {
     const data = buildCohortData(parts, { from, to, goals: m.goals || [] });
     await put(data);
     // короткая сводка — и в сам «Директ» (Деньги → «Когда покупают»); без людей, только счётчики
-    await store.put('d_snap', { id: 'cohorts', at: new Date().toISOString(), ...cohortSummary(data, to) }).catch(() => {});
-    await save({ cohortsAt: new Date().toISOString(), cohortsErr: '' });
+    check(); await store.put('d_snap', { id: 'cohorts', at: new Date().toISOString(), ...cohortSummary(data, to) });
+    const at=new Date().toISOString(); await save({ cohortsAt:at, cohortsAttemptAt:at, cohortsErr:'', cohortsRetryable:false });
   } catch (e) {
     console.warn('Когорты:', e);
-    await save({ cohortsAt: new Date().toISOString(), cohortsErr: String(e.message || e).slice(0, 300) }).catch(() => {});
+    const retryable=cohortAuthNetworkError(e)&&!createAttempted;
+    retryAfter=Date.now()+(retryable?15*60000:20*3600000);
+    try{check();await save({ cohortsAttemptAt:new Date().toISOString(), cohortsErr:String(e.message||e).slice(0,300),cohortsRetryable:retryable });}catch{/* do not write into a changed account */}
   } finally {
     if (id) await call('clean', { id }).catch(() => {}); // выгрузку в Метрике не храним
     busy = false;

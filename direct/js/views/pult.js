@@ -167,7 +167,7 @@ export function pultView(a) {
     ${rest.length ? `<div class="card"><h2>Остальные кампании</h2><div class="list">${rest.map((r) => `<a class="item" href="#" data-act="go" data-to="/c/${r.camp.id}"><div class="row between"><b>${esc(r.camp.name)}</b><span class="small muted">${esc(r.st.text)}</span></div>${r.econ.d30.cost ? `<div class="small muted">за 30 дней ${money(r.econ.d30.cost)}${r.econ.lib30 ? ` · в библиотеку ${num(r.econ.lib30)}` : ''}</div>` : ''}</a>`).join('')}</div></div>` : ''}
     ${autoCard(c)}
     <div class="row dl-row"><button class="dl" data-act="go" data-to="/week">Разбор недели</button><button class="dl" data-act="go" data-to="/hooks">Крючки</button><button class="dl" data-act="go" data-to="/an">Читатели (Метрика)</button><button class="dl" data-act="go" data-to="/books">Книги</button><button class="dl" data-act="go" data-to="/quality">Качество трафика</button><button class="dl" data-act="go" data-to="/log">Что меняли</button><button class="dl" data-act="ai.dl">${ic('download')} Для нейросети</button></div>
-    ${cohortLine(c.settings.direct || {})}`,
+    `,
   };
 }
 
@@ -237,13 +237,6 @@ acts['pq.no'] = async () => {
   await a.store.saveSettings({ direct: { ...d, queueNo: [...was, ...pick].slice(-400) } });
   toast(`Убрала ${pick.length} — больше не предложу`, { undo: () => a.store.saveSettings({ direct: { ...(a.ctx().settings.direct || {}), queueNo: was } }) });
 };
-
-// Когорты для нейросети (Logs API Метрики, js/cohorts.js): когда обновились или почему нет
-function cohortLine(d) {
-  if (!d.cohortsAt) return '';
-  const when = new Date(d.cohortsAt).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-  return `<p class="small ${d.cohortsErr ? 'warnc' : 'muted'}" style="margin:10px 0 0">${d.cohortsErr ? `Когорты для нейросети не выгрузились (${esc(when)}): ${esc(d.cohortsErr)}` : `Когорты для нейросети обновлены ${esc(when)}`}</p>`;
-}
 
 // «Автоправила»: что приложение делает в кабинете само. Каждое — своей галочкой; цену цели и бюджет не меняет ни одно.
 function autoCard(c) {

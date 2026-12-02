@@ -235,6 +235,7 @@ store.init().then(async () => {
   const tick = () => { if (store.data.settings.directToken && !demo.on && document.visibilityState === 'visible' && stale()) reload({ quiet: true }); };
   tick();
   setInterval(tick, 60000);
+  setInterval(()=>{if(document.visibilityState==='visible')autoCohorts(store).catch(console.warn);},60000);
   document.addEventListener('visibilitychange', tick);
 }).catch((e) => {
   console.error(e);
