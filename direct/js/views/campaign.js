@@ -18,6 +18,7 @@ import { attributionHtml, bookCampaignsHtml } from './attribution.js';
 import { campaignLanding } from '../attribution.js';
 import { campaignPromoHtml } from './campaign-promo.js';
 import { piracyPlacesHtml } from './piracy-places.js';
+import { campaignBudgetText } from '../campaign-budget.js';
 
 const app = () => window.__app;
 const maxBid = () => Number(app().ctx().settings.direct?.maxBid) || DEFAULT_MAX_BID;
@@ -157,9 +158,10 @@ export function campaignView(a, id) {
   const r = pultModel(a).rows.find((x) => x.camp.id === camp.id);
   const w = totals(daily, addDays(t, -6), t, id), m = totals(daily, addDays(t, -29), t, id);
   return {
-    html: `<p><button class="link" data-act="go" data-to="/">← Пульт</button></p>
+    html: `<p><button class="link" data-act="go" data-to="/c">← Все кампании</button></p>
     <div class="card"><div class="row between"><h2 style="margin:0">${esc(camp.name)}</h2>${stateDot(camp)}</div>
       <div class="small muted">${[camp.start && 'старт ' + fmtDate(camp.start), camp.end && 'окончание ' + fmtDate(camp.end), camp.daily && `лимит ${rub(camp.daily, 0)} в день`, strategyText(camp.strategy)].filter(Boolean).join(' · ')}</div>
+      <p class="small"><b>Бюджет из Яндекса:</b> ${esc(campaignBudgetText(camp))}</p>
       ${verdictBlock(camp, r)}
       ${tiles(w, 'за 7 дней')}
       <div class="small muted">За 30 дней: ${rub(m.cost, 0)} · кликов ${num(m.clicks)}${m.cpc != null ? ` · клик ${rub(m.cpc, 1)}` : ''}</div>

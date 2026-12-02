@@ -32,6 +32,8 @@ import { decisionAllowsReview, goalKind } from '../decisions.js';
 import { convTotal } from '../dcalc.js';
 import {visibleMetrics} from '../visible-metrics.js';
 import { logOf } from '../demo.js';
+import { campaignBudgetText } from '../campaign-budget.js';
+import { syncIndicatorHtml } from './sync-status.js';
 
 const TONE = { good: 'up', bad: 'down', warn: 'warnc', even: '', wait: 'muted', muted: 'muted' };
 const ORDER = { idle: 0, rejected: 0, capped: 1, on: 2, soon: 3, moderation: 4, stopped: 5, draft: 6, ended: 7, archived: 8 };
@@ -116,6 +118,7 @@ function card(r, decision = null) {
   return `<div class="card pult-c"><div class="row between"><a href="#" data-act="go" data-to="/c/${camp.id}"><h2 style="margin:0">${esc(book?.title ? `«${book.title}»` : camp.name)}</h2></a><span class="small ${TONE[st.tone]}">● ${esc(st.text)}</span></div>
     ${book?.title ? `<div class="small muted">${esc(camp.name)}</div>` : ''}
     ${goalKind(r)==='buy' ? '<p class="small muted">Стратегия: покупка</p>' : goalKind(r)==='lib' ? '<p class="small muted">Стратегия: библиотека</p>' : '<p class="small muted">Цель стратегии не подтверждена</p>'}
+    <p class="small muted">Бюджет из Яндекса: ${esc(campaignBudgetText(camp))}</p>
     ${!decision ? diagStrip(window.__app, r) : ''}
     <div class="tiles d-tiles">
       ${tile('Сегодня', money(v?v.today?.cost:e.today.cost), v&&!v.today?'нет свежего отчёта':`за 7 дней ${money(v?v.d7?.cost:e.d7.cost)}`)}
@@ -133,21 +136,6 @@ function card(r, decision = null) {
     ${!decision && lev?.forecast ? `<p class="small muted" style="margin:4px 0 0">При таком темпе за неделю: ≈ ${num(Math.round(lev.forecast.lib))} добавлений за ${money(lev.forecast.cost)}${lev.forecast.royalty != null ? ` → ожидаемое роялти ≈ ${money(lev.forecast.royalty)}` : ''}</p>` : ''}
     ${!decision && lev?.levers.length ? `<div class="pult-lev"><div class="small muted" style="margin:12px 0 2px">Как заработать больше</div>${more('lev-' + camp.id, lev.levers.map((x, i) => `<div class="item"><b>${i + 1}. ${esc(x.title)}</b><div class="small muted">${esc(x.how)}</div></div>`), 2)}</div>` : ''}
     <div class="row dl-row"><button class="dl" data-act="go" data-to="/c/${camp.id}">Открыть кампанию</button>${book?.id ? `<button class="dl" data-act="go" data-to="/book/${esc(book.id)}">Книга</button>` : ''}</div></div>`;
-}
-
-function syncStatus(a, M) {
-  const { c, stats } = M, d = c.settings.direct || {}, sales = c.data.sales || [];
-  const mk = a.snap('mk');
-  const time = (iso) => iso ? new Date(iso).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'ожидает загрузки';
-  const lastSale = sales.reduce((last, row) => row.date > last ? row.date : last, '');
-  const lines = [
-    ['Расход', (d.lastError ? d.lastError.text+' · ' : '') + time(stats.at) + (stats.spendTo?' · по '+stats.spendTo:'')],
-    ['Цели рекламы', time(stats.mAt)+(stats.convTo?' · по '+stats.convTo:'')+(M.conversionEvidence.ready?'':' · '+M.conversionEvidence.reason)],
-    ['Метрика автора', d.metrikaError || mk?.errors?.[0] || time(mk?.at)],
-    ['Передача в «Доходы»', stats.incomeError || (d.sandbox ? 'Песочница' : time(stats.incomeAt))],
-    ['Продажи из «Доходов»', lastSale ? 'последняя дата продаж ' + lastSale.split('-').reverse().join('.') : 'нет загруженных продаж'],
-  ];
-  return `<details class="card"${!M.conversionEvidence.ready&&!a.ui.busy?' open':''}><summary>Синхронизация данных${a.ui.busy ? ' · обновляется' : ''}</summary><div class="list">${lines.map(([name, value]) => `<div class="item"><b>${esc(name)}</b><div class="small muted">${esc(value)}</div></div>`).join('')}</div></details>`;
 }
 
 export function pultView(a) {
@@ -172,7 +160,7 @@ export function pultView(a) {
   return {
     html: `${!M.m?.counterId ? `<div class="alert">Подключите Метрику автора (⚙ Настройки) — без неё не видно добавлений в библиотеку и покупок, а значит, и окупаемости.</div>` : ''}
     ${portfolioCard(a)}
-    ${!demo.on ? syncStatus(a, M) : ''}
+    ${!demo.on ? syncIndicatorHtml(a) : ''}
     ${decisionCard(a, M, D)}
     ${todayCard(a, M, tasks, wkOpen)}
     ${live.map(r=>card(r,byDecision.get(String(r.camp.id)) || (useCenter ? {title:'Справочные данные',reason:'Решения для этой кампании пока не формируются.'} : null))).join('') || '<div class="card"><p class="muted">Сейчас нет идущих кампаний.</p></div>'}

@@ -10,6 +10,8 @@ import { requireGoalCoverage } from './dcalc.js';
 import { matchingSaleName } from './bookeconomics.js';
 import { bookOfCampaign, campaignBookLinks } from './pult.js';
 import { strategyTarget } from './strategy-target.js';
+import { campaignBudget } from './campaign-budget.js';
+import { refreshIdentity, assertRefreshIdentity } from './refresh-identity.js';
 import { SESSION_METRICS, goalMetric, mkRows, SITE_COUNTER, siteGoalIds } from './mcalc.js';
 import { reportId } from '../../js/parse.js';
 import { uid } from '../../js/ui.js';
@@ -24,32 +26,24 @@ async function getSafe(s, service, full, basic) {
 }
 
 export async function refresh(app, { onStep = () => {}, forceDetails = true } = {}) {
-  const s = app.ctx().settings, user = app.store.user?.uid;
+  const s = app.ctx().settings, identity=refreshIdentity(app);
   if (isDemo()) { await putSnap(app, [...demoSnapshot(todayISO()), demoMetrikaSnap(todayISO()), demoSiteSnap(todayISO())]); return; }
   const today = todayISO();
   onStep('Кампании…');
   const BASE = ['Id', 'Name', 'State', 'Status', 'StartDate', 'DailyBudget', 'NegativeKeywords', 'Type', 'EndDate', 'ExcludedSites'];
   // счётчики Метрики и приоритетные цели кампании; если Директ не примет — без них, потом совсем просто
   let cr;
-  try { cr = await call(s, 'campaigns', 'get', { SelectionCriteria: {}, FieldNames: BASE, TextCampaignFieldNames: ['BiddingStrategy', 'CounterIds', 'PriorityGoals'], UnifiedCampaignFieldNames: ['BiddingStrategy', 'CounterIds', 'PriorityGoals', 'TrackingParams'] }, 2, undefined, V); } catch (e) {
+  try { cr = await call(s, 'campaigns', 'get', { SelectionCriteria: {}, FieldNames: BASE, TextCampaignFieldNames: ['BiddingStrategy', 'CounterIds', 'PriorityGoals'], UnifiedCampaignFieldNames: ['BiddingStrategy', 'CounterIds', 'PriorityGoals', 'TrackingParams', 'PackageBiddingStrategy'] }, 2, undefined, V); } catch (e) {
     if (e.transient || [53, 58, 513].includes(e.code)) throw e;
     cr = await getSafe(s, 'campaigns', { SelectionCriteria: {}, FieldNames: BASE, TextCampaignFieldNames: ['BiddingStrategy'], UnifiedCampaignFieldNames: ['BiddingStrategy'] }, { SelectionCriteria: {}, FieldNames: BASE.slice(0, 7) });
   }
   // цель стратегии (если стратегия на конверсии)
 
   // бюджет стратегии: недельный или на период (деньги в API — в миллионных долях рубля)
-  const budgetOf = (side) => {
-    for (const [k, v] of Object.entries(side || {})) {
-      if (!v || typeof v !== 'object' || k === 'PlacementTypes') continue;
-      if (v.WeeklySpendLimit) return { kind: 'week', amount: rub(v.WeeklySpendLimit) };
-      if (v.CustomPeriodBudget?.SpendLimit) return { kind: 'period', amount: rub(v.CustomPeriodBudget.SpendLimit), from: v.CustomPeriodBudget.StartDate || '', to: v.CustomPeriodBudget.EndDate || '' };
-    }
-    return null;
-  };
   // цена цели в стратегии с оплатой за конверсии / средней ценой конверсии (₽)
 
   const campaigns = (cr.Campaigns || []).map((c) => {
-    const x = c.TextCampaign || c.UnifiedCampaign || {}, st = x.BiddingStrategy || {}, target=strategyTarget(st,x.PriorityGoals?.Items||[]);
+    const x = c.TextCampaign || c.UnifiedCampaign || {}, st = x.BiddingStrategy || {}, target=strategyTarget(st,x.PriorityGoals?.Items||[]), cap=campaignBudget(c);
     return {
       id: c.Id, name: c.Name, state: c.State, status: c.Status, type: c.Type || '', start: c.StartDate || '',
       daily: rub(c.DailyBudget?.Amount), negatives: c.NegativeKeywords?.Items || [],
@@ -58,7 +52,7 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
       ...(c.EndDate ? { end: c.EndDate } : {}),
       ...(target.goal ? { goal: target.goal } : {}),
       ...(target.cpa ? { cpa: target.cpa } : {}),
-      ...((budgetOf(st.Search) || budgetOf(st.Network)) ? { budget: budgetOf(st.Search) || budgetOf(st.Network) } : {}),
+      ...(cap.budget ? { budget: cap.budget } : {}), budgetState: cap.state, ...(cap.increase>0?{budgetIncreasePercent:cap.increase}:{}),
       ...(x.CounterIds !== undefined ? { counters: x.CounterIds?.Items || [] } : {}),
       ...(c.UnifiedCampaign && x.TrackingParams !== undefined ? { track: x.TrackingParams || '' } : {}),
       ...(x.PriorityGoals !== undefined ? { priorityGoals: (x.PriorityGoals?.Items || []).map((g) => g.GoalId) } : {}),
@@ -67,27 +61,22 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
   const cids = campaigns.filter((c) => c.state !== 'ARCHIVED').map((c) => c.id);
   const m = s.direct?.metrika || {}, goalIds = [...new Set([...campaigns.map((c) => c.goal).filter(Boolean).map(String), ...(m.goals || []).map((g) => String(g.id))])].slice(0, 10);
   const old = snap(app, 'stats');
+  const assertCurrent = () => assertRefreshIdentity(identity,refreshIdentity(app));
+  const coreAt=new Date().toISOString(), previousMain=snap(app,'main')||{};
+  // The campaign catalog is useful before impressions or any reporting data exist.
+  assertCurrent();
+  await putSnap(app,[{...previousMain,id:'main',at:coreAt,catalogAt:coreAt,sandbox:!!s.direct?.sandbox,campaigns,groups:previousMain.groups||[],keywords:previousMain.keywords||[],ads:previousMain.ads||[]}]);
   onStep('Расход по дням…');
   const from = old?.daily?.length && old.at && Date.parse(old.at) > Date.now() - 23 * 86400000
     ? weekStart(addDays(today, -29)) : weekStart(addDays(today, -89));
   const day = await report(s, { name: 'days', fields: ['Date', 'CampaignId', 'CampaignName', 'Impressions', 'Clicks', 'Cost'], from, to: today });
   const daily = mergeDaily(old?.daily || [], dailyRows(day), 400, today, from);
   const spendFrom = old?.spendFrom && old.spendTo >= addDays(from, -1) && old.spendFrom < from ? [old.spendFrom, addDays(today,-400)].sort().at(-1) : from;
-  const assertCurrent = () => {
-    const current=app.ctx().settings;
-    if(user!==app.store.user?.uid || s.directToken!==current.directToken || Boolean(s.direct?.sandbox)!==Boolean(current.direct?.sandbox) ||
-      s.direct?.clientLogin!==current.direct?.clientLogin || s.direct?.proxy!==current.direct?.proxy ||
-      m.counterId!==current.direct?.metrika?.counterId || JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[])) throw Error('Подключение изменилось во время загрузки.');
-  };
-  const coreAt=new Date().toISOString();
   const publishCore = async (patch={}) => {
     assertCurrent();
     await putSnap(app,[{...old,id:'stats',at:coreAt,daily,spendFrom,spendTo:today,
       mErr:'Обновление отчета по целям',queryGoalsReady:false,keywordGoalsReady:false,adGoalsAt:null,detailsPending:true,...patch}]);
   };
-  const previousMain=snap(app,'main')||{};
-  assertCurrent();
-  await putSnap(app,[{...previousMain,id:'main',at:coreAt,sandbox:!!s.direct?.sandbox,campaigns,groups:previousMain.groups||[],keywords:previousMain.keywords||[],ads:previousMain.ads||[]}]);
   await publishCore();
   let conv = old?.conv || [], mErr='', mAt=old?.mAt||null, convFrom=old?.convFrom||null, convTo=old?.convTo||null;
   let convMissing=old?.convMissing||[], measuredGoalIds=old?.goalIds||[];
@@ -144,7 +133,7 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
   }
   } catch(e) { detailsError=e.message||String(e); console.warn('Группы и объявления:',e); const prev=snap(app,'main')||{}; groups=prev.groups||[];keywords=prev.keywords||[];ads=prev.ads||[]; }
   assertCurrent();
-  await putSnap(app,[{id:'main',at:new Date().toISOString(),sandbox:!!s.direct?.sandbox,campaigns,groups,keywords,ads}]);
+  await putSnap(app,[{id:'main',at:new Date().toISOString(),catalogAt:coreAt,sandbox:!!s.direct?.sandbox,campaigns,groups,keywords,ads}]);
   // по объявлениям и площадкам (поиск / сети) — чтобы заметить выгорание; сбой здесь не ломает загрузку
   let adDaily = old?.adDaily || [], adGoalsAt = null;
   try {
@@ -233,18 +222,11 @@ export async function refresh(app, { onStep = () => {}, forceDetails = true } = 
     } catch (e) { mrowsErr = e.message || String(e); }
   }
   assertCurrent();
-  const current = app.ctx().settings;
-  if (user !== app.store.user?.uid || s.directToken !== current.directToken ||
-    Boolean(s.direct?.sandbox) !== Boolean(current.direct?.sandbox) ||
-    s.direct?.clientLogin !== current.direct?.clientLogin || s.direct?.proxy !== current.direct?.proxy ||
-    m.counterId !== current.direct?.metrika?.counterId) {
-    throw new Error('Настройки подключения изменились во время загрузки. Обновите данные ещё раз.');
-  }
   await sendIncome(ads,!detailsError);
   assertCurrent();
   const at = coreAt;
   await putSnap(app, [
-    { id: 'main', at, sandbox: !!s.direct?.sandbox, campaigns, groups, keywords, ads },
+    { id: 'main', at, catalogAt:coreAt, sandbox: !!s.direct?.sandbox, campaigns, groups, keywords, ads },
     { id: 'stats', at, daily, spendFrom, spendTo: today, detailsPending:false, detailsError, detailsAt:new Date().toISOString(), adDaily, adGoalsAt, kw, queries, conv, kwConv, mrows, mrowsErr, mrowsAt, mErr, mAt, convFrom, convTo, goalIds:measuredGoalIds, convMissing, keywordGoalsReady, queryGoalsReady, queryProtected, placements, placementAt, placementErr, segments, segAt, segErr, incomeAt, incomeError },
   ]);
 }
@@ -396,7 +378,7 @@ function patchSnap(main, a, negatives) {
 // ---------- Метрика сама по себе (работает, даже пока Директ не подключён или отказывает) ----------
 // d_snap/mk: по дням за 8 недель, источники, детальные источники, устройства, страницы входа — за 30 дней
 export async function refreshMetrika(app, {forceDetails=true}={}) {
-  const s = app.ctx().settings, m = s.direct?.metrika, user=app.store.user?.uid;
+  const s = app.ctx().settings, m = s.direct?.metrika, identity=refreshIdentity(app);
   if (isDemo()) { await putSnap(app, [demoMetrikaSnap(todayISO())]); return; }
   if (!m?.counterId || !s.directToken) return;
   const goals = (m.goals || []).map((g) => g.id).slice(0, 10);
@@ -412,7 +394,7 @@ export async function refreshMetrika(app, {forceDetails=true}={}) {
   const prior=snap(app,'mk')||{};
   const sameCounter=String(prior.counterId)===String(m.counterId);
   const base=sameCounter?prior:{};
-  const check=()=>{const current=app.ctx().settings;if(user!==app.store.user?.uid||s.directToken!==current.directToken||m.counterId!==current.direct?.metrika?.counterId||JSON.stringify(m.goals||[])!==JSON.stringify(current.direct?.metrika?.goals||[]))throw Error('Настройки Метрики изменились.');};
+  const check=()=>assertRefreshIdentity(identity,refreshIdentity(app));
   check();
   const at=daily!==null?new Date().toISOString():base.at||null;
   const sameGoals=JSON.stringify((base.goals||[]).map(String).sort())===JSON.stringify(goals.map(String).sort());
