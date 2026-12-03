@@ -604,7 +604,7 @@ function memoryForProject(p,c,task,recent,budget,docs=state.docs,onUse){
   const names=focused.match(/(?<![А-Яа-яЁё])[А-ЯЁ][а-яё]{2,}/gu)||[];
   const terms=[...new Set([...searchTerms(names.join(" ")).slice(-8),...searchTerms(focused.slice(-1200)).slice(-8),...searchTerms(focused.slice(0,2400)).slice(0,8)])];
   return projectMemoryContext({project:p,chats:state.chats,docs,feedback:state.feedback,
-    current:c.id,recent,task,terms,budget,onUse});
+    current:c.id,recent,task,terms,budget,onUse,includeChatArchive:!['draft','edit'].includes(c.mode)});
 }
 function modelproxyMessages(c, manifest){
   // Claude Projects-style workflow: one editable instruction, an unchanged
@@ -656,6 +656,7 @@ function modelproxyMessages(c, manifest){
   }):"";
   if(manifest){
     manifest.history=history.length;
+    manifest.chatArchiveExcluded=['draft','edit'].includes(c.mode);
     if(cues)manifest.cues=cues;
     manifest.rules=[state.settings.globalInstruction&&"общая",p?.instruction&&"проекта",p?.voice&&"стиль",p?.canon&&"канон автора",p?.scene&&"текущая сцена"].filter(Boolean);
   }
