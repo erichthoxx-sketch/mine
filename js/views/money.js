@@ -1,7 +1,7 @@
 import { esc, acts, forms, openSheet, opt, toast, N, changes, copyRich } from '../ui.js';
 import { npdStatusOf, npdBlock } from '../npd.js';
 import { rub, fmtMonth, fmtMonthCap, fmtMonthShort, fmtMonthIn, pct, num } from '../format.js';
-import { monthOutages, paceForecast, monthFinance, monthKey, monthsBetween, byMonth, buildPlan, planOverridesOf, goalRows, daysInMonth, taxRows, monthEnd, npdDeadline, rocketRows, monthCash, addMonths, DISCOUNT_NOTE, taxByPlatform, bookMonthForecast } from '../calc.js';
+import { directSpendConflicts, monthOutages, paceForecast, monthFinance, monthKey, monthsBetween, byMonth, buildPlan, planOverridesOf, goalRows, daysInMonth, taxRows, monthEnd, npdDeadline, rocketRows, monthCash, addMonths, DISCOUNT_NOTE, taxByPlatform, bookMonthForecast } from '../calc.js';
 import { fmtDate } from '../format.js';
 import { goalChart } from '../charts.js';
 import { budgetCard } from './ads.js';
@@ -20,6 +20,7 @@ export function money(a) {
   // выбранный вручную месяц помним только до конца календарного месяца: с 1-го числа снова открывается текущий
   const sel = ui.month && keys.includes(ui.month) && ui.monthAt === monthKey(c.today) ? ui.month : cur;
   const f = fin(c, sel), dsc = c.discounts[sel], cash = cashOf(c, sel);
+  const conflicts=directSpendConflicts(c.campaigns,c.data.reports,sel+'-01',monthEnd(sel));
   const s = c.settings;
   const plan = buildPlan({ startMonth: s.goalStart, startAmount: Number(s.goalAmount), growth: Number(s.goalGrowth) / 100, count: Number(s.goalMonths) || 13, overrides: planOverridesOf(s) });
   const factBy = Object.fromEntries(byMonth(c.series).map((g) => [g.key, g.royalty]));
@@ -45,6 +46,7 @@ export function money(a) {
   ${bigGoalCard(bigGoalOf(c))}
   ${budgetCard(c)}` : `${sel === cur ? bookForecastCard(c, curRow) : ''}
   <div class="card"><div class="row between"><h2 style="margin:0">Итоги месяца</h2><select id="mSel" data-chg="money.month" style="width:auto">${keys.map((k) => opt(k, fmtMonth(k), sel)).join('')}</select></div>
+    ${conflicts.length?'<p class="small down">Есть пересекающиеся отчёты Директа и другие записи. В пересечении учтён фактический расход Яндекса; итог требует сверки. Исходные отчёты сохранены.</p>':''}
     <table style="margin-top:8px">
       <tr><td><b>Доход до вычетов</b> <span class="muted small">(роялти)</span></td><td><b>${rub(f.royalty)}</b></td></tr>
       <tr><td>− Комиссия Rocket <span class="muted small">${f.rocketIndex != null ? 'индекс ' + num(f.rocketIndex, 1) + ' · записано вручную' : 'нет цифр'}</span>${f.rocketFee || f.rocketIndex != null ? ` <button class="link" data-act="rocket.edit" data-m="${sel}">изменить</button>` : ''}</td><td>${rub(f.rocketFee)}</td></tr>

@@ -115,7 +115,7 @@ export function buildReportModel(d, from, to) {
     if (m.status === 'planned') { p('Кампания ещё не началась.'); return; }
     table(`Кампания ${i + 1}`, ['Показатель', 'Значение'], [
       ['Дней с данными', N0(m.days)],
-      [`Расход в день (${m.spendSource === 'reports' ? 'по отчётам' : 'бюджет ÷ дни'})`, RUB(m.spendPerDay)],
+      [`Расход в день (${m.spendSource === 'incomplete' ? 'неполные фактические данные' : m.spendSource === 'reports' ? 'по отчётам' : 'бюджет ÷ дни'})`, RUB(m.spendPerDay)],
       ['Расход за период', RUB(m.spendTotal)],
       [`База: доход в день до старта${m.baseFrom ? ` (${m.baseDaysUsed} дн., ${fmtDate(m.baseFrom)} – ${fmtDate(m.baseTo)})` : ''}`, m.baseline == null ? 'нет данных' : RUB(m.baseline)],
       ['Доход в день во время кампании', RUB(m.avgDuring)],
