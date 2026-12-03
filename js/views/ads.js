@@ -2,7 +2,7 @@ import { esc, acts, forms, changes, openSheet, opt, toast, N, uid, ask, fold } f
 import { rub, pct, num, fmtDate, fmtShort, fmtMonth, fmtMonthCap, fmtMonthIn } from '../format.js';
 import { widgetShows, widgetProgram, addMonths, campaignMetrics, litnetPace, ctr, cpc, addDays, monthKey, monthEnd, bookIdFor, monthsBetween, DISCOUNT_NOTE } from '../calc.js';
 import { rocketCard } from './money.js';
-import { targetAlert, campaignProgress, adGroupSummary, budgetPlan } from '../calc.js';
+import { isOwnDirect, targetAlert, campaignProgress, adGroupSummary, budgetPlan } from '../calc.js';
 import { buildTargetPrompt } from '../report.js';
 import { widgetCardHtml } from '../widgetcard.js';
 import { resizeImage } from '../img.js';
@@ -291,10 +291,10 @@ export function adPage(a, id) {
   <div class="card"><h2>${esc(k.name)}</h2>${verdictHtml(c, k, m)}${metricsHtml}</div>
   <div class="card"><h2>Доход вокруг кампании</h2><div class="chart" id="chart"></div><div id="legend"></div></div>
   ${notesSection(c, k)}
-  <details class="card"><summary>Фактический расход по неделям — если таргетологи его присылают</summary>
-    <p class="small muted">Не обязательно. Без этих цифр расход считается как бюджет ÷ дни кампании. Если таргетологи пришлют, сколько реально потрачено за неделю, впишите — оценка заменится фактом.</p>
+  <details class="card"><summary>${isOwnDirect(k)?'Фактический расход из Директа':'Фактический расход по неделям — если таргетологи его присылают'}</summary>
+    <p class="small muted">${isOwnDirect(k)?'Для связанной кампании расход загружается из Яндекса автоматически. Если данных нет, обновите Директ.':'Не обязательно. Без этих цифр расход считается как бюджет ÷ дни кампании. Если таргетологи пришлют фактический расход, впишите его.'}</p>
     ${reps.length ? `<div class="scroll"><table><tr><th>Неделя</th><th>Расход</th><th>Показы</th><th>Клики</th><th>CPC</th><th>CTR</th><th></th></tr>${reps.map((r) => `<tr><td>${fmtShort(r.start)}–${fmtDate(r.end)}</td><td>${rub(r.spend)}</td><td>${r.impressions == null ? '—' : num(r.impressions)}</td><td>${r.clicks == null ? '—' : num(r.clicks)}</td><td>${r.clicks ? rub(cpc(r)) : '—'}</td><td>${r.impressions ? pct(ctr(r), 2) : '—'}</td><td><button class="link danger" data-act="rep.del" data-id="${r.id}">убрать</button></td></tr>`).join('')}</table></div>` : '<p class="muted">Отчётов пока нет.</p>'}
-    <div class="row" style="margin-top:10px"><button class="primary" data-act="rep.new" data-id="${k.id}">+ Отчёт</button><button data-act="rep.paste" data-id="${k.id}">Вставить отчёт</button></div>
+    ${isOwnDirect(k)?'<p><a class="btn" href="./direct/">Открыть Директ</a></p>':`<div class="row" style="margin-top:10px"><button class="primary" data-act="rep.new" data-id="${k.id}">+ Отчёт</button><button data-act="rep.paste" data-id="${k.id}">Вставить отчёт</button></div>`}
     ${chronological.length ? `<h3>Цена клика (CPC), ₽</h3><div class="chart" id="cpc"></div><h3>CTR, %</h3><div class="chart" id="ctr"></div>` : ''}
   </details>
   <details class="card"${wi ? ' open' : ''}><summary>Примерить свою базу</summary>
@@ -409,8 +409,8 @@ function alertsBlock(c, alerts) {
 function notesSection(c, k) {
   const notes = (c.data.adnotes || []).filter((n) => n.campaignId === k.id).sort((a, b) => b.date.localeCompare(a.date));
   const a = targetAlert(k, actx(c), c.data.adnotes || []);
-  return `<div class="card"><h2>Отчёты таргетологов и примечания</h2>
-    ${a ? `<div class="alert${a.snoozed ? ' ok' : ''}">${a.snoozed ? 'Отчёт уже добавлен — сигнал отложен на неделю. ' : '⚠︎ '}${esc(alertText(a))}.</div>` : '<p class="small muted">Сейчас всё в порядке. Если продажи по книге просядут, здесь появится подсказка запросить отчёт.</p>'}
+  return `<div class="card"><h2>${isOwnDirect(k)?'Заметки о своей кампании':'Отчёты таргетологов и примечания'}</h2>
+    ${a ? `<div class="alert${a.snoozed ? ' ok' : ''}">${a.snoozed ? 'Отчёт уже добавлен — сигнал отложен на неделю. ' : '⚠︎ '}${esc(alertText(a))}.</div>` : isOwnDirect(k)?'<p class="small muted">Диагностика эффективности — в Директе, по рекламным данным. Продажи книги сами по себе не доказывают просадку кампании.</p>':'<p class="small muted">Если продажи по книге просядут, здесь появится подсказка запросить отчёт.</p>'}
     ${notes.map((n) => `<div class="item"><div class="row between"><b>${fmtDate(n.date)}</b><button class="link danger" data-act="note.del" data-id="${n.id}">убрать</button></div>
       ${n.note ? `<div class="idea-text">${esc(n.note)}</div>` : ''}
       ${(n.images || []).length ? `<div class="shots">${n.images.map((src, i) => `<button class="shot" data-act="note.img" data-id="${n.id}" data-i="${i}"><img src="${src}" alt="скриншот отчёта"></button>`).join('')}</div>` : ''}</div>`).join('')}
@@ -419,9 +419,9 @@ function notesSection(c, k) {
 }
 acts['note.new'] = (d) => {
   const c = app().ctx();
-  openSheet('Отчёт таргетологов', `<label for="nd">Дата</label><input id="nd" type="date" name="date" value="${c.today}" required>
+  openSheet(isOwnDirect(c.campaigns.find(k=>k.id===d.id))?'Заметка о своей кампании':'Отчёт таргетологов', `<label for="nd">Дата</label><input id="nd" type="date" name="date" value="${c.today}" required>
     <label for="ni">Скриншоты отчёта (до 3)</label><input id="ni" type="file" name="img" accept="image/*" multiple>
-    <label for="nn">Примечания</label><textarea id="nn" name="note" placeholder="что сказали таргетологи, что поменяли, ваши наблюдения"></textarea>`, async (fd) => {
+    <label for="nn">Примечания</label><textarea id="nn" name="note" placeholder="что поменялось, ваши наблюдения"></textarea>`, async (fd) => {
     const files = fd.getAll('img').filter((f) => f && f.size).slice(0, 3);
     const note = (fd.get('note') || '').trim();
     if (!files.length && !note) { toast('Добавьте скриншот или примечание'); return false; }

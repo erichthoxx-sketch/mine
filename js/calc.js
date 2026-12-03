@@ -853,7 +853,10 @@ export function rocketRows(keys, finOf, monthsMap, today) {
 
 // Сигнал «таргет ухудшился»: по книге кампании за последние 7 дней доход упал на 25 %+ к предыдущим дням кампании
 // или опустился ниже порога окупаемости. Если отчёт таргетологов добавлен за последние 7 дней — сигнал «отложен».
+export const isOwnDirect = c => c?.src==='direct'||c?.channel==='own'||/^direct_\d+$/.test(String(c?.id||''));
 export function targetAlert(c, ctx, notes = []) {
+  // Revenue changes are not a diagnosis of a self-managed ad campaign. Direct has its own API diagnostics.
+  if(isOwnDirect(c))return null;
   const m = campaignMetrics(c, ctx);
   if (m.status !== 'active' || m.days < 10) return null;
   const end = m.to;
@@ -904,13 +907,13 @@ export function campaignProgress(c, m, today) {
   const elapsed = c.start && c.start <= today ? countDays(c.start, elapsedEnd) : 0;
   const budget = Number(c.budget) || null;
   // есть отчёты о расходе за все дни — берём факт, иначе бюджет поровну по дням
-  const spentToDate = m.spendSource === 'reports' ? m.spendTotal : budget && total ? r2(budget / total * elapsed) : (m.spendTotal ?? null);
+  const spentToDate = m.spendSource === 'reports' || c.src==='direct' ? (m.spendTotal??null) : budget && total ? r2(budget / total * elapsed) : (m.spendTotal ?? null);
   const returned = m.uplift == null ? null : r2(m.uplift * m.days); // доход сверх базы, приписанный кампании
   return {
     day: elapsed, total, daysLeft: total ? Math.max(0, total - elapsed) : null,
     budget, spentToDate, left: budget && spentToDate != null ? r2(budget - spentToDate) : null,
     spentShare: budget && spentToDate != null ? spentToDate / budget : null,
-    returned, returnShare: returned != null && m.spendTotal ? returned / m.spendTotal : null,
+    returned, returnShare: m.spendSource!=='incomplete' && returned != null && m.spendTotal ? returned / m.spendTotal : null,
   };
 }
 

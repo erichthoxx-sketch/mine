@@ -1,7 +1,7 @@
 // Окупаемость рекламы из «Доходов» для всех трёх приложений: вывод «продлевать или нет»,
 // ссылка Литнета с меткой, которая принадлежит кампании, и когда пора попросить у таргетолога отчёт о расходе.
 // Чистые функции: расчёт дохода — тот же campaignMetrics, что в «Доходах», здесь только сведение и выводы.
-import { campaignMetrics, campaignProgress, outageSet, lastSaleDate, addDays, countDays } from './calc.js';
+import { isOwnDirect, campaignMetrics, campaignProgress, outageSet, lastSaleDate, addDays, countDays } from './calc.js';
 import { financialLedger } from './sales-integrity.js';
 import { promoChannel, linkCode } from '../writer/js/promolinks.js';
 
@@ -49,6 +49,7 @@ export const MIN_DAYS = 7;
 export function campaignVerdict(m, p) {
   if (!m || m.status === 'planned') return { kind: 'wait', text: 'ещё не началась или нет выгрузки за эти дни' };
   const est = m.spendSource !== 'reports';
+  if(m.spendSource==='incomplete')return {kind:'wait',est:true,text:'расход из Яндекса ещё не полностью загружен',todo:'обновите Директ; вывод об окупаемости пока недоступен'};
   if (m.days < MIN_DAYS) return { kind: 'wait', est, text: `идёт ${m.days} дн. — выводы после ${MIN_DAYS}-го дня` };
   if (m.baseline == null) return { kind: 'wait', est, text: 'не с чем сравнить: нет дней без рекламы до старта' };
   const share = p?.returnShare;
@@ -75,6 +76,7 @@ export function adBoard(data = {}, settings = {}, today, { days = 30 } = {}) {
 
 // Пора попросить отчёт: кампания идёт 7+ дней, а последние 7 дней не закрыты отчётом о расходе
 export function reportDue(c, reports = [], today) {
+  if (isOwnDirect(c))return false;
   if (c.oneOff || !c.start || c.start > addDays(today, -7)) return false;
   const lastDay = c.end && c.end < today ? c.end : addDays(today, -1);
   if (lastDay < c.start) return false;
@@ -164,7 +166,7 @@ export function channelVerdict(rows = []) {
 // Кто ведёт кампанию «Доходов»: выбранный в настройках кампании (partnerId) или таргетолог, чьё имя стоит в названии кампании.
 // Свой Директ (src: 'direct') — отдельной строкой для сравнения.
 export function partnerOf(c, partners = []) {
-  if (c.src === 'direct') return null;
+  if (isOwnDirect(c)) return null;
   if (c.partnerId) return partners.find((p) => p.id === c.partnerId) || null;
   const name = String(c.name || '').toLowerCase();
   return partners.find((p) => { const w = String(p.name || '').toLowerCase().split(/\s+/).filter((x) => x.length >= 3)[0]; return w && name.includes(w); }) || null;
@@ -179,7 +181,7 @@ export function partnerBoard(data = {}, settings = {}, today, { days = 90 } = {}
       kind: share == null ? 'wait' : share >= 1.2 ? 'good' : share >= 0.9 ? 'even' : 'bad' };
   };
   const out = partners.map((p) => ({ partner: p, rows: rows.filter((r) => partnerOf(r.c, partners)?.id === p.id) })).map((x) => ({ ...x, ...sum(x.rows) }));
-  const own = sum(rows.filter((r) => r.c.src === 'direct')), free = rows.filter((r) => r.c.src !== 'direct' && !partnerOf(r.c, partners));
+  const own = sum(rows.filter((r) => isOwnDirect(r.c))), free = rows.filter((r) => !isOwnDirect(r.c) && !partnerOf(r.c, partners));
   const f2 = (v) => v.toFixed(2).replace('.', ',');
   for (const x of out) {
     x.text = !x.n ? `за ${days} дней кампаний нет — выберите таргетолога в настройках его кампании («Кто ведёт»)` : x.share == null ? 'идёт слишком мало или нет дней без рекламы для сравнения — выводы позже'

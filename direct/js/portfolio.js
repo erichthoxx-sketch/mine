@@ -54,6 +54,7 @@ export function weeklyPortfolioSummary({ week, today, plan = {}, stats = {}, cam
 function summarizePeriod({ month, week, from, end, today, plan, stats, campaigns, metrika, skip, now }) {
   const p = normalizePortfolio(plan), to = today < end ? today : end;
   const future = from > to;
+  const autoWeek=!!week&&week===weekStart(today);
   const evidence = spendEvidence(stats, from, to, { now, today });
   // Считаем все расходы API, включая архивные кампании и записи без текущего названия.
   const by = new Map(), known = new Map(campaigns.map(c => [String(c.id), c]));
@@ -64,22 +65,28 @@ function summarizePeriod({ month, week, from, end, today, plan, stats, campaigns
   }
   const ids = new Set([...by.keys(), ...Object.keys(p.allocations), ...campaigns.filter(c => c.state !== 'ARCHIVED').map(c => String(c.id))]);
   const rows = [...ids].map(id => {
-    const camp = known.get(id), x = by.get(id) || { cost: 0, clicks: 0 }, cap = p.allocations[id] ?? null;
+    const camp = known.get(id), x = by.get(id) || { cost: 0, clicks: 0 }, manualCap=p.allocations[id]??null;
+    const directWeeklyLimit=camp?.budget?.kind==='week'&&Number.isFinite(camp.budget.amount)&&camp.budget.amount>0?money(camp.budget.amount*VAT):null;
+    const autoEligible=autoWeek&&!!camp&&!['ARCHIVED','ENDED','CONVERTED'].includes(camp.state);
+    const cap=manualCap??(autoEligible?directWeeklyLimit:null);
     const g = camp ? goalsOf(metrika, camp) : { buy: [], lib: null };
     const count = goal => !future && camp && campaignGoalEvidence(stats, camp, metrika, goal, from, to, today, { skip, now })
       ? convTotal(stats.conv || [], from, to, camp.id, [goal]) : null;
     const cost = money(x.cost), buy = count(g.buy[0]), lib = count(g.lib);
     const status = cap != null && cost >= cap && (cost > 0 || !future) ? 'limit' :
       !future && !evidence.ready ? 'unknown' : cap == null ? 'unplanned' : 'within';
-    return { id, name: camp?.name || 'Кампания №' + id, state: camp?.state || '', goal: (metrika.goals || []).find(g => String(g.id) === String(camp?.goal))?.name || '', cost, clicks: x.clicks, cap, status,
-      buy, lib, directWeeklyLimit: camp?.budget?.kind === 'week' && Number.isFinite(camp.budget.amount) && camp.budget.amount > 0 ? money(camp.budget.amount * VAT) : null, cpaBuy: evidence.ready && buy > 0 ? money(cost / buy) : null, remaining: evidence.ready && cap != null ? money(cap - cost) : null };
+    return { id, name: camp?.name || 'Кампания №' + id, state: camp?.state || '', goal: (metrika.goals || []).find(g => String(g.id) === String(camp?.goal))?.name || '', cost, clicks: x.clicks, cap, manualCap, autoEligible, capSource:manualCap!=null?'manual':cap!=null?'direct':null, status,
+      buy, lib, directWeeklyLimit, cpaBuy: evidence.ready && buy > 0 ? money(cost / buy) : null, remaining: evidence.ready && cap != null ? money(cap - cost) : null };
   }).sort((a,b) => b.cost-a.cost || a.name.localeCompare(b.name));
   const spent = money(rows.reduce((a,r) => a+r.cost,0));
-  const allocated = money(Object.values(p.allocations).reduce((a,n)=>a+n,0));
+  const relevant=rows.filter(r=>r.autoEligible||r.cost>0||r.manualCap!=null);
+  const autoTotal=autoWeek&&relevant.length>0&&relevant.every(r=>r.cap!=null)?money(relevant.reduce((s,r)=>s+r.cap,0)):null;
+  const own=p.own??autoTotal;
+  const allocated = money(rows.reduce((a,r)=>a+(r.cap??0),0));
   // Уже потраченные деньги нельзя выдать за свободный резерв, даже если лимит кампании не задан.
   const encumbered = money(rows.reduce((a,r)=>a+Math.max(r.cost,r.cap ?? 0),0));
-  return { ...(week ? { week } : { month }), from, to, end, future, ...p, evidence, rows, spent, allocated, encumbered,
-    remaining: evidence.ready && p.own != null ? money(p.own-spent) : null,
+  return { ...(week ? { week } : { month }), from, to, end, future, ...p, own, manualOwn:p.own, autoWeek, ownSource:p.own!=null?'manual':autoTotal!=null?'direct':null, evidence, rows, spent, allocated, encumbered,
+    remaining: evidence.ready && own != null ? money(own-spent) : null,
     reserve: evidence.ready && p.own != null ? money(p.own-encumbered) : null,
     overallocated: p.own != null && allocated > p.own,
     resource: p.own != null && p.external != null ? money(p.own+p.external) : null };
