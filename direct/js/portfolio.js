@@ -85,7 +85,7 @@ function summarizePeriod({ month, week, from, end, today, plan, stats, campaigns
   const allocated = money(rows.reduce((a,r)=>a+(r.cap??0),0));
   // Уже потраченные деньги нельзя выдать за свободный резерв, даже если лимит кампании не задан.
   const encumbered = money(rows.reduce((a,r)=>a+Math.max(r.cost,r.cap ?? 0),0));
-  return { ...(week ? { week } : { month }), from, to, end, future, ...p, own, manualOwn:p.own, autoWeek, ownSource:p.own!=null?'manual':autoTotal!=null?'direct':null, evidence, rows, spent, allocated, encumbered,
+  return { ...(week ? { week } : { month }), from, to, end, future, ...p, own, manualOwn:p.own, autoWeek, ownSource:p.own!=null?'manual':autoTotal!=null?(relevant.some(r=>r.capSource==='manual')?'mixed':'direct'):null, evidence, rows, spent, allocated, encumbered,
     remaining: evidence.ready && own != null ? money(own-spent) : null,
     reserve: evidence.ready && p.own != null ? money(p.own-encumbered) : null,
     overallocated: p.own != null && allocated > p.own,
