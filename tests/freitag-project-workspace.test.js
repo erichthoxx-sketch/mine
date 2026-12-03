@@ -106,3 +106,22 @@ test("Paid chats use MCP on send without Google Drive OAuth popups or hidden pro
   assert.match(worker,/if\(input\.sourceRevision && !separateGateway\)/);
   assert.match(worker,/mcpToolsCompletion/);
 });
+
+test("writing context excludes archived prompts and approved chat excerpts without deleting explicit author memory",()=>{
+ const project={id:"book",storyMap:"Марта ищет ключ.",memoryNotes:[{title:"Канон",text:"Ключ лежит у Инги."}]};
+ const old={role:"assistant",at:"old",content:"Ключ: прежний ошибочный вариант."};
+ const chats=[{id:"old",projectId:"book",title:"Старая редактура",messages:[{role:"user",content:"Ключ: старый промпт с лишними деталями."},old]}];
+ const feedback=[{id:"ok",projectId:"book",chatId:"old",messageAt:"old",kind:"good",answer:old.content}];
+ const docs=[{projectId:"book",name:"Авторская справка",text:"Ключ сделан из латуни.",priority:true}];
+ const options={project,chats,feedback,docs,current:"new",task:"Перепиши сцену про ключ",terms:["ключ"],budget:4000};
+ const used=[];
+ const clean=projectMemoryContext({...options,includeChatArchive:false,onUse:x=>used.push(x)});
+ assert.match(clean,/Ключ лежит у Инги/);assert.match(clean,/Ключ сделан из латуни/);
+ assert.doesNotMatch(clean,/Старая редактура|старый промпт|прежний ошибочный/);assert.ok(used.every(x=>!x.archiveChat));
+ assert.match(projectMemoryContext(options),/Старая редактура/);
+ assert.equal(chats[0].messages[1].content,old.content);
+});
+test("paid and local literary modes share the clean archive policy",async()=>{
+ const app=await read("../ai/app.js");assert.match(app,/includeChatArchive:!\['draft','edit'\]\.includes\(c\.mode\)/);
+ const receipt=await read("../ai/author-workflow.js");assert.match(receipt,/receipt\.chatArchiveExcluded/);
+});

@@ -41,7 +41,8 @@ export function contextLines(receipt) {
   const memory=[...(receipt.storyMap?["сюжетная карта"]:[]),...receipt.decisions,...(receipt.style?["предпочтения по стилю"]:[])];
   if(memory.length) parts.push("Память · "+memory.join(", "));
   if(receipt.history) parts.push("Предыдущие реплики этого чата · "+receipt.history);
-  if(receipt.chats.length) parts.push("Из архива чатов · "+[...new Set(receipt.chats)].join(", "));
+  if(receipt.chatArchiveExcluded) parts.push("Архив чатов не подключён · только текущий чат и явная память автора");
+  else if(receipt.chats.length) parts.push("Из архива чатов · "+[...new Set(receipt.chats)].join(", "));
   if(receipt.bookOnly)parts.push("Для этого фонового задания сохранились сведения о рукописи. Подбор локальной памяти доступен на устройстве отправки.");
   return parts;
 }

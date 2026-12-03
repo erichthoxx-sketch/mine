@@ -60,7 +60,7 @@ function bestExcerpt(text, terms, size, title = "") {
   return best;
 }
 
-export function projectMemoryContext({project, chats = [], docs = [], feedback = [], current, recent = [], task, terms = [], budget, onUse}) {
+export function projectMemoryContext({project, chats = [], docs = [], feedback = [], current, recent = [], task, terms = [], budget, onUse, includeChatArchive = true}) {
   if (!project?.id || budget < 150) return "";
   const included = new Set([textOf(task), ...recent.map(m => textOf(m.content))]);
   const sections = [];
@@ -130,7 +130,8 @@ export function projectMemoryContext({project, chats = [], docs = [], feedback =
     sources.push({title:"Материал «" + name + "»", source:textOf(doc.text), group:doc, material:name,
       priority:named ? 2 : materialMode(doc) === "priority" ? 1 : 0});
   }
-  for (const chat of chats) {
+  // Writing tasks use the current prompt and explicit author memory, not retrieved old drafts.
+  for (const chat of includeChatArchive ? chats : []) {
     if (chat.projectId !== project.id) continue;
     for (const message of chat.messages || []) {
       let source = textOf(message.content);
