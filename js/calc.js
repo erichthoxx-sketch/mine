@@ -853,7 +853,8 @@ export function rocketRows(keys, finOf, monthsMap, today) {
 
 // Сигнал «таргет ухудшился»: по книге кампании за последние 7 дней доход упал на 25 %+ к предыдущим дням кампании
 // или опустился ниже порога окупаемости. Если отчёт таргетологов добавлен за последние 7 дней — сигнал «отложен».
-export const isOwnDirect = c => c?.src==='direct'||c?.channel==='own'||/^direct_\d+$/.test(String(c?.id||''));
+// channel=own identifies who pays, not who manages the ads (contractors can use it too).
+export const isOwnDirect = c => c?.src==='direct'||/^direct_\d+$/.test(String(c?.id||''));
 export function targetAlert(c, ctx, notes = []) {
   // Revenue changes are not a diagnosis of a self-managed ad campaign. Direct has its own API diagnostics.
   if(isOwnDirect(c))return null;
