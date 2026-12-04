@@ -1731,7 +1731,7 @@ document.addEventListener("click",async(e)=>{
   if(a==="expense-unit"){expenseFilters.unit=id;renderExpenses();return;}
   if(a==="refresh-expenses"||a==="expense-receipt"){await refreshExpenses(a==="expense-receipt"?id:undefined);return;}
   if(a==="theme"){state.theme=state.theme==="auto"?"light":state.theme==="light"?"dark":"auto";save();render();}
-  if(a==="new-chat"){state.activeChatId=null;pendingMode=null;await save();tab="chat";render();$("#f-message-input")?.focus();}
+  if(a==="new-chat"){state.activeChatId=null;pendingMode=null;tab="chat";render();$("#f-message-input")?.focus();await save();return;}
   if(a==="select-chat"){state.activeChatId=id;state.activeProjectId=chat(id)?.projectId||null;pendingMode=null;await save();tab="chat";render();}
   if(a==="add-project")await editProject(null);
   if(a==="edit-project")await editProject(id);
@@ -2070,7 +2070,7 @@ document.addEventListener("change",async(e)=>{
     const input=$("#f-message-input");
     if(input){if(!state.drafts)state.drafts={};state.drafts[draftKey()]=input.value;}
     connectOk=false;connectText="Модель выбрана · "+activeProviderLabel();
-    await save();render();return;
+    render();await save();return;
   }
   if(e.target.id==="f-provider"||e.target.id==="f-bothub-model"||e.target.id==="f-lachuga-model"){
     const provider=$("#f-provider")?.value||"bothub";
@@ -2133,7 +2133,7 @@ document.addEventListener("change",async(e)=>{
     return;
   }
   if(e.target.id==="f-sidebar-project"||e.target.id==="f-chat-project"){
-    state.activeProjectId=e.target.value||null;state.activeChatId=null;pendingMode=null;await save();render();return;
+    state.activeProjectId=e.target.value||null;state.activeChatId=null;pendingMode=null;render();await save();return;
   }
   if(e.target.id==="f-upload"){
     const files=Array.from(e.target.files||[]);e.target.value="";
