@@ -159,6 +159,15 @@ try {
         if(window.reasonOnlyDeepSeek && body.provider==="lachuga"){
           return Promise.resolve(new Response('data: {"choices":[{"delta":{"reasoning_content":"fixture"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":217,"completion_tokens":1970}}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}}));
         }
+        if(window.successDeepSeek && body.provider==="lachuga"){
+          const frames=[
+            {choices:[{delta:{reasoning_content:"fixture reasoning"},finish_reason:null}]},
+            {choices:[{delta:{content:"Привет! Всё хорошо."},finish_reason:null}]},
+            {choices:[{delta:{},finish_reason:"stop"}]},
+            {usage:{prompt_tokens:217,completion_tokens:1970}}
+          ];
+          return Promise.resolve(new Response(frames.map(f=>"data: "+JSON.stringify(f)+"\n\n").join("")+"data: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream"}}));
+        }
         const bytes=new TextEncoder();
         return Promise.resolve(new Response(new ReadableStream({start(controller){
           const data=value=>controller.enqueue(bytes.encode("data: "+JSON.stringify(value)+"\r\n\r\n"));
@@ -596,6 +605,16 @@ try {
     await approve();
     await page.getByText("Ошибка (DeepSeek V4.1 Flash Abliterated · Lachuga): Модель не вернула видимый текст. Получены фрагменты рассуждений. Достигнут лимит генерации. Проверь расходы перед повтором.",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+2);
+    await page.evaluate(()=>{window.reasonOnlyDeepSeek=false;window.successDeepSeek=true;});
+    await page.locator("#f-message-input").fill("Давай поговорим.");
+    await page.locator('#f-chat-form button[type="submit"]').click();
+    await approve();
+    await page.getByText("Привет! Всё хорошо.",{exact:true}).waitFor();
+    assert.equal(await page.getByText("fixture reasoning",{exact:true}).count(),0);
+    assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+3);
+    await nav("expenses");
+    await page.getByRole("button",{name:"Сверить списания",exact:true}).click();
+    await page.getByRole("heading",{name:"Пакет Лачуги",exact:true}).waitFor();
     assert.deepEqual(errors,[]);
     await page.close();
     console.log("Проверено получение и сохранение главы при ширине "+width+" px");
