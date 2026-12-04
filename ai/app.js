@@ -1517,6 +1517,10 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         }
       if(Number.isFinite(obj?.usage?.prompt_tokens)||Number.isFinite(obj?.usage?.completion_tokens))
         assistant.apiUsage=Object.fromEntries(["prompt_tokens","completion_tokens"].filter(k=>Number.isFinite(obj.usage[k])).map(k=>[k,obj.usage[k]]));
+        // Some compatible gateways send the final token counters without a choices array.
+        // Accept this metadata only; it is not evidence that the answer finished.
+        if(provider==="lachuga" && obj && !Array.isArray(obj.choices) &&
+          (Number.isFinite(obj.usage?.prompt_tokens)||Number.isFinite(obj.usage?.completion_tokens)))return;
         if(!obj || !Array.isArray(obj.choices))throw Error("Провайдер вернул неизвестный формат потока.");
         const reason=obj.choices?.[0]?.finish_reason;
         if(reason){finishReason=String(reason);streamFinished=true;}
