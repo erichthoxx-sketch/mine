@@ -1513,6 +1513,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         }
       if(Number.isFinite(obj?.usage?.prompt_tokens)||Number.isFinite(obj?.usage?.completion_tokens))
         assistant.apiUsage=Object.fromEntries(["prompt_tokens","completion_tokens"].filter(k=>Number.isFinite(obj.usage[k])).map(k=>[k,obj.usage[k]]));
+        if(obj && !Array.isArray(obj.choices) && obj.usage && typeof obj.usage==="object")return;
         if(!obj || !Array.isArray(obj.choices))throw Error("Провайдер вернул неизвестный формат потока.");
         const reason=obj.choices?.[0]?.finish_reason;
         if(reason){finishReason=String(reason);streamFinished=true;}
@@ -1559,11 +1560,12 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     currentController.abort();
     assistant.noText=!assistant.content;
     assistant.incomplete=true;
-    const prefix=e.name==="AbortError"?"Ответ остановлен.":(isPaidProvider?"Ошибка Claude: ":"Ошибка Ollama: ")+e.message;
+    const failedModel=isPaidProvider?(provider==="lachuga"?(LACHUGA_LABELS[selectedModel]||selectedModel)+" · Lachuga":assistant.provider+" · "+providerNames[provider]):"Ollama";
+    const prefix=e.name==="AbortError"?"Ответ остановлен.":"Ошибка ("+failedModel+"): "+e.message;
     if(assistant.content)assistant.interruption=prefix;
     else assistant.content=prefix;
     target.textContent=assistant.content;target.classList.remove("pending");
-    connectOk=false;connectText=isPaidProvider?"Ошибка Claude":"Нет соединения";
+    connectOk=false;connectText=e.name==="AbortError"?"Ответ остановлен":isPaidProvider?"Ошибка · "+failedModel:"Нет соединения";
   }finally{
     clearTimeout(checkpointTimer);delete assistant.receiving;
     rememberExpense(assistant,c);
