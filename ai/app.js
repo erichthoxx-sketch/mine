@@ -407,7 +407,7 @@ function renderChat(){
     :'<div class="f-mobile-history-panel"><p>Диалогов пока нет.</p></div>';
   const bookOptions='<option value="">Без книги</option>'+state.projects.map(x=>
     '<option value="'+esc(x.id)+'" '+(x.id===(p?.id||"")?"selected":"")+'>'+esc(x.name)+'</option>').join("");
-  const source=p?.masterBookId?"Мастерская":p?"Локальный проект":"Обычный чат";
+  const source=p?.masterBookId?"Мастерская":p?"Локальный проект":"Личный чат";
   $("#panel").innerHTML=
     '<section class="f-chat" aria-label="Литературный чат">'+
     '<div class="f-chat-meta"><div class="f-chat-identity">'+
@@ -429,7 +429,7 @@ function renderChat(){
     '<div class="f-chat-body" id="f-messages" data-key="'+esc(draftKey())+'" role="log" aria-live="polite" aria-relevant="additions">'+
       (body||'<div class="f-chat-welcome"><span class="f-welcome-mark" aria-hidden="true"><img src="../workshop/bear.svg" alt="" width="55" height="55"></span>'+
         (p?'<h2>'+esc(p.name)+'</h2><p>Вставь задание на главу или фрагмент для правки.</p>':
-           '<h2>Новый диалог</h2><p>Для работы над главой выбери книгу вверху.</p>')+'</div>')+
+           '<h2>Личный чат</h2><p>Общайся на любые темы. Рукописи и инструкции книг не подключаются.</p>')+'</div>')+
     '</div>'+
     (p?'<aside class="f-chat-context" aria-label="Контекст книги">'+
       '<h2>Контекст книги</h2><p class="f-context-book">'+esc(p.name)+'</p>'+
@@ -623,7 +623,22 @@ function memoryForProject(p,c,task,recent,budget,docs=state.docs,onUse){
   return projectMemoryContext({project:p,chats:state.chats,docs,feedback:state.feedback,
     current:c.id,recent,task,terms,budget,onUse,includeChatArchive:!['draft','edit'].includes(c.mode)});
 }
+// Personal chats never inherit manuscript instructions or retrieve private sources.
+function personalMessages(c,manifest){
+  const messages=c.messages.filter(m=>["user","assistant"].includes(m.role)&&typeof m.content==="string"&&usableReply(m,c.id,[]));
+  const latest=messages.at(-1);
+  if(!latest)return [];
+  let remaining=180000-latest.content.length;
+  const history=[];
+  for(const m of messages.slice(0,-1).slice(-12).reverse()){
+    if(m.content.length>130000||m.content.length>remaining)break;
+    history.unshift({role:m.role,content:m.content});remaining-=m.content.length;
+  }
+  if(manifest){manifest.history=history.length;manifest.chatArchiveExcluded=true;}
+  return [...history,{role:latest.role,content:latest.content}];
+}
 function modelproxyMessages(c, manifest){
+  if(!c.projectId)return personalMessages(c,manifest);
   // Claude Projects-style workflow: one editable instruction, an unchanged
   // full user request in every chapter chat and no injected style templates.
   const p=project(c.projectId);
@@ -682,6 +697,7 @@ function modelproxyMessages(c, manifest){
     ...history,{role:"user",content:latest}];
 }
 function buildMessages(c){
+  if(!c.projectId)return personalMessages(c);
   const p=project(c.projectId),s=state.settings;
   const mode=WRITING_MODES[c.mode]||WRITING_MODES.dialog;
   const ctx=Number(s.context)||4096;
@@ -1341,15 +1357,16 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
   }
   const previousDraft=draftKey();
   const msg=text, current=chat()||{projectId:state.activeProjectId,mode:pendingMode,messages:[]};
-  const continuation=isPaidProvider?chapterContinuation(current.messages,msg):null;
+  const personal=!current.projectId;
+  const continuation=isPaidProvider&&!personal?chapterContinuation(current.messages,msg):null;
   if(continuation&&background)return notice("Продолжение главы запускается обычной отправкой с подтверждением цены.");
   if(continuation?.receipt?.updatedAt&&project(current.projectId)?.masterBookId)sourceRevision=continuation.receipt.updatedAt;
   const lightweight=isSimpleGreeting(msg) || (!current.messages.length && isAcknowledgement(msg));
-  const requestMode=continuation?"draft":lightweight?"dialog":(current.mode||(current.projectId?"draft":"dialog"));
+  const requestMode=personal?"dialog":continuation?"draft":lightweight?"dialog":(current.mode||(current.projectId?"draft":"dialog"));
   const bookId=lightweight?null:(project(current.projectId)?.masterBookId||null);
   const previous=current.messages.findLast(m=>m.role==="user")?.content||"";
   const sourceTask={task:msg.slice(0,6000),previous:previous.slice(0,450),mode:requestMode,bookId};
-  const plan=continuation?{kinds:[],draft:true,question:msg}:sourcePlan(sourceTask);
+  const plan=personal?{kinds:[],draft:false,question:msg}:continuation?{kinds:[],draft:true,question:msg}:sourcePlan(sourceTask);
   const effectiveMode=requestMode==="draft" && !plan.draft ? "dialog" : requestMode;
   const fullBook=Boolean(bookId && effectiveMode==="draft" && (continuation?.receipt?.scope?continuation.receipt.scope==="full":usesFullManuscript(project(current.projectId),provider)));
   const compactBotHub=provider==="bothub" && bookId && effectiveMode==="draft" && !fullBook;
@@ -1380,7 +1397,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
   if(background&&effectiveMode!=="draft")return notice("Выбери режим «Написать сцену».");
   if((background||previewOnly)&&!isPaidProvider)return;
   const userMessage={role:"user",content:msg,at:stamp(),...(continuation?{chapterRoot:continuation.rootIndex}: {})};
-  const projectDocs=state.docs.filter(d=>d.projectId===current.projectId);
+  const projectDocs=personal?[]:state.docs.filter(d=>d.projectId===current.projectId);
   const manifest={projectName:project(current.projectId)?.name||"",mode:WRITING_MODES[effectiveMode]?.name||"Диалог",
     taskChars:continuation?continuation.request.length:msg.length,history:0,rules:[],sources:[],materials:[],decisions:[],chats:[],
     available:projectDocs.filter(d=>materialMode(d)!=="archive").length,archived:projectDocs.filter(d=>materialMode(d)==="archive").length};
@@ -1442,6 +1459,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
   clearTimeout(draftSaveTimer);
   const c=ensureChat();
   if(c.projectId && !c.mode) c.mode="draft";
+  if(!c.projectId)c.mode="dialog";
   if(state.drafts){
     delete state.drafts[previousDraft];
     delete state.drafts[draftKey()];
