@@ -437,7 +437,9 @@ test("health reports API configurations separately, without paid requests",async
   const data=await res.json();
   assert.equal(data.configured,false);
   assert.equal(data.bothubConfigured,true);
-  assert.deepEqual(data.availableProviders,{modelproxy:false,bothub:true,apimira:false});
+  assert.deepEqual(data.availableProviders,{modelproxy:false,bothub:true,apimira:false,lachuga:false});
+  const configured=await gateway.fetch(new Request(url("health"),{headers:{Origin:ORIGIN}}),{...env,LACHUGA_API_KEY:"test",LACHUGA_ORDER_ID:"test-order"});
+  assert.equal((await configured.json()).availableProviders.lachuga,true);
 });
 
 test("browser and Pages bridge preserve authenticated provider routing and optional refresh",async()=>{
@@ -502,7 +504,7 @@ test("book project uses the exact large master instruction and verbatim long cha
   assert.match(app,/outputTokenLimit:effectiveMode==="draft"/);
   assert.match(worker,/CHAPTER_LIMITS\.includes\(requestedDraftLimit\)/);
   assert.match(worker,/maxTokens=greeting\?128:isDraft\?requestedDraftLimit/);
-  assert.match(worker,/if\(!input.freitagContext && useMcp && !isDraft && !separateGateway && !estimateOnly\)/);
+  assert.match(worker,/if\(providerId!=="lachuga" && !input.freitagContext && useMcp && !isDraft && !separateGateway && !estimateOnly\)/);
 });
 
 
