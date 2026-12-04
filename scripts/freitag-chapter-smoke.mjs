@@ -579,12 +579,14 @@ try {
     await page.locator('[data-action="new-chat"]:visible').first().click();
     await page.locator("#f-quick-model").selectOption("lachuga:deepseek-v4.1-flash-1017-abliterated");
     await page.waitForFunction(()=>document.querySelector("#connection-label")?.textContent.includes("DeepSeek V4.1 Flash Abliterated"));
-    await page.waitForTimeout(150);
     await page.evaluate(()=>{window.failDeepSeek=true;});
     await page.locator("#f-message-input").fill("Привет!");
     const beforeFailure=await page.evaluate(()=>window.submitted.length);
     await page.locator('#f-chat-form button[type="submit"]').click();
-    await approve();
+    try { await approve(); } catch(error) {
+      console.error("Lachuga confirmation:",await page.locator("#f-flash").textContent().catch(()=>""),await page.evaluate(()=>({quotes:window.quoted.slice(-2).map(q=>({provider:q.provider,model:q.model,mode:q.mode})),dialog:document.querySelector("dialog[open]")?.textContent})));
+      throw error;
+    }
     await page.getByText("Ошибка (DeepSeek V4.1 Flash Abliterated · Lachuga): Lachuga · генерация: HTTP 503.",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+1);
     assert.equal(await page.evaluate(()=>window.submitted.at(-1).model),"deepseek-v4.1-flash-1017-abliterated");
