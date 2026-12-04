@@ -566,6 +566,7 @@ try {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       if(screenshots)await page.screenshot({path:screenshots+"/expenses-"+width+".png",fullPage:true});
     }
+    for(const dialog of await page.locator("dialog[open]").all())await dialog.evaluate(d=>d.close());
     await chooseProvider("lachuga");
     await page.locator("#f-chat-project").selectOption("");
     await page.locator("#f-quick-model").selectOption("lachuga:deepseek-v4.1-flash-1017-abliterated");
