@@ -6,7 +6,7 @@ import { collectSources } from "./freitag-sources.js";
 import { readBookTool } from "./books-mcp-worker.js";
 import { findStoryPassages, storyMap } from "./freitag-story-map.js";
 import { chapterJobsClass } from "./freitag-chapter-jobs.js";
-import { LACHUGA_PROVIDER, isLachugaModel, readLachugaModels, readLachugaAccount } from "./freitag-lachuga.js";
+import { LACHUGA_PROVIDER, LACHUGA_ENDPOINTS, isLachugaModel, isLachugaClaude, lachugaClaudeBody, lachugaErrorHint, readLachugaModels, readLachugaAccount } from "./freitag-lachuga.js";
 
 const PROJECT = "dohody-6d6dd";
 const MODEL = "claude-opus-5-5";
@@ -65,7 +65,7 @@ const providerCodes = new Set([
   "invalid_api_key", "account_suspended", "key_schedule_blocked", "insufficient_balance",
   "rate_limited", "spend_limit_exceeded", "model_not_found", "invalid_request",
   "context_length_exceeded", "unsupported_parameter", "upstream_invalid_request",
-  "provider_not_configured", "upstream_error", "upstream_timeout", "request_timeout",
+  "provider_not_configured", "upstream_error", "upstream_timeout", "request_timeout", "invalid_request_error", "authentication_error", "overloaded_error", "rate_limit_error",
   "budget_exceeded", "model_not_allowed", "no_available_provider"
 ]);
 async function providerFailure(req, response, stage) {
@@ -74,7 +74,7 @@ async function providerFailure(req, response, stage) {
   if (response.headers.get("Content-Type")?.includes("json")) {
     try { payload = await response.json(); } catch {}
   }
-  const code = payload?.error?.code;
+  const code = payload?.error?.code || payload?.error?.type;
   const safeCode = typeof code === "string" && providerCodes.has(code.toLowerCase()) ? code : null;
   const trace = [response.headers.get("x-request-id"), response.headers.get("cf-ray"),
     payload?.error?.trace_id, payload?.trace_id].find(value => typeof value === "string" &&
@@ -85,7 +85,7 @@ async function providerFailure(req, response, stage) {
   const requestId=response.headers.get("x-request-id") || response.headers.get("request-id");
   return json(req, status >= 400 && status < 500 ? status : 502, {
     upstreamStatus:status, ...(validRequestId(requestId)?{requestId}:{}), ...(safeCode ? {code:safeCode} : {}), ...(trace ? {trace_id:trace} : {}),
-    error:[stage + " — HTTP " + status + ".", reason, safeCode, trace && "ID: " + trace].filter(Boolean).join(" ")
+    error:[stage + " — HTTP " + status + ".", reason, safeCode, stage.startsWith("Lachuga")&&lachugaErrorHint(payload), trace && "ID: " + trace].filter(Boolean).join(" ")
   });
 }
 const utf8 = x => new TextEncoder().encode(x);
@@ -1039,7 +1039,8 @@ async function generate(req, env, estimateOnly = false, background = false) {
       greeting?"":(input.bookId||""),maxTokens,greeting?"dialog":input.mode);}
     catch(e){return fail(req,502,"MCP: "+e.message);}
   }
-  const body = bothubChapter ? {
+  const nativeLachuga=providerId==="lachuga" && isLachugaClaude(model);
+  const body = nativeLachuga ? lachugaClaudeBody(model,messages,maxTokens) : bothubChapter ? {
     model, stream:true, max_tokens:maxTokens, thinking:{type:"adaptive"}, output_config:{effort:effort||"low"},
     system:messages.filter(m=>m.role==="system").map(m=>({type:"text",text:m.content})),
     messages:messages.filter(m=>m.role!=="system")
@@ -1079,20 +1080,22 @@ async function generate(req, env, estimateOnly = false, background = false) {
 async function openProviderStream(req,env,{providerId,bothubChapter,body}){
   const provider=PROVIDERS[providerId];
   if(!provider || !env[provider.secret])return fail(req,503,"Ключ выбранного провайдера недоступен.");
+  const nativeLachuga=providerId==="lachuga" && isLachugaClaude(body.model);
+  const anthropic=bothubChapter||nativeLachuga;
   let upstream;
   try {
-    upstream = await fetch(bothubChapter ? BOTHUB_ANTHROPIC + "/messages" : provider.endpoint, {
+    upstream = await fetch(nativeLachuga ? LACHUGA_ENDPOINTS.messages : bothubChapter ? BOTHUB_ANTHROPIC + "/messages" : provider.endpoint, {
       method: "POST",
-      headers: { Authorization:"Bearer "+env[provider.secret],
+      headers: { ...(nativeLachuga?{"x-api-key":env[provider.secret]}:{Authorization:"Bearer "+env[provider.secret]}),
         "Content-Type":"application/json", Accept:"text/event-stream",
-        ...(bothubChapter?{"anthropic-version":"2023-06-01"}:{}) },
+        ...(anthropic?{"anthropic-version":"2023-06-01"}:{}) },
       ...(providerId==="apimira"||providerId==="lachuga"||bothubChapter?{redirect:"manual"}:{}),
       // Глава приходит постепенно и может писаться дольше пяти минут.
       body: JSON.stringify(body), signal:req.signal
     });
   } catch { return fail(req, 502, "Нет связи с " + provider.name + "."); }
-  if (!upstream.ok) return providerFailure(req,upstream,provider.name+(bothubChapter?" · Anthropic Messages":" · генерация"));
-  return chapterStream(req,upstream,provider,bothubChapter);
+  if (!upstream.ok) return providerFailure(req,upstream,provider.name+(anthropic?" · Anthropic Messages":" · генерация"));
+  return chapterStream(req,upstream,provider,anthropic);
 }
 
 export const ChapterJobs = chapterJobsClass((prepared,env,signal)=>
