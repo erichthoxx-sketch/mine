@@ -28,6 +28,14 @@ const WRITING_MODES = {
   canon: {name:"Проверить канон",instruction:"Проверяй факты только по закреплённому канону и приведённым выдержкам. Отвечай с названиями источников. Если подтверждения в предоставленных материалах нет, прямо скажи «в доступном контексте не найдено», не придумывай.",maxTokens:420}
 };
 const LACHUGA_MODELS=Object.freeze(["gpt-6.2-astra","gpt-6-astra","claude-fable-5-2","claude-fable-5-1","claude-fable-5","claude-opus-5-5","deepseek-v4-pro-0813","deepseek-v4.1-flash-1017","deepseek-v4.1-flash-1017-abliterated","deepseek-v4-flash-0731"]);
+const LACHUGA_LABELS=Object.freeze({
+  "gpt-6.2-astra":"GPT-6.2 Astra","gpt-6-astra":"GPT-6 Astra",
+  "claude-fable-5-2":"Claude Fable 5.2","claude-fable-5-1":"Claude Fable 5.1",
+  "claude-fable-5":"Claude Fable 5","claude-opus-5-5":"Claude Opus 5.5",
+  "deepseek-v4-pro-0813":"DeepSeek V4 Pro","deepseek-v4.1-flash-1017":"DeepSeek V4.1 Flash",
+  "deepseek-v4.1-flash-1017-abliterated":"DeepSeek V4.1 Flash Abliterated",
+  "deepseek-v4-flash-0731":"DeepSeek V4 Flash"
+});
 const blank = () => ({projects:[], chats:[], docs:[], feedback:[], expenses:[], drafts:{}, activeProjectId:null, activeChatId:null,
   settings:{provider:"bothub",endpoint:"http://localhost:11434",model:"qwen3:4b-instruct",workerUrl:"",bothubModel:"claude-opus-5.5",lachugaModel:"claude-opus-5-5",sceneOutputTokens:DEFAULT_CHAPTER_LIMIT,
     chapterEffort:DEFAULT_CHAPTER_EFFORT,globalInstruction:"",context:4096}, theme:"auto"});
@@ -218,9 +226,9 @@ function renderSettings(){
     titleLine("Настройки","Все необходимое для работы. Технические параметры — в дополнительных разделах.")+
     '<form id="f-settings" class="f-form">'+
     '<section class="f-settings-card"><div class="f-section-kicker">01 / МОДЕЛЬ</div>'+
-    '<h2>Кто отвечает</h2><p class="f-muted">Выбери модель для новых сообщений. Существующие чаты останутся на месте.</p>'+
-    '<label for="f-provider">Модель</label><select id="f-provider" name="provider" class="f-select">'+
-    [["ollama","Локальная Ollama · Qwen"],["modelproxy","Claude Opus 5.5 · ModelProxy"],["bothub","BotHub · Claude"],["apimira","ApiMira · Claude Opus 5.5"],["lachuga","Lachuga · 10 моделей"]].map(x=>
+    '<h2>Кто отвечает</h2><p class="f-muted">Выбери поставщика API. В чате будут только его модели. Существующие чаты останутся на месте.</p>'+
+    '<label for="f-provider">Провайдер</label><select id="f-provider" name="provider" class="f-select">'+
+    [["ollama","Ollama · локально"],["modelproxy","ModelProxy"],["bothub","BotHub"],["apimira","ApiMira"],["lachuga","Lachuga"]].map(x=>
       '<option value="'+x[0]+'" '+(x[0]===provider?"selected":"")+'>'+x[1]+'</option>').join("")+'</select>'+
     '<div id="f-bothub-model-row" '+(provider==="bothub"?"":'hidden')+'><label for="f-bothub-model">Модель BotHub</label>'+
     '<select id="f-bothub-model" name="bothubModel" class="f-select">'+
@@ -228,7 +236,7 @@ function renderSettings(){
       '<option value="'+x[0]+'" '+(x[0]===s.bothubModel?"selected":"")+'>'+x[1]+'</option>').join("")+'</select></div>'+
     '<div id="f-lachuga-model-row" '+(provider==="lachuga"?"":'hidden')+'><label for="f-lachuga-model">Модель Лачуги</label>'+
     '<select id="f-lachuga-model" name="lachugaModel" class="f-select">'+
-    LACHUGA_MODELS.map(id=>'<option value="'+esc(id)+'" '+(id===activeLachugaModel()?"selected":"")+'>'+esc(id)+'</option>').join("")+'</select></div>'+
+    LACHUGA_MODELS.map(id=>'<option value="'+esc(id)+'" '+(id===activeLachugaModel()?"selected":"")+'>'+esc(LACHUGA_LABELS[id])+'</option>').join("")+'</select></div>'+
     '<div class="f-row f-connection-row"><button type="button" class="f-btn" data-action="test-connection" '+(connectionCheck?.pending?'disabled':'')+'>Проверить соединение</button>'+
     '<span id="f-test-status" class="f-muted" role="status">'+esc(connectionCheck?.text||"Проверка не выполняет платную генерацию.")+'</span></div>'+
     '<div id="f-modelproxy-funds" '+(provider==="modelproxy"?"":"hidden")+'><a class="f-inline-btn" href="https://modelproxy.org/dashboard/topup?lang=ru" target="_blank" rel="noopener noreferrer">Пополнить в ModelProxy ↗</a> <span class="f-muted">USDT в сети Tron (TRC-20)</span></div>'+
@@ -301,18 +309,17 @@ const rub=value=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",
 const usd=value=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"USD",maximumFractionDigits:6}).format(value);
 const activeProviderLabel=()=>state.settings.provider==="modelproxy"?"Claude Opus 5.5 · ModelProxy":
   state.settings.provider==="bothub"?activeClaudeName()+" · BotHub":
-  state.settings.provider==="lachuga"?activeLachugaModel()+" · Lachuga":
+  state.settings.provider==="lachuga"?LACHUGA_LABELS[activeLachugaModel()]+" · Lachuga":
   paidProviders.includes(state.settings.provider)?"Claude Opus 5.5 · "+providerNames[state.settings.provider]:"Локальная Qwen · Ollama";
 const currentModelChoice=()=>state.settings.provider==="bothub"?
   "bothub:"+activeBotHubModel():state.settings.provider==="lachuga"?"lachuga:"+activeLachugaModel():state.settings.provider;
-const modelChoices=()=>[
-  ["bothub:claude-opus-5.5","Opus 5.5 · BotHub"],
-  ["bothub:claude-sonnet-5.5","Sonnet 5.5 · BotHub"],
-  ["apimira","Opus 5.5 · ApiMira"],
-  ...LACHUGA_MODELS.map(id=>["lachuga:"+id,id+" · Lachuga"]),
-  ["modelproxy","Opus 5.5 · ModelProxy"],
-  ["ollama","Qwen · локально"]
-].map(([id,label])=>'<option value="'+id+'" '+(currentModelChoice()===id?"selected":"")+'>'+label+'</option>').join("");
+const providerModelChoices=provider=>{
+  if(provider==="bothub")return [["bothub:claude-opus-5.5","Claude Opus 5.5"],["bothub:claude-sonnet-5.5","Claude Sonnet 5.5"]];
+  if(provider==="lachuga")return LACHUGA_MODELS.map(id=>["lachuga:"+id,LACHUGA_LABELS[id]]);
+  if(provider==="ollama")return [["ollama",state.settings.model||"Qwen"]];
+  return [[provider,"Claude Opus 5.5"]];
+};
+const modelChoices=()=>providerModelChoices(state.settings.provider).map(([id,label])=>'<option value="'+esc(id)+'" '+(currentModelChoice()===id?"selected":"")+'>'+esc(label)+'</option>').join("");
 function chatListLabel(c,list){
   let label='<span>'+esc(c.title)+'</span>';
   if(list.some(other=>other.id!==c.id && other.title===c.title)){
@@ -355,7 +362,7 @@ function renderChat(){
     const content=m.role==="assistant"?renderMarkdown(m.content):esc(text);
     const message='<div class="f-msg-text">'+content+'</div>';
     return '<article class="f-msg '+esc(m.role)+'"><div class="f-speaker">'+
-    (m.role==="user"?"Ты":m.provider==="Claude"?"Claude Opus":m.apiProvider==="lachuga"?esc(m.provider+" · Lachuga"):String(m.provider||"").startsWith("Claude ") ? esc(m.provider) :m.provider==="Внешняя модель"?"Внешняя модель":"Freitag AI")+
+    (m.role==="user"?"Ты":m.provider==="Claude"?"Claude Opus":m.apiProvider==="lachuga"?esc((LACHUGA_LABELS[m.provider]||m.provider)+" · Lachuga"):String(m.provider||"").startsWith("Claude ") ? esc(m.provider) :m.provider==="Внешняя модель"?"Внешняя модель":"Freitag AI")+
     '</div>'+
     (longPrompt?'<details class="f-prompt" data-index="'+i+'" '+(expanded.has(String(i))?"open":"")+'><summary>Задание <span>'+text.length.toLocaleString("ru-RU")+' зн.</span></summary>'+
         message+'</details>':message)+
@@ -430,7 +437,8 @@ function renderChat(){
       '<button type="button" class="f-btn" data-action="project-home" data-id="'+esc(p.id)+'">Открыть проект ↗</button></aside>':"")+
     '<form id="f-chat-form" class="f-compose">'+
       '<div class="f-compose-surface"><div class="f-writing-bar">'+
-      '<label class="f-compact-label" for="f-quick-model">Модель</label>'+
+      '<button type="button" class="f-inline-btn f-provider-shortcut" data-action="open-settings" title="Сменить провайдера" '+(busy||preparingPaid?"disabled":"")+'>'+esc(providerNames[state.settings.provider]||"Ollama")+' ↗</button>'+
+       '<label class="f-visually-hidden" for="f-quick-model">Модель</label>'+
       '<select id="f-quick-model" class="f-select f-quick-model" aria-label="Модель для следующего ответа" '+(busy?"disabled":"")+'>'+modelChoices()+'</select>'+
       (p?'<span id="f-chapter-limit-wrap"><label class="f-compact-label" for="f-chapter-limit">Лимит главы</label>'+
       '<select class="f-select" id="f-chapter-limit" title="Лимит провайдера на текст и рассуждения; перед списанием показывается оценка" '+(busy?"disabled":"")+'>'+chapterOptions+'</select></span>':
@@ -453,7 +461,7 @@ function renderChat(){
         '<option value="auto">'+(state.settings.provider==="bothub"?'Канон и две главы':'По заданию')+'</option><option value="full" '+(usesFullManuscript(p)?'selected':'')+'>'+ (state.settings.provider==="bothub"?'Вся рукопись один раз':'Вся рукопись')+'</option></select></label>':"")+
       (canSearchBook?'<button type="button" data-action="search-book-context" '+(busy?"disabled":"")+'>Найти фразу в книге</button>':"")+
       (paidProviders.includes(state.settings.provider)?'<button type="button" data-action="preview-chapter" '+(busy?"disabled":"")+'>Контекст и цена</button>':"")+
-      (paidProviders.includes(state.settings.provider)&&(c?.mode||pendingMode||(p?"draft":"dialog"))==="draft"?
+      (paidProviders.includes(state.settings.provider)&&state.settings.provider!=="lachuga"&&(c?.mode||pendingMode||(p?"draft":"dialog"))==="draft"?
         '<button type="button" data-action="send-background-chapter" '+(busy?"disabled":"")+'>Написать в фоне</button>':"")+
       '<button type="button" data-action="open-chapter-jobs">Фоновые главы</button>'+
       '<button type="button" data-action="export-context">Скопировать контекст</button>'+
@@ -2036,7 +2044,7 @@ document.addEventListener("change",async(e)=>{
   if(e.target.id==="f-quick-model"){
     const val=String(e.target.value||"");
     const provider=val.startsWith("bothub:")?"bothub":val.startsWith("lachuga:")?"lachuga":val;
-    if(provider!=="ollama"&&!paidProviders.includes(provider))return;
+    if(provider!==state.settings.provider||!providerModelChoices(provider).some(([id])=>id===val))return;
     if(provider==="bothub"){
       const model=val.slice(7);
       if(!["claude-opus-5.5","claude-sonnet-5.5"].includes(model))return;
