@@ -112,6 +112,25 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     if (String(input) === "https://openai.bothub.chat/v1/files/file-answer-test/content")
       return new Response(JSON.stringify({custom_id:"freitag-abcdef",
         response:{status_code:200,body:{choices:[{message:{content:"Готовая глава целиком."},finish_reason:"stop"}],usage:{prompt_tokens:999,completion_tokens:333}}}})+"\n");
+    if(String(input)==="https://lachuga.shop/api/llm/v1/models"){
+      assert.equal(init.headers.Authorization,"Bearer lachuga-test");
+      return Response.json({data:[{id:"claude-opus-5-5"},{id:"deepseek-v4-pro-0813"}]});
+    }
+    if(String(input)==="https://lachuga.shop/api/llm/v1/me"){
+      assert.equal(init.headers.Authorization,"Bearer lachuga-test");
+      assert.equal(init.headers["X-Lachuga-Order"],"order-test");
+      return Response.json({remaining_tokens:100000000,models:["claude-opus-5-5","deepseek-v4-pro-0813"]});
+    }
+    if(String(input)==="https://lachuga.shop/api/llm/v1/chat/completions"){
+      assert.equal(init.headers.Authorization,"Bearer lachuga-test");
+      assert.equal(init.redirect,"manual");
+      const payload=JSON.parse(init.body);
+      assert.equal(payload.model,"deepseek-v4-pro-0813");
+      assert.equal(payload.stream,true);
+      assert.equal(payload.max_tokens,128);
+      assert.deepEqual(payload.messages,[{role:"user",content:"Привет!"}]);
+      return new Response('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}});
+    }
     if (String(input) === "https://apimira.com/v1/models")
       return Response.json({object:"list",data:[{id:"anthropic/claude-opus-5.5",object:"model"}]});
     if (String(input) === "https://apimira.com/v1/account/balance"){
@@ -421,6 +440,30 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     assert.ok(mcpData.tools.includes("get_income_overview"));
     assert.ok(mcpData.tools.includes("get_direct_live"));
     assert.ok(!mcpData.tools.includes("delete_book"));
+    const lachugaEnv={...env,FREITAG_PROVIDER_GATEWAY:"1",LACHUGA_API_KEY:"lachuga-test",LACHUGA_ORDER_ID:"order-test"};
+    const paidLachuga=()=>calls.filter(c=>String(c.input)==="https://lachuga.shop/api/llm/v1/chat/completions").length;
+    const freeCheck=await gateway.fetch(new Request(url("preflight?provider=lachuga&model=deepseek-v4-pro-0813"),{headers}),lachugaEnv);
+    assert.equal(freeCheck.status,200);
+    const account=await freeCheck.json();
+    assert.equal(account.remainingTokens,100000000);
+    assert.equal(account.ok,true);
+    assert.equal(paidLachuga(),0);
+    const payload={provider:"lachuga",model:"deepseek-v4-pro-0813",freitagContext:true,mode:"dialog",messages:[{role:"user",content:"Привет!"}]};
+    const request=(route,body)=>gateway.fetch(new Request(url(route),{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify(body)}),lachugaEnv);
+    assert.equal((await request("chat",payload)).status,409);
+    assert.equal((await request("quote",{...payload,model:"unlisted"})).status,400);
+    const quote=await request("quote",payload);
+    assert.equal(quote.status,200);
+    const estimate=await quote.json();
+    assert.equal(estimate.ready,true);
+    assert.equal(estimate.estimateRub,undefined);
+    assert.equal(paidLachuga(),0);
+    assert.equal((await request("chat",{...payload,contextQuote:estimate.fingerprint,messages:[{role:"user",content:"Изменено"}]})).status,409);
+    assert.equal(paidLachuga(),0);
+    const result=await request("chat",{...payload,contextQuote:estimate.fingerprint});
+    assert.equal(result.status,200);
+    assert.match(await result.text(),/data: \[DONE\]/);
+    assert.equal(paidLachuga(),1);
     const beforeProviderInvalid=calls.length;
     const invalid=await gateway.fetch(new Request(url("chat"),{
       method:"POST",headers:{...headers,"Content-Type":"application/json"},
