@@ -127,7 +127,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
       const payload=JSON.parse(init.body);
       assert.equal(payload.model,"deepseek-v4-pro-0813");
       assert.equal(payload.stream,true);
-      assert.equal(payload.max_tokens,128);
+      assert.equal(payload.max_tokens,8192);
       assert.deepEqual(payload.messages,[{role:"user",content:"Привет!"}]);
       return new Response('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}});
     }
@@ -548,7 +548,7 @@ test("book project uses the exact large master instruction and verbatim long cha
   assert.match(app,/if\(c\.projectId && !c\.mode\) c\.mode="draft"/);
   assert.match(app,/outputTokenLimit:effectiveMode==="draft"/);
   assert.match(worker,/CHAPTER_LIMITS\.includes\(requestedDraftLimit\)/);
-  assert.match(worker,/maxTokens=greeting\?128:isDraft\?requestedDraftLimit/);
+  assert.match(worker,/maxTokens=deepseekDialog\?8192:greeting\?128:isDraft\?requestedDraftLimit/);
   assert.match(worker,/if\(providerId!=="lachuga" && !input.freitagContext && useMcp && !isDraft && !separateGateway && !estimateOnly\)/);
 });
 
@@ -562,7 +562,7 @@ test("ordinary book greetings stay cheap; genuine chapters retain large prompts"
   assert.match(app,/lightweight\|\|business\?questionMessages:modelproxyMessages\(/);
   assert.match(app,/const bookId=lightweight\?null:/);
   assert.match(worker,/if\(input.bookId&&!greeting/);
-  assert.match(worker,/const maxTokens=greeting\?128:/);
+  assert.match(worker,/const maxTokens=deepseekDialog\?8192:greeting\?128:/);
   assert.match(app,/void save\(\)/);
   assert.deepEqual(CHAPTER_LIMITS,[4500,9000,14000,20000,32000]);
 });

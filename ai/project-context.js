@@ -2,7 +2,7 @@
 // Keep the full records in storage and bound only the excerpts sent to a model.
 const normalize = text => text.toLowerCase().replace(/ё/g, "е");
 const textOf = value => typeof value === "string" ? value.trim() : "";
-const failedReply = /^(?:Ошибка (?:Claude|Ollama):|Ответ остановлен\.|Отправка Batch:|Batch не запущен:|Глава (?:отправлена через|обрабатывается через) BotHub Batch|BotHub Batch завершился без главы:)/;
+const failedReply = /^(?:Ошибка (?:Claude|Ollama|\([^\r\n)]{1,160}\)):|Ответ остановлен\.|Отправка Batch:|Batch не запущен:|Глава (?:отправлена через|обрабатывается через) BotHub Batch|BotHub Batch завершился без главы:)/;
 const singleLine = name => textOf(name).replace(/\s+/g, " ").slice(0, 100);
 
 export function materialMode(doc) {
@@ -32,7 +32,7 @@ export function feedbackForContext(feedback = [], projectId) {
 export function usableReply(message, chatId, feedback = []) {
   if (message.role !== "assistant") return message.role === "user";
   if (!textOf(message.content) || message.receiving || message.incomplete || isServiceReply(message) ||
-      /\n\n\[(?:Генерация не завершена:|Ответ остановлен\.|Ошибка (?:Claude|Ollama):)/.test(message.content))
+      /\n\n\[(?:Генерация не завершена:|Ответ остановлен\.|Ошибка (?:Claude|Ollama|\([^\r\n)]{1,160}\)):)/.test(message.content))
     return false;
   return !rejectedReply(message,chatId,feedback);
 }

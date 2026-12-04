@@ -1495,7 +1495,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     const requestId=res.headers.get("X-Freitag-Request-Id");
     if(requestId){assistant.apiRequestId=requestId;if(provider==="apimira")assistant.apimiraRequestId=requestId;}
     if(isPaidProvider){rememberExpense(assistant,c);void save();}
-    const reader=res.body.getReader(),decoder=new TextDecoder();let pending="",streamFinished=false,finishReason="";
+    const reader=res.body.getReader(),decoder=new TextDecoder();let pending="",streamFinished=false,finishReason="",reasoningSeen=false;
     const consume=(line)=>{
       if(!line.trim())return;
       if(isPaidProvider){
@@ -1516,7 +1516,9 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         if(!obj || !Array.isArray(obj.choices))throw Error("Провайдер вернул неизвестный формат потока.");
         const reason=obj.choices?.[0]?.finish_reason;
         if(reason){finishReason=String(reason);streamFinished=true;}
-        const fragment=obj.choices?.[0]?.delta?.content;
+        const delta=obj.choices?.[0]?.delta;
+        if(provider==="lachuga" && (typeof delta?.reasoning_content==="string"&&delta.reasoning_content.length || typeof delta?.reasoning==="string"&&delta.reasoning.length))reasoningSeen=true;
+        const fragment=delta?.content;
         if(typeof fragment==="string")assistant.content+=fragment;
         else if(Array.isArray(fragment))assistant.content+=fragment.map(x=>x.text||"").join("");
       }else{
@@ -1546,7 +1548,10 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     }
     pending+=decoder.decode();
     if(pending.trim())consume(pending.trimEnd());
-    if(!assistant.content)throw Error("Модель не вернула текст. Проверь баланс и лимиты у провайдера.");
+    if(!assistant.content){
+      const detail=finishReason==="length"?"Достигнут лимит генерации.":finishReason==="stop"?"Провайдер завершил поток без видимого ответа.":finishReason?"Причина завершения: "+finishReason+".":"Завершение потока не подтверждено.";
+      throw Error("Модель не вернула видимый текст. "+(reasoningSeen?"Получены фрагменты рассуждений. ":"")+detail+" Проверь расходы перед повтором.");
+    }
     if(isPaidProvider&&effectiveMode==="draft")assistant.delivery=draftDelivery(continuation?.prompt||msg,continuation?assistant.chapterText:assistant.content,finishReason,outputLimit);
     if(isPaidProvider&&(!streamFinished||(finishReason&&finishReason!=="stop"))){
       assistant.incomplete=true;
@@ -1559,11 +1564,12 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     currentController.abort();
     assistant.noText=!assistant.content;
     assistant.incomplete=true;
-    const prefix=e.name==="AbortError"?"Ответ остановлен.":(isPaidProvider?"Ошибка Claude: ":"Ошибка Ollama: ")+e.message;
+    const failedModel=isPaidProvider?(provider==="lachuga"?(LACHUGA_LABELS[selectedModel]||selectedModel)+" · Lachuga":assistant.provider+" · "+providerNames[provider]):"Ollama";
+    const prefix=e.name==="AbortError"?"Ответ остановлен.":"Ошибка ("+failedModel+"): "+e.message;
     if(assistant.content)assistant.interruption=prefix;
     else assistant.content=prefix;
     target.textContent=assistant.content;target.classList.remove("pending");
-    connectOk=false;connectText=isPaidProvider?"Ошибка Claude":"Нет соединения";
+    connectOk=false;connectText=e.name==="AbortError"?"Ответ остановлен":isPaidProvider?"Ошибка · "+failedModel:"Нет соединения";
   }finally{
     clearTimeout(checkpointTimer);delete assistant.receiving;
     rememberExpense(assistant,c);

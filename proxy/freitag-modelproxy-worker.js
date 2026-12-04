@@ -985,7 +985,10 @@ async function generate(req, env, estimateOnly = false, background = false) {
   const requestedDraftLimit=Number(input.outputTokenLimit||4500);
   if(isDraft && !CHAPTER_LIMITS.includes(requestedDraftLimit))
     return fail(req,400,"Выбери доступный лимит ответа в токенах ("+CHAPTER_LIMITS.join(", ")+").");
-  const maxTokens=greeting?128:isDraft?requestedDraftLimit:input.mode==="canon"?750:900;
+  // Reasoning-capable DeepSeek needs headroom for reasoning and visible text.
+  // This is a requested ceiling, not a confirmed provider maximum.
+  const deepseekDialog=providerId==="lachuga" && model.startsWith("deepseek-") && !isDraft;
+  const maxTokens=deepseekDialog?8192:greeting?128:isDraft?requestedDraftLimit:input.mode==="canon"?750:900;
   const bothubChapter = providerId === "bothub" && isDraft;
   const effort = (bothubChapter || apimira && isDraft) ? input.reasoningEffort : undefined;
   if(effort!==undefined && !CHAPTER_EFFORTS.includes(effort))
