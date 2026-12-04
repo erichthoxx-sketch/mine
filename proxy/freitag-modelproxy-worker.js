@@ -6,6 +6,7 @@ import { collectSources } from "./freitag-sources.js";
 import { readBookTool } from "./books-mcp-worker.js";
 import { findStoryPassages, storyMap } from "./freitag-story-map.js";
 import { chapterJobsClass } from "./freitag-chapter-jobs.js";
+import { LACHUGA_PROVIDER, isLachugaModel, readLachugaModels, readLachugaAccount } from "./freitag-lachuga.js";
 
 const PROJECT = "dohody-6d6dd";
 const MODEL = "claude-opus-5-5";
@@ -1279,6 +1280,21 @@ async function batchStatus(req,env){
 async function bothubPreflight(req, env) {
   if (!await verifyOwner(req, env)) return fail(req, 401, "Требуется вход владельца в Мастерскую.");
   const params=new URL(req.url).searchParams;
+  if(params.get("provider")==="lachuga"){
+    const model=params.get("model")||LACHUGA_PROVIDER.model;
+    if(!isLachugaModel(model))return fail(req,400,"Неизвестная модель Лачуги.");
+    if(!env.LACHUGA_API_KEY||!env.LACHUGA_ORDER_ID)
+      return fail(req,503,"В Cloudflare не настроены LACHUGA_API_KEY и LACHUGA_ORDER_ID.");
+    try{
+      const [catalog,account]=await Promise.all([readLachugaModels(env),readLachugaAccount(env)]);
+      const models=account.models.filter(id=>catalog.includes(id));
+      return json(req,200,{ok:models.includes(model),model,models,remainingTokens:account.remainingTokens,
+        message:"Проверены каталог и баланс. Генерация не запускалась."});
+    }catch(e){
+      return fail(req,e?.status===401||e?.status===403?e.status:502,
+        "Лачуга: не удалось подтвердить ключ, каталог или баланс.");
+    }
+  }
   if(params.get("provider")==="modelproxy"){
     if(!env.MODELPROXY_API_KEY)return fail(req,503,"В Cloudflare ещё нет ключа ModelProxy.");
     const options={headers:{Authorization:"Bearer "+env.MODELPROXY_API_KEY},redirect:"manual",
@@ -1364,6 +1380,7 @@ export default {
           bothubChapterApi: "anthropic-messages",
           bothubChapterOutputLimits: CHAPTER_LIMITS,
           apimiraConfigured: !!env.APIMIRA_API_KEY && !!env.OWNER_UID,
+          lachugaPreflightConfigured: !!env.LACHUGA_API_KEY && !!env.LACHUGA_ORDER_ID && !!env.OWNER_UID,
           chapterEfforts: CHAPTER_EFFORTS,
           bookToolsSupported: mcpConfigured(env),
           bookContextSelection: mcpConfigured(env),
