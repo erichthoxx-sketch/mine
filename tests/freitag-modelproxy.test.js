@@ -440,6 +440,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     assert.ok(mcpData.tools.includes("get_income_overview"));
     assert.ok(mcpData.tools.includes("get_direct_live"));
     assert.ok(!mcpData.tools.includes("delete_book"));
+    {
     const lachugaEnv={...env,FREITAG_PROVIDER_GATEWAY:"1",LACHUGA_API_KEY:"lachuga-test",LACHUGA_ORDER_ID:"order-test"};
     const paidLachuga=()=>calls.filter(c=>String(c.input)==="https://lachuga.shop/api/llm/v1/chat/completions").length;
     const freeCheck=await gateway.fetch(new Request(url("preflight?provider=lachuga&model=deepseek-v4-pro-0813"),{headers}),lachugaEnv);
@@ -464,6 +465,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     assert.equal(result.status,200);
     assert.match(await result.text(),/data: \[DONE\]/);
     assert.equal(paidLachuga(),1);
+    }
     const beforeProviderInvalid=calls.length;
     const invalid=await gateway.fetch(new Request(url("chat"),{
       method:"POST",headers:{...headers,"Content-Type":"application/json"},
