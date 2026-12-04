@@ -12,7 +12,7 @@ import { ensureDriveAccess, refreshLinkedBook } from './live-context.js';
 import { DEFAULT_CHAPTER_LIMIT, CHAPTER_LIMITS, DEFAULT_CHAPTER_EFFORT, CHAPTER_EFFORTS } from './chapter-limits.js';
 import { MAX_MATERIAL_LENGTH, readMaterial } from './materials.js';
 import { bookReceipt, contextLines, openRequestEstimate, openStoryMap, openChapterJobs } from './author-workflow.js';
-import { canReconcileExpense, expenseFromMessage, expenseReport, expensesHtml, mergeExpenses, restoreExpenses, savedEstimate, chapterEconomics } from './expenses.js';
+import { canReconcileExpense, expenseFromMessage, expenseReport, expensesHtml, mergeExpenses, restoreExpenses, savedEstimate, chapterEconomics, lachugaPackageSummary } from './expenses.js';
 // Чаты, проекты и текстовые материалы хранятся только в IndexedDB этого браузера.
 // Никаких ключей и рукописей в репозитории.
 const $ = (q) => document.querySelector(q);
@@ -44,6 +44,7 @@ let importingMaterials=false;
 let refreshingExpenses=false, lastBillingSync=0, billingIssue="";
 const billingCursor=new Map();
 const billingProviders=["bothub","apimira"];
+let lachugaBalance=null;
 const expenseFilters={period:"30",project:"",provider:"",unit:""};
 const openDb=()=>new Promise((resolve,reject)=>{const r=indexedDB.open("freitag-ai-v1",1);r.onupgradeneeded=()=>r.result.createObjectStore("data");r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
 const getDb=(key="state")=>new Promise((resolve,reject)=>{const r=db.transaction("data").objectStore("data").get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
@@ -215,7 +216,7 @@ function renderExpenses(){
   }
   const report=expenseReport(state.expenses,expenseFilters);
   $("#panel").innerHTML=expensesHtml(report,expenseFilters,
-    {esc,projects:[...projects.values()],chats:new Set(state.chats.map(c=>c.id)),providers:state.expenses.some(row=>row.provider==="aitunnel")?{...providerNames,aitunnel:"AITUNNEL"}:providerNames,refreshing:refreshingExpenses,issue:billingIssue,chapterReport:chapterEconomics(state.chats,state.expenses,report.rows)});
+    {esc,projects:[...projects.values()],chats:new Set(state.chats.map(c=>c.id)),providers:state.expenses.some(row=>row.provider==="aitunnel")?{...providerNames,aitunnel:"AITUNNEL"}:providerNames,refreshing:refreshingExpenses,issue:billingIssue,chapterReport:chapterEconomics(state.chats,state.expenses,report.rows),lachugaBalance});
 }
 let connectionCheck=null;
 function renderSettings(){
@@ -376,7 +377,7 @@ function renderChat(){
     ].filter(Boolean).join(" · "))+'</p>':m.apiProvider==="bothub"&&(m.apiRequestId||m.providerRequestId)&&!busy?
       '<button class="f-inline-btn" type="button" data-action="bothub-receipt" data-i="'+i+'">Проверить списание BotHub</button>':"")+
     (m.apiUsage&&!m.apimiraTokens?'<p class="f-mini">'+esc(apiUsageLabel(m.apiUsage,m.apiRequestId,
-      Number.isFinite(m.costRub)||Number.isFinite(m.apimiraCostUsd)||Number.isFinite(m.bothubCostRub)||Number.isFinite(m.bothubCostCaps)))+'</p>':"")+
+      Number.isFinite(m.costRub)||Number.isFinite(m.apimiraCostUsd)||Number.isFinite(m.bothubCostRub)||Number.isFinite(m.bothubCostCaps),m.apiProvider))+'</p>':"")+
     (m.jobError?'<p class="f-mini">'+esc(m.jobError)+'</p>':"")+
     (Number.isSafeInteger(m.delivery?.characters)?'<p class="f-mini f-draft-delivery">'+esc(draftDeliveryLabel(m.delivery))+'</p>':"")+
     (m.interruption?'<p class="f-mini">'+esc(m.interruption)+'</p>':"")+
@@ -810,6 +811,7 @@ async function testConnection(){
       if(!check.ok||!info.ok)throw Error(info.error||info.message||"Каталог моделей: HTTP "+check.status);
       if(connectionCheck!==run)return;
       modelVerified=true;
+      if(chosen==="lachuga"){const summary=lachugaPackageSummary(info.remainingTokens);lachugaBalance=summary?{...summary,at:stamp()}:null;}
       stage("Модель доступна. Проверяю коннектор Мастерской…");
       const mcpRes=await fetch(connector+"/mcp-tools",options());
       const mcpInfo=await mcpRes.json().catch(()=>({}));
@@ -817,7 +819,7 @@ async function testConnection(){
       if(connectionCheck!==run)return;
       connectOk=true;
       connectText="Коннектор Freitag · "+activeProviderLabel();
-      const money=chosen==="lachuga"&&Number.isSafeInteger(info?.remainingTokens)?" Остаток Лачуги: "+info.remainingTokens.toLocaleString("ru-RU")+" токенов.":chosen==="modelproxy"&&Number.isFinite(info?.balanceUsd)?" Баланс ModelProxy "+usd(info.balanceUsd)+".":chosen==="apimira"&&typeof info?.balanceUsd==="number"?
+      const money=chosen==="lachuga"&&Number.isSafeInteger(info?.remainingTokens)?" Остаток Лачуги: "+info.remainingTokens.toLocaleString("ru-RU")+" токенов."+(lachugaBalance?" Израсходовано из пакета: "+rub(lachugaBalance.spentRub)+".":""):chosen==="modelproxy"&&Number.isFinite(info?.balanceUsd)?" Баланс ModelProxy "+usd(info.balanceUsd)+".":chosen==="apimira"&&typeof info?.balanceUsd==="number"?
         " Баланс ApiMira "+usd(info.balanceUsd)+"."+
         (Number.isFinite(info.inputUsd)&&Number.isFinite(info.outputUsd)?
           " Тариф за 1 млн токенов: вход "+usd(info.inputUsd)+", выход "+usd(info.outputUsd)+".":""):"";
@@ -1114,11 +1116,11 @@ async function readMessageReceipt(message,c,provider,ids,gateway,token){
 }
 const readApimiraReceipt=(message,c,gateway,token)=>
   readMessageReceipt(message,c,"apimira",[message.apimiraRequestId,message.providerRequestId].filter(Boolean),gateway,token);
-function apiUsageLabel(usage,id,charged){
+function apiUsageLabel(usage,id,charged,provider){
   const parts=[];
   if(Number.isFinite(usage.prompt_tokens))parts.push(usage.prompt_tokens.toLocaleString("ru-RU")+" токенов на входе");
   if(Number.isFinite(usage.completion_tokens))parts.push(usage.completion_tokens.toLocaleString("ru-RU")+" на выходе");
-  if(!charged)parts.push("Сумма появится в «Тратах» после сверки");
+  if(!charged)parts.push(provider==="lachuga"?"Общий расход пакета — в «Тратах»; чек запроса недоступен":"Сумма появится в «Тратах» после сверки");
   if(id&&!charged)parts.push("Запрос "+id);
   return parts.join(" · ");
 }
@@ -1186,8 +1188,10 @@ async function refreshExpenses(id,automatic=false){
     lastBillingSync=Date.now();
     const errors=[];
     if(!id){
-      const [jobs,...feeds]=await Promise.allSettled([backgroundSummaries(token),...billingProviders.map(p=>recentReceipts(p,token))]);
+      const [jobs,packageInfo,...feeds]=await Promise.allSettled([backgroundSummaries(token),readOwnerJson(claudeGateway(state.settings.workerUrl,"lachuga"),"/preflight?provider=lachuga&model=claude-opus-5-5",token),...billingProviders.map(p=>recentReceipts(p,token))]);
       if(snapshot!==state)return;
+      if(packageInfo.status==="fulfilled"){const summary=lachugaPackageSummary(packageInfo.value.remainingTokens);lachugaBalance=summary?{...summary,at:stamp()}:null;}
+      else if(state.settings.provider==="lachuga"||state.expenses.some(r=>r.provider==="lachuga"))errors.push("Lachuga (баланс)");
       const updates=jobs.status==="fulfilled"?expensesFromJobs(jobs.value.jobs):[];
       feeds.forEach((feed,i)=>{
         if(feed.status==="fulfilled")updates.push(...feed.value);
@@ -1513,6 +1517,10 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         }
       if(Number.isFinite(obj?.usage?.prompt_tokens)||Number.isFinite(obj?.usage?.completion_tokens))
         assistant.apiUsage=Object.fromEntries(["prompt_tokens","completion_tokens"].filter(k=>Number.isFinite(obj.usage[k])).map(k=>[k,obj.usage[k]]));
+        // Some compatible gateways send the final token counters without a choices array.
+        // Accept this metadata only; it is not evidence that the answer finished.
+        if(provider==="lachuga" && obj && !Array.isArray(obj.choices) &&
+          (Number.isFinite(obj.usage?.prompt_tokens)||Number.isFinite(obj.usage?.completion_tokens)))return;
         if(!obj || !Array.isArray(obj.choices))throw Error("Провайдер вернул неизвестный формат потока.");
         const reason=obj.choices?.[0]?.finish_reason;
         if(reason){finishReason=String(reason);streamFinished=true;}
@@ -1727,7 +1735,7 @@ document.addEventListener("click",async(e)=>{
   if(a==="expense-unit"){expenseFilters.unit=id;renderExpenses();return;}
   if(a==="refresh-expenses"||a==="expense-receipt"){await refreshExpenses(a==="expense-receipt"?id:undefined);return;}
   if(a==="theme"){state.theme=state.theme==="auto"?"light":state.theme==="light"?"dark":"auto";save();render();}
-  if(a==="new-chat"){state.activeChatId=null;pendingMode=null;await save();tab="chat";render();$("#f-message-input")?.focus();}
+  if(a==="new-chat"){state.activeChatId=null;pendingMode=null;tab="chat";render();$("#f-message-input")?.focus();await save();return;}
   if(a==="select-chat"){state.activeChatId=id;state.activeProjectId=chat(id)?.projectId||null;pendingMode=null;await save();tab="chat";render();}
   if(a==="add-project")await editProject(null);
   if(a==="edit-project")await editProject(id);
@@ -2066,7 +2074,7 @@ document.addEventListener("change",async(e)=>{
     const input=$("#f-message-input");
     if(input){if(!state.drafts)state.drafts={};state.drafts[draftKey()]=input.value;}
     connectOk=false;connectText="Модель выбрана · "+activeProviderLabel();
-    await save();render();return;
+    render();await save();return;
   }
   if(e.target.id==="f-provider"||e.target.id==="f-bothub-model"||e.target.id==="f-lachuga-model"){
     const provider=$("#f-provider")?.value||"bothub";
@@ -2129,7 +2137,7 @@ document.addEventListener("change",async(e)=>{
     return;
   }
   if(e.target.id==="f-sidebar-project"||e.target.id==="f-chat-project"){
-    state.activeProjectId=e.target.value||null;state.activeChatId=null;pendingMode=null;await save();render();return;
+    state.activeProjectId=e.target.value||null;state.activeChatId=null;pendingMode=null;render();await save();return;
   }
   if(e.target.id==="f-upload"){
     const files=Array.from(e.target.files||[]);e.target.value="";

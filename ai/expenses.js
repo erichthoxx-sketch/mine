@@ -248,7 +248,16 @@ function chapterEconomicsHtml(report,esc,providers){
     '</details>';
 }
 
-export function expensesHtml(report, filters, {esc, projects, chats, providers, refreshing, issue, chapterReport}) {
+// Value of the original prepaid package, not an individual request receipt.
+// When the package changes, this reference must be updated before interpreting spend.
+export function lachugaPackageSummary(remainingTokens, initialTokens=100000000, paidRub=510) {
+  if(!Number.isSafeInteger(remainingTokens)||remainingTokens<0||
+     !Number.isSafeInteger(initialTokens)||initialTokens<=0||remainingTokens>initialTokens||
+     !Number.isFinite(paidRub)||paidRub<0)return null;
+  const spentTokens=initialTokens-remainingTokens;
+  return {remainingTokens,spentTokens,spentRub:spentTokens*paidRub/initialTokens,remainingRub:remainingTokens*paidRub/initialTokens};
+}
+export function expensesHtml(report, filters, {esc, projects, chats, providers, refreshing, issue, chapterReport, lachugaBalance}) {
   const {rows, unmatched=[], totals, units, unit, points, confirmed} = report;
   const missing = rows.length - confirmed;
   const option = (value, label, current) =>
@@ -277,6 +286,11 @@ export function expensesHtml(report, filters, {esc, projects, chats, providers, 
     '<button type="button" class="f-btn" data-action="refresh-expenses"' + (refreshing ? " disabled" : "") + ">" +
     (refreshing ? "Сверяю списания…" : "Сверить списания") + "</button></header>" +
     (issue ? '<p role="status" class="f-muted">'+esc(issue)+"</p>" : "") +
+    (lachugaBalance && (!filters.provider||filters.provider==="lachuga")?
+      '<section class="f-spend-overview"><h2>Пакет Лачуги</h2><p class="f-muted">Весь пакет по всем устройствам, вне фильтров периода и книги. Не входит повторно в суммы чеков.</p>'+
+      '<div class="f-spend-totals"><div><span>Израсходовано из пакета</span><strong>'+esc(formatExpense(lachugaBalance.spentRub,"RUB"))+'</strong></div>'+
+      '<div><span>Остаток токенов</span><strong>'+number.format(lachugaBalance.remainingTokens)+'</strong></div></div>'+
+      '<p class="f-muted">Списано '+number.format(lachugaBalance.spentTokens)+' пакетных токенов · расчёт по покупке 100 млн за 510 ₽, без последующих пополнений. Проверено '+esc(date(lachugaBalance.at))+'.</p></section>':"") +
     '<div class="f-spend-filters">' +
     picker("f-expense-period", "Период", [["7","7 дней"],["30","30 дней"],["90","90 дней"],["all","Всё время"]], filters.period) +
     picker("f-expense-project", "Книга", [...projectOptions], filters.project) +
@@ -304,7 +318,7 @@ export function expensesHtml(report, filters, {esc, projects, chats, providers, 
         (chats.has(row.chatId) ? '<button type="button" class="f-inline-btn" data-action="select-chat" data-id="' +
           esc(row.chatId) + '">' + esc(row.title) + "</button>" : "<strong>" + esc(row.title) + "</strong>") +
         '<span class="f-muted">' + esc(stats.join(" · ")) + "</span></div>" +
-        '<div class="f-spend-row-money"><strong>' + esc(paid.join(" · ") || (calculated?"≈ "+formatExpense(calculated.amount,calculated.currency)+" по токенам":row.requestIds?.length?"Ожидаем сумму провайдера":"Сумма неизвестна")) + "</strong>" +
+        '<div class="f-spend-row-money"><strong>' + esc(paid.join(" · ") || (calculated?"≈ "+formatExpense(calculated.amount,calculated.currency)+" по токенам":row.provider==="lachuga"?"Нет чека по запросу":row.requestIds?.length?"Ожидаем сумму провайдера":"Сумма неизвестна")) + "</strong>" +
         (estimate ? '<span class="f-muted">' + esc(estimate) + "</span>" : "") +
         (difference >= .000001 ? '<span>+' + esc(formatExpense(difference,row.quote.currency)) + " к оценке</span>" : "") +
         (canReconcileExpense(row) ? '<button type="button" class="f-inline-btn" data-action="expense-receipt" data-id="' +

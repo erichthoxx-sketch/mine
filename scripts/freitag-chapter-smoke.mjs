@@ -133,6 +133,7 @@ try {
           },{status:424}));
           const full=body.manuscriptScope==="full";
           const source=full?{scope:"full",chapters:[1,2,3],totalChapters:3}: {chapters:[14,15]};
+          if(body.provider==="lachuga")return Promise.resolve(Response.json({ok:true,ready:true,remainingTokens:99999584,inputTokens:217,outputTokenLimit:body.outputTokenLimit||8192,fingerprint:"fixture-lachuga",tariff:"Коэффициент не подтверждён"}));
           if(body.provider==="apimira")return Promise.resolve(Response.json({ok:true,ready:true,estimateUsd:.20,
             costBreakdown:{currency:"USD",input:.08,output:.12},inputTokens:1200,
             outputTokenLimit:body.outputTokenLimit||900,fingerprint:"fixture-apimira",source}));
@@ -157,6 +158,15 @@ try {
         }
         if(window.reasonOnlyDeepSeek && body.provider==="lachuga"){
           return Promise.resolve(new Response('data: {"choices":[{"delta":{"reasoning_content":"fixture"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":217,"completion_tokens":1970}}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}}));
+        }
+        if(window.successDeepSeek && body.provider==="lachuga"){
+          const frames=[
+            {choices:[{delta:{reasoning_content:"fixture reasoning"},finish_reason:null}]},
+            {choices:[{delta:{content:"Привет! Всё хорошо."},finish_reason:null}]},
+            {choices:[{delta:{},finish_reason:"stop"}]},
+            {usage:{prompt_tokens:217,completion_tokens:1970}}
+          ];
+          return Promise.resolve(new Response(frames.map(f=>"data: "+JSON.stringify(f)+"\n\n").join("")+"data: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream"}}));
         }
         const bytes=new TextEncoder();
         return Promise.resolve(new Response(new ReadableStream({start(controller){
@@ -572,12 +582,20 @@ try {
     for(const dialog of await page.locator("dialog[open]").all())await dialog.evaluate(d=>d.close());
     await chooseProvider("lachuga");
     await page.locator("#f-chat-project").selectOption("");
+    // Wait for asynchronous IndexedDB saves and the resulting composer render
+    // before changing another selector or entering the prompt.
+    await page.waitForFunction(()=>document.querySelector("#f-chat-project")?.value==="" && document.querySelector("#f-writing-mode")?.value==="dialog");
+    await page.locator('[data-action="new-chat"]:visible').first().click();
     await page.locator("#f-quick-model").selectOption("lachuga:deepseek-v4.1-flash-1017-abliterated");
+    await page.waitForFunction(()=>document.querySelector("#connection-label")?.textContent.includes("DeepSeek V4.1 Flash Abliterated"));
     await page.evaluate(()=>{window.failDeepSeek=true;});
     await page.locator("#f-message-input").fill("Привет!");
     const beforeFailure=await page.evaluate(()=>window.submitted.length);
     await page.locator('#f-chat-form button[type="submit"]').click();
-    await approve();
+    try { await approve(); } catch(error) {
+      console.error("Lachuga confirmation:",await page.locator("#f-flash").textContent().catch(()=>""),await page.evaluate(()=>({quotes:window.quoted.slice(-2).map(q=>({provider:q.provider,model:q.model,mode:q.mode})),dialog:document.querySelector("dialog[open]")?.textContent})));
+      throw error;
+    }
     await page.getByText("Ошибка (DeepSeek V4.1 Flash Abliterated · Lachuga): Lachuga · генерация: HTTP 503.",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+1);
     assert.equal(await page.evaluate(()=>window.submitted.at(-1).model),"deepseek-v4.1-flash-1017-abliterated");
@@ -587,6 +605,16 @@ try {
     await approve();
     await page.getByText("Ошибка (DeepSeek V4.1 Flash Abliterated · Lachuga): Модель не вернула видимый текст. Получены фрагменты рассуждений. Достигнут лимит генерации. Проверь расходы перед повтором.",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+2);
+    await page.evaluate(()=>{window.reasonOnlyDeepSeek=false;window.successDeepSeek=true;});
+    await page.locator("#f-message-input").fill("Давай поговорим.");
+    await page.locator('#f-chat-form button[type="submit"]').click();
+    await approve();
+    await page.getByText("Привет! Всё хорошо.",{exact:true}).waitFor();
+    assert.equal(await page.getByText("fixture reasoning",{exact:true}).count(),0);
+    assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+3);
+    await nav("expenses");
+    await page.getByRole("button",{name:"Сверить списания",exact:true}).click();
+    await page.getByRole("heading",{name:"Пакет Лачуги",exact:true}).waitFor();
     assert.deepEqual(errors,[]);
     await page.close();
     console.log("Проверено получение и сохранение главы при ширине "+width+" px");
