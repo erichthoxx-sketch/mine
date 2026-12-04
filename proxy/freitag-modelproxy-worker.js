@@ -821,7 +821,7 @@ const PUBLIC_RATES={
 };
 function lachugaEstimate(model,messages,maxTokens,remainingTokens){
   const inputTokens=Math.ceil(messages.reduce((n,m)=>n+8+m.content.length,0));
-  const multiplier=model==="claude-opus-5-5"?4:["claude-fable-5","claude-fable-5-1"].includes(model)?8:null;
+  const multiplier=model==="claude-opus-5-5"?4:model==="gpt-6-astra"?7.5:["claude-fable-5","claude-fable-5-1"].includes(model)?8:null;
   if(multiplier===null)return {ready:remainingTokens>0,remainingTokens,inputTokens,approximate:true,tariff:"Коэффициент модели пока не подтверждён; цена неизвестна"};
   const input=inputTokens*multiplier*5.10/1e6,output=maxTokens*multiplier*5.10/1e6;
   return {ready:(inputTokens+maxTokens)*multiplier<=remainingTokens,remainingTokens,inputTokens,approximate:true,
@@ -987,8 +987,8 @@ async function generate(req, env, estimateOnly = false, background = false) {
     return fail(req,400,"Выбери доступный лимит ответа в токенах ("+CHAPTER_LIMITS.join(", ")+").");
   // Reasoning-capable DeepSeek needs headroom for reasoning and visible text.
   // This is a requested ceiling, not a confirmed provider maximum.
-  const deepseekDialog=providerId==="lachuga" && model.startsWith("deepseek-") && !isDraft;
-  const maxTokens=deepseekDialog?8192:greeting?128:isDraft?requestedDraftLimit:input.mode==="canon"?750:900;
+  const lachugaDialog=providerId==="lachuga" && !isDraft;
+  const maxTokens=lachugaDialog?8192:greeting?128:isDraft?requestedDraftLimit:input.mode==="canon"?750:900;
   const bothubChapter = providerId === "bothub" && isDraft;
   const effort = (bothubChapter || apimira && isDraft) ? input.reasoningEffort : undefined;
   if(effort!==undefined && !CHAPTER_EFFORTS.includes(effort))
