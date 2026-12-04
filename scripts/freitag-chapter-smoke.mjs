@@ -40,8 +40,8 @@ try {
       if(u.origin!==origin&&!providerRoute)throw Error("Неожиданный сетевой запрос: "+u.origin);
       const cors=providerRoute?{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"Authorization, Content-Type"}:{};
       const api={
-        "/health":{ok:true,model:"claude-opus-5-5",provider:"ModelProxy",providerGateway:providerRoute,availableProviders:{bothub:!providerRoute,apimira:providerRoute,modelproxy:providerRoute},chapterProtocol:2},
-        "/preflight":{ok:true,balanceUsd:3.45,inputUsd:1.25,outputUsd:5.20},
+        "/health":{ok:true,model:"claude-opus-5-5",provider:"ModelProxy",providerGateway:providerRoute,availableProviders:{bothub:!providerRoute,apimira:providerRoute,modelproxy:providerRoute,lachuga:providerRoute},chapterProtocol:2},
+        "/preflight":u.searchParams.get("provider")==="lachuga"?{ok:true,remainingTokens:100000000}:{ok:true,balanceUsd:3.45,inputUsd:1.25,outputUsd:5.20},
         "/receipt":providerRoute?{ok:true,costUsd:.013,inputTokens:3200,outputTokens:1700}:{ok:true,costRub:42,costCaps:7200},
         "/mcp-tools":{ok:true,toolCount:4,tools:["list_books","get_book_context","list_chapters","read_chapter"]},
         "/snapshot":{ok:true,chapterCount:15,outlineAvailable:true,updatedAt:"2026-11-22T17:00:00Z",
@@ -176,6 +176,11 @@ try {
     assert.equal(await workingLink.isVisible(),!working);
     assert.equal(await page.locator("#f-workshop-link").isVisible(),working);
     const nav=async name=>page.locator('[data-nav="'+name+'"]:visible').first().click();
+    const chooseProvider=async provider=>{
+      await nav("settings");
+      await page.locator("#f-provider").selectOption(provider);
+      await nav("chat");
+    };
     const quote=page.getByRole("dialog",{name:"Контекст и цена",exact:true});
     const approve=()=>quote.getByRole("button",{name:"Подтвердить запрос",exact:true}).click();
     await nav("settings");
@@ -197,6 +202,17 @@ try {
     await checkButton.click();
     await page.locator("#f-test-status").filter({hasText:"4 инструментов чтения"}).waitFor();
     assert.equal(await page.evaluate(()=>window.submitted.length),0);
+    await page.locator("#f-provider").selectOption("lachuga");
+    await page.locator("#f-lachuga-model").selectOption("claude-opus-5-5");
+    await page.locator('[data-action="test-connection"]').click();
+    await page.locator("#f-test-status").filter({hasText:/Остаток Лачуги/}).waitFor();
+    await nav("chat");
+    assert.equal(await page.locator("#f-quick-model option").count(),10);
+    assert.deepEqual(await page.locator("#f-quick-model option").allTextContents(),["GPT-6.2 Astra","GPT-6 Astra","Claude Fable 5.2","Claude Fable 5.1","Claude Fable 5","Claude Opus 5.5","DeepSeek V4 Pro","DeepSeek V4.1 Flash","DeepSeek V4.1 Flash Abliterated","DeepSeek V4 Flash"]);
+    await page.locator("#f-quick-model").selectOption("lachuga:deepseek-v4-pro-0813");
+    await page.locator(".f-provider-shortcut").click();
+    assert.equal(await page.locator("#f-provider").inputValue(),"lachuga");
+    assert.equal(await page.locator("#f-lachuga-model").inputValue(),"deepseek-v4-pro-0813");
     await page.locator("#f-provider").selectOption("apimira");
     await page.locator('[data-action="test-connection"]').click();
     await page.locator("#f-test-status").filter({hasText:/Баланс ApiMira 3,45/}).waitFor();
@@ -413,6 +429,8 @@ try {
       await page.getByRole("button",{name:"Открыть проект",exact:true}).click();
       for(const provider of ["bothub", "apimira"]){
         await page.locator('[data-action="new-project-chat"]').click();
+        await chooseProvider(provider);
+        assert.equal(await page.locator("#f-quick-model option").count(),provider==="bothub"?2:1);
         await page.locator("#f-quick-model").selectOption(provider==="bothub"?"bothub:claude-opus-5.5":"apimira");
         const limit=page.locator("#f-chapter-limit");
         if(provider==="bothub"){
@@ -492,8 +510,10 @@ try {
       await page.getByRole("dialog").getByRole("button",{name:"Сохранить",exact:true}).click();
       await page.getByRole("button",{name:"Глава 1 · сцена 2",exact:true}).waitFor();
       await page.locator('[data-action="new-project-chat"]').click();
+      await chooseProvider("bothub");
       await page.locator("#f-quick-model").selectOption("bothub:claude-opus-5.5");
       for(const model of ["apimira","bothub:claude-opus-5.5"]){
+        await chooseProvider(model.startsWith("bothub:")?"bothub":model);
         await page.locator("#f-quick-model").selectOption(model);
         await page.locator("#f-message-input").fill("Сколько было продаж за вчера?");
         if(!await page.locator("#f-chat-tools").evaluate(e=>e.open))await page.locator("#f-chat-tools summary").click();
