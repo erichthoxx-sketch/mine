@@ -606,12 +606,34 @@ try {
     await page.getByText("Ошибка (DeepSeek V4.1 Flash Abliterated · Lachuga): Модель не вернула видимый текст. Получены фрагменты рассуждений. Достигнут лимит генерации. Проверь расходы перед повтором.",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+2);
     await page.evaluate(()=>{window.reasonOnlyDeepSeek=false;window.successDeepSeek=true;});
-    await page.locator("#f-message-input").fill("Давай поговорим.");
+    // Exact regression: personal coaching about books must not access the workshop.
+    let personalSources=0;
+    await page.route("**/context",async route=>{personalSources++;await route.fulfill({status:424,json:{error:"Private source unavailable"}});});
+    const personalPrompt="привет, я инди писательница, мне надо разбогатеть на книгах. будешь помогать мне советами и коучить меня?";
+    await page.locator("#f-message-input").fill(personalPrompt);
     await page.locator('#f-chat-form button[type="submit"]').click();
     await approve();
     await page.getByText("Привет! Всё хорошо.",{exact:true}).waitFor();
     assert.equal(await page.getByText("fixture reasoning",{exact:true}).count(),0);
     assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+3);
+    const personalRequest=await page.evaluate(()=>window.submitted.at(-1));
+    assert.equal(personalSources,0);
+    assert.equal(personalRequest.bookId,null);
+    assert.equal(personalRequest.mode,"dialog");
+    assert.equal(personalRequest.freitagContext,true);
+    assert.equal(personalRequest.messages.at(-1).content,personalPrompt);
+    assert.ok(personalRequest.messages.every(m=>m.role!=="system"));
+    assert.ok(personalRequest.messages.every(m=>!m.content.includes("Ошибка (")));
+    await page.locator("#f-message-input").fill("А как увеличить доход и продажи книг?");
+    await page.locator('#f-chat-form button[type="submit"]').click();
+    await approve();
+    await page.waitForFunction(n=>window.submitted.length===n,beforeFailure+4);
+    await page.getByText("Привет! Всё хорошо.",{exact:true}).last().waitFor();
+    assert.equal(personalSources,0);
+    const followup=await page.evaluate(()=>window.submitted.at(-1));
+    assert.ok(followup.messages.some(m=>m.role==="assistant"&&m.content==="Привет! Всё хорошо."));
+    assert.ok(followup.messages.every(m=>m.role!=="system"));
+
     await nav("expenses");
     await page.getByRole("button",{name:"Сверить списания",exact:true}).click();
     await page.getByRole("heading",{name:"Пакет Лачуги",exact:true}).waitFor();
