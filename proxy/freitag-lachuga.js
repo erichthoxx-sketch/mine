@@ -63,3 +63,36 @@ export function estimateLachugaOpusRub(inputTokens, outputTokens) {
     return null;
   return (inputTokens + outputTokens) * 4 * 5.10 / 1e6;
 }
+
+// Claude uses the provider's documented Anthropic Messages endpoint.
+// Never fall back to a second paid request on failure.
+export function isLachugaClaude(model) {
+  return isLachugaModel(model) && model.startsWith("claude-");
+}
+export function lachugaClaudeBody(model,messages,maxTokens) {
+  if(!isLachugaClaude(model))throw new LachugaError("invalid_model");
+  const system=messages.filter(m=>m.role==="system").map(m=>({type:"text",text:m.content}));
+  const conversation=[];
+  for(const m of messages.filter(m=>m.role!=="system")){
+    const block={type:"text",text:m.content};
+    if(conversation.at(-1)?.role===m.role)conversation.at(-1).content.push(block);
+    else conversation.push({role:m.role,content:[block]});
+  }
+  return {model,max_tokens:maxTokens,stream:true,...(system.length?{system}:{}),messages:conversation};
+}
+// Classify provider errors into fixed strings, never expose raw bodies that
+// may contain the author's manuscript, secrets, or upstream request contents.
+export function lachugaErrorHint(payload) {
+  const err=payload?.error;
+  const code=typeof err?.code==="string"?err.code:"";
+  const type=typeof err?.type==="string"?err.type:"";
+  const message=typeof err==="string"?err:typeof err?.message==="string"?err.message:typeof payload?.message==="string"?payload.message:"";
+  const detail=[code,type,message].join(" ").slice(0,4000);
+  if(/context_length_exceeded|context (?:window|length)|prompt (?:is )?too long|input (?:is )?too long|too many input tokens/i.test(detail))return "Провайдер сообщил о превышении контекста.";
+  if(/max_tokens|max_completion_tokens|max.output.tokens|output token limit/i.test(detail))return "Провайдер указал на параметр или лимит выходных токенов.";
+  if(/stream_options|unsupported_parameter|unknown (?:field|parameter)|unrecognized (?:field|parameter)/i.test(detail))return "Провайдер сообщил о неподдерживаемом параметре запроса.";
+  if(/model_not_found|model_not_allowed|model.*not (?:available|supported|found)/i.test(detail))return "Провайдер сообщил о недоступности модели.";
+  if(/insufficient_balance|insufficient credits|budget_exceeded/i.test(detail))return "Провайдер сообщил об ограничении баланса.";
+  if(/invalid_request|invalid messages|messages.*(?:role|format|alternat)|system.*(?:role|field|format)/i.test(detail))return "Провайдер сообщил о недопустимом запросе.";
+  return "";
+}

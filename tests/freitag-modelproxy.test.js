@@ -122,6 +122,35 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
       assert.equal(init.headers["X-Lachuga-Order"],"order-test");
       return Response.json({remaining_tokens:100000000,models:LACHUGA_MODELS});
     }
+    if(String(input)==="https://lachuga.shop/api/llm/v1/messages"){
+      assert.equal(init.headers["x-api-key"],"lachuga-test");
+      assert.equal(init.headers["anthropic-version"],"2023-06-01");
+      assert.equal(init.redirect,"manual");
+      const payload=JSON.parse(init.body);
+      assert.ok(payload.model.startsWith("claude-"));
+      assert.equal(payload.stream,true);
+      assert.equal(payload.stream_options,undefined);
+      assert.equal(payload.messages.at(-1).role,"user");
+      const prompt=payload.messages.at(-1).content.at(-1).text;
+      if(prompt.startsWith("Мы пишем главу 23")){
+        assert.equal(prompt.length,41703);
+        assert.equal(payload.max_tokens,32000);
+        assert.ok(payload.system.some(b=>b.text.length===26000));
+        assert.ok(payload.system.some(b=>b.text.length===35000));
+      }else if(prompt==="fixture invalid context"){
+        return Response.json({error:{type:"invalid_request_error",message:"context window exceeded: PRIVATE-MANUSCRIPT"}},{status:400});
+      }else{
+        assert.equal(payload.max_tokens,prompt==="Напиши главу."?14000:8192);
+      }
+      const events=[
+        {type:"message_start",message:{id:"msg_fixture",usage:{input_tokens:100,output_tokens:1}}},
+        {type:"content_block_delta",delta:{type:"thinking_delta",thinking:"private reasoning"}},
+        {type:"content_block_delta",delta:{type:"text_delta",text:"Глава целиком."}},
+        {type:"message_delta",delta:{stop_reason:"end_turn"},usage:{output_tokens:20}},
+        {type:"message_stop"}
+      ];
+      return new Response(events.map(event=>"data: "+JSON.stringify(event)+"\n\n").join(""),{headers:{"Content-Type":"text/event-stream"}});
+    }
     if(String(input)==="https://lachuga.shop/api/llm/v1/chat/completions"){
       assert.equal(init.headers.Authorization,"Bearer lachuga-test");
       assert.equal(init.redirect,"manual");
@@ -443,7 +472,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     assert.ok(!mcpData.tools.includes("delete_book"));
     {
     const lachugaEnv={...env,FREITAG_PROVIDER_GATEWAY:"1",LACHUGA_API_KEY:"lachuga-test",LACHUGA_ORDER_ID:"order-test"};
-    const paidLachuga=()=>calls.filter(c=>String(c.input)==="https://lachuga.shop/api/llm/v1/chat/completions").length;
+    const paidLachuga=()=>calls.filter(c=>["https://lachuga.shop/api/llm/v1/chat/completions","https://lachuga.shop/api/llm/v1/messages"].includes(String(c.input))).length;
     const freeCheck=await gateway.fetch(new Request(url("preflight?provider=lachuga&model=deepseek-v4-pro-0813"),{headers}),lachugaEnv);
     assert.equal(freeCheck.status,200);
     const account=await freeCheck.json();
@@ -482,6 +511,29 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
         assert.equal(paidLachuga(),before+1);
       }
     }
+    const largePrompt=("Мы пишем главу 23. "+ "Текст задания. ".repeat(4000)).slice(0,41703);
+    const large={...payload,model:"claude-opus-5-5",mode:"draft",outputTokenLimit:32000,messages:[
+      {role:"system",content:"М".repeat(26000)},{role:"system",content:"К".repeat(35000)},{role:"user",content:largePrompt}
+    ]};
+    const beforeLarge=paidLachuga();
+    const largeQuote=await (await request("quote",large)).json();
+    assert.equal(largeQuote.ready,true);
+    assert.equal(paidLachuga(),beforeLarge);
+    const largeAnswer=await request("chat",{...large,contextQuote:largeQuote.fingerprint});
+    assert.equal(largeAnswer.status,200);
+    const stream=await largeAnswer.text();
+    assert.match(stream,/Глава целиком/);
+    assert.match(stream,/data: \[DONE\]/);
+    assert.doesNotMatch(stream,/private reasoning/);
+    assert.equal(paidLachuga(),beforeLarge+1);
+    const invalidContext={...payload,model:"claude-opus-5-5",messages:[{role:"user",content:"fixture invalid context"}]};
+    const invalidQuote=await (await request("quote",invalidContext)).json();
+    const rejected=await request("chat",{...invalidContext,contextQuote:invalidQuote.fingerprint});
+    assert.equal(rejected.status,400);
+    const err=await rejected.json();
+    assert.match(err.error,/превышении контекста/);
+    assert.doesNotMatch(err.error,/PRIVATE-MANUSCRIPT/);
+    assert.equal(paidLachuga(),beforeLarge+2);
     }
     const beforeProviderInvalid=calls.length;
     const invalid=await gateway.fetch(new Request(url("chat"),{
