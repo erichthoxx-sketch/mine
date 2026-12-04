@@ -81,6 +81,7 @@ async function providerFailure(req, response, stage) {
       /^(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|[a-f0-9]{16}(?:-[a-z]{3})?|[a-f0-9]{32})$/i.test(value));
   const reason = {401:"Сервис отклонил ключ.", 402:"Проверь доступный баланс и резерв.",
     403:"Сервис отказал в доступе к этой операции.", 429:"Сервис ограничил запрос.",
+    504:"Внешний шлюз не дождался ответа модели. Запрос мог быть учтён в расходах; автоматического повтора нет.",
     524:"Шлюз провайдера не дождался ответа вовремя. Проверь историю расходов перед новой попыткой."}[status] || "";
   const requestId=response.headers.get("x-request-id") || response.headers.get("request-id");
   return json(req, status >= 400 && status < 500 ? status : 502, {
@@ -989,6 +990,11 @@ async function generate(req, env, estimateOnly = false, background = false) {
   // This is a requested ceiling, not a confirmed provider maximum.
   const lachugaDialog=providerId==="lachuga" && !isDraft;
   const maxTokens=lachugaDialog?8192:greeting?128:isDraft?requestedDraftLimit:input.mode==="canon"?750:900;
+  // Explicit opt-in; reseller support is not established yet. Never silently retry
+  // with another parameter set (a timed-out generation may still be billed).
+  const deepseekFast=input.deepseekFast===true;
+  if(deepseekFast && !(providerId==="lachuga" && model.startsWith("deepseek-") && !input.bookId && !isDraft && input.mode==="dialog"))
+    return fail(req,400,"Быстрый режим доступен только для личных диалогов DeepSeek через Лачугу.");
   const bothubChapter = providerId === "bothub" && isDraft;
   const effort = (bothubChapter || apimira && isDraft) ? input.reasoningEffort : undefined;
   if(effort!==undefined && !CHAPTER_EFFORTS.includes(effort))
@@ -1048,6 +1054,7 @@ async function generate(req, env, estimateOnly = false, background = false) {
     model, messages, stream: true,
     max_tokens: maxTokens,
     ...(effort ? {reasoning_effort:effort} : {}),
+    ...(deepseekFast ? {thinking:{type:"disabled"}} : {}),
     ...(apimira || separateGateway || input.freitagContext ? {stream_options:{include_usage:true}} : {})
   };
   if(input.contextQuote && input.contextQuote!==await requestFingerprint(body))
