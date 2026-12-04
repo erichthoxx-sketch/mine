@@ -158,7 +158,10 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
       assert.ok(LACHUGA_MODELS.includes(payload.model));
       assert.equal(payload.stream,true);
       assert.equal(payload.max_tokens,payload.messages.at(-1).content==="Напиши главу."?14000:8192);
-      assert.ok(["Привет!","Напиши главу.","Расскажи о себе."].includes(payload.messages.at(-1).content));
+      assert.ok(["Привет!","Напиши главу.","Расскажи о себе.","fixture fast chat","fixture timeout"].includes(payload.messages.at(-1).content));
+      if(payload.messages.at(-1).content==="fixture fast chat")assert.deepEqual(payload.thinking,{type:"disabled"});
+      else assert.equal(payload.thinking,undefined);
+      if(payload.messages.at(-1).content==="fixture timeout")return Response.json({error:{message:"private upstream detail"}},{status:504});
       return new Response('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}});
     }
     if (String(input) === "https://apimira.com/v1/models")
@@ -496,6 +499,28 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     assert.match(await result.text(),/data: \[DONE\]/);
     assert.equal(paidLachuga(),1);
     assert.deepEqual(account.models,LACHUGA_MODELS);
+    const fast={...payload,deepseekFast:true,messages:[{role:"user",content:"fixture fast chat"}]};
+    const beforeFast=paidLachuga();
+    const fastQuote=await (await request("quote",fast)).json();
+    assert.equal(fastQuote.ready,true);
+    assert.equal(paidLachuga(),beforeFast);
+    assert.equal((await request("chat",{...fast,deepseekFast:false,contextQuote:fastQuote.fingerprint})).status,409);
+    assert.equal((await request("quote",{...fast,model:"claude-opus-5-5"})).status,400);
+    assert.equal((await request("quote",{...fast,mode:"draft",outputTokenLimit:14000})).status,400);
+    assert.equal(paidLachuga(),beforeFast);
+    const fastResult=await request("chat",{...fast,contextQuote:fastQuote.fingerprint});
+    assert.equal(fastResult.status,200);
+    assert.match(await fastResult.text(),/data: \[DONE\]/);
+    assert.equal(paidLachuga(),beforeFast+1);
+    const timeout={...payload,messages:[{role:"user",content:"fixture timeout"}]};
+    const timeoutQuote=await (await request("quote",timeout)).json();
+    const timedOut=await request("chat",{...timeout,contextQuote:timeoutQuote.fingerprint});
+    assert.equal(timedOut.status,502);
+    const timeoutError=await timedOut.json();
+    assert.equal(timeoutError.upstreamStatus,504);
+    assert.match(timeoutError.error,/автоматического повтора нет/);
+    assert.doesNotMatch(timeoutError.error,/private upstream detail/);
+    assert.equal(paidLachuga(),beforeFast+2);
     for(const model of LACHUGA_MODELS){
       for(const mode of ["dialog","draft"]){
         const body={...payload,model,mode,messages:[{role:"user",content:mode==="draft"?"Напиши главу.":"Расскажи о себе."}],...(mode==="draft"?{outputTokenLimit:14000}:{})};

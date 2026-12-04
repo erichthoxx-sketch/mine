@@ -1,7 +1,7 @@
 name: Freitag AI · Lachuga integration checks
 on:
   push:
-    branches: [feature/freitag-lachuga-integration-20261204, fix/freitag-provider-model-picker-20261204, fix/freitag-provider-errors-20261204, fix/freitag-lachuga-all-models-20261204, fix/freitag-personal-chat-20261204, fix/freitag-lachuga-anthropic-20261205]
+    branches: [feature/freitag-lachuga-integration-20261204, fix/freitag-provider-model-picker-20261204, fix/freitag-provider-errors-20261204, fix/freitag-lachuga-all-models-20261204, fix/freitag-personal-chat-20261204, fix/freitag-lachuga-anthropic-20261205, fix/freitag-lachuga-dialog-diagnostics-20261205]
   workflow_dispatch:
 permissions:
   contents: read
