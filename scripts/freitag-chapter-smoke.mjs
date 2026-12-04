@@ -155,6 +155,9 @@ try {
         if(window.failDeepSeek && body.provider==="lachuga"){
           return Promise.resolve(Response.json({error:"Lachuga · генерация: HTTP 503."},{status:503}));
         }
+        if(window.reasonOnlyDeepSeek && body.provider==="lachuga"){
+          return Promise.resolve(new Response('data: {"choices":[{"delta":{"reasoning_content":"fixture"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":217,"completion_tokens":1970}}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}}));
+        }
         const bytes=new TextEncoder();
         return Promise.resolve(new Response(new ReadableStream({start(controller){
           const data=value=>controller.enqueue(bytes.encode("data: "+JSON.stringify(value)+"\r\n\r\n"));
@@ -578,6 +581,12 @@ try {
     await page.getByText("Ошибка (DeepSeek V4.1 Flash Abliterated · Lachuga): Lachuga · генерация: HTTP 503.",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+1);
     assert.equal(await page.evaluate(()=>window.submitted.at(-1).model),"deepseek-v4.1-flash-1017-abliterated");
+    await page.evaluate(()=>{window.failDeepSeek=false;window.reasonOnlyDeepSeek=true;});
+    await page.locator("#f-message-input").fill("Как дела?");
+    await page.locator('#f-chat-form button[type="submit"]').click();
+    await approve();
+    await page.getByText("Ошибка (DeepSeek V4.1 Flash Abliterated · Lachuga): Модель не вернула видимый текст. Получены фрагменты рассуждений. Достигнут лимит генерации. Проверь расходы перед повтором.",{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+2);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log("Проверено получение и сохранение главы при ширине "+width+" px");
