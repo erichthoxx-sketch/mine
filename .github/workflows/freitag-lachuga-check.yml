@@ -16,3 +16,19 @@ jobs:
           node-version: 22
       - run: node --check ai/app.js && node --check ai/author-workflow.js && node --check proxy/freitag-lachuga.js && node --check proxy/freitag-modelproxy-worker.js
       - run: npm test
+      - name: Build standalone Cloudflare Worker
+        run: |
+          npx --yes esbuild@0.25.12 proxy/freitag-modelproxy-worker.js --bundle --format=esm --platform=browser --target=es2022 --outfile=release/freitag-api-gateway.mjs
+          node --check release/freitag-api-gateway.mjs
+          node --input-type=module -e 'const m=await import("./release/freitag-api-gateway.mjs"); if(typeof m.default.fetch!=="function"||typeof m.ChapterJobs!=="function") process.exit(1); const r=await m.default.fetch(new Request("https://example.com/health"),{OWNER_UID:"fixture",LACHUGA_API_KEY:"fixture",LACHUGA_ORDER_ID:"fixture",FREITAG_PROVIDER_GATEWAY:"1"}); if(!(await r.json()).availableProviders.lachuga)process.exit(1)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freitag-api-gateway-worker
+          path: release/freitag-api-gateway.mjs
+          retention-days: 7
+      - name: Browser regression on desktop and mobile
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+          bash scripts/build-apps.sh vtest /tmp/freitag-build
+          FREITAG_TEST_BUILD=/tmp/freitag-build node scripts/freitag-chapter-smoke.mjs
