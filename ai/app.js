@@ -1513,7 +1513,6 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         }
       if(Number.isFinite(obj?.usage?.prompt_tokens)||Number.isFinite(obj?.usage?.completion_tokens))
         assistant.apiUsage=Object.fromEntries(["prompt_tokens","completion_tokens"].filter(k=>Number.isFinite(obj.usage[k])).map(k=>[k,obj.usage[k]]));
-        if(obj && !Array.isArray(obj.choices) && obj.usage && typeof obj.usage==="object")return;
         if(!obj || !Array.isArray(obj.choices))throw Error("Провайдер вернул неизвестный формат потока.");
         const reason=obj.choices?.[0]?.finish_reason;
         if(reason){finishReason=String(reason);streamFinished=true;}
