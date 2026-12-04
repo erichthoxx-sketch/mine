@@ -1,7 +1,7 @@
 name: Freitag AI · Lachuga integration checks
 on:
   push:
-    branches: [feature/freitag-lachuga-integration-20261204]
+    branches: [feature/freitag-lachuga-integration-20261204, fix/freitag-provider-model-picker-20261204]
   workflow_dispatch:
 permissions:
   contents: read
