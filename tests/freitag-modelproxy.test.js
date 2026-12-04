@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 import gateway from "../proxy/freitag-modelproxy-worker.js";
+import { LACHUGA_MODELS } from "../proxy/freitag-lachuga.js";
 import { usableReply } from "../ai/project-context.js";
 import { chapterCues } from "../ai/source-plan.js";
 import { CHAPTER_LIMITS } from "../ai/chapter-limits.js";
@@ -114,21 +115,21 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
         response:{status_code:200,body:{choices:[{message:{content:"Готовая глава целиком."},finish_reason:"stop"}],usage:{prompt_tokens:999,completion_tokens:333}}}})+"\n");
     if(String(input)==="https://lachuga.shop/api/llm/v1/models"){
       assert.equal(init.headers.Authorization,"Bearer lachuga-test");
-      return Response.json({data:[{id:"claude-opus-5-5"},{id:"deepseek-v4-pro-0813"}]});
+      return Response.json({data:LACHUGA_MODELS.map(id=>({id}))});
     }
     if(String(input)==="https://lachuga.shop/api/llm/v1/me"){
       assert.equal(init.headers.Authorization,"Bearer lachuga-test");
       assert.equal(init.headers["X-Lachuga-Order"],"order-test");
-      return Response.json({remaining_tokens:100000000,models:["claude-opus-5-5","deepseek-v4-pro-0813"]});
+      return Response.json({remaining_tokens:100000000,models:LACHUGA_MODELS});
     }
     if(String(input)==="https://lachuga.shop/api/llm/v1/chat/completions"){
       assert.equal(init.headers.Authorization,"Bearer lachuga-test");
       assert.equal(init.redirect,"manual");
       const payload=JSON.parse(init.body);
-      assert.equal(payload.model,"deepseek-v4-pro-0813");
+      assert.ok(LACHUGA_MODELS.includes(payload.model));
       assert.equal(payload.stream,true);
-      assert.equal(payload.max_tokens,8192);
-      assert.deepEqual(payload.messages,[{role:"user",content:"Привет!"}]);
+      assert.equal(payload.max_tokens,payload.messages.at(-1).content==="Напиши главу."?14000:8192);
+      assert.ok(["Привет!","Напиши главу.","Расскажи о себе."].includes(payload.messages.at(-1).content));
       return new Response('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}});
     }
     if (String(input) === "https://apimira.com/v1/models")
@@ -465,6 +466,22 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     assert.equal(result.status,200);
     assert.match(await result.text(),/data: \[DONE\]/);
     assert.equal(paidLachuga(),1);
+    assert.deepEqual(account.models,LACHUGA_MODELS);
+    for(const model of LACHUGA_MODELS){
+      for(const mode of ["dialog","draft"]){
+        const body={...payload,model,mode,messages:[{role:"user",content:mode==="draft"?"Напиши главу.":"Расскажи о себе."}],...(mode==="draft"?{outputTokenLimit:14000}:{})};
+        const before=paidLachuga();
+        const q=await request("quote",body);
+        assert.equal(q.status,200,model+" "+mode);
+        const info=await q.json();
+        assert.equal(info.outputTokenLimit,mode==="draft"?14000:8192);
+        assert.equal(paidLachuga(),before);
+        const result=await request("chat",{...body,contextQuote:info.fingerprint});
+        assert.equal(result.status,200,model+" "+mode);
+        assert.match(await result.text(),/data: \[DONE\]/);
+        assert.equal(paidLachuga(),before+1);
+      }
+    }
     }
     const beforeProviderInvalid=calls.length;
     const invalid=await gateway.fetch(new Request(url("chat"),{
@@ -548,7 +565,7 @@ test("book project uses the exact large master instruction and verbatim long cha
   assert.match(app,/if\(c\.projectId && !c\.mode\) c\.mode="draft"/);
   assert.match(app,/outputTokenLimit:effectiveMode==="draft"/);
   assert.match(worker,/CHAPTER_LIMITS\.includes\(requestedDraftLimit\)/);
-  assert.match(worker,/maxTokens=deepseekDialog\?8192:greeting\?128:isDraft\?requestedDraftLimit/);
+  assert.match(worker,/maxTokens=lachugaDialog\?8192:greeting\?128:isDraft\?requestedDraftLimit/);
   assert.match(worker,/if\(providerId!=="lachuga" && !input.freitagContext && useMcp && !isDraft && !separateGateway && !estimateOnly\)/);
 });
 
@@ -562,7 +579,7 @@ test("ordinary book greetings stay cheap; genuine chapters retain large prompts"
   assert.match(app,/lightweight\|\|business\?questionMessages:modelproxyMessages\(/);
   assert.match(app,/const bookId=lightweight\?null:/);
   assert.match(worker,/if\(input.bookId&&!greeting/);
-  assert.match(worker,/const maxTokens=deepseekDialog\?8192:greeting\?128:/);
+  assert.match(worker,/const maxTokens=lachugaDialog\?8192:greeting\?128:/);
   assert.match(app,/void save\(\)/);
   assert.deepEqual(CHAPTER_LIMITS,[4500,9000,14000,20000,32000]);
 });
