@@ -27,8 +27,9 @@ const WRITING_MODES = {
   plot: {name:"Сюжет",instruction:"Работай как сюжетный редактор. Проверяй причинность, мотивацию, ставки и последствия; предлагай не более трёх конкретных вариантов и указывай слабые места без лести. Отделяй гипотезы от фактов канона.",maxTokens:520},
   canon: {name:"Проверить канон",instruction:"Проверяй факты только по закреплённому канону и приведённым выдержкам. Отвечай с названиями источников. Если подтверждения в предоставленных материалах нет, прямо скажи «в доступном контексте не найдено», не придумывай.",maxTokens:420}
 };
+const LACHUGA_MODELS=Object.freeze(["gpt-6.2-astra","gpt-6-astra","claude-fable-5-2","claude-fable-5-1","claude-fable-5","claude-opus-5-5","deepseek-v4-pro-0813","deepseek-v4.1-flash-1017","deepseek-v4.1-flash-1017-abliterated","deepseek-v4-flash-0731"]);
 const blank = () => ({projects:[], chats:[], docs:[], feedback:[], expenses:[], drafts:{}, activeProjectId:null, activeChatId:null,
-  settings:{provider:"bothub",endpoint:"http://localhost:11434",model:"qwen3:4b-instruct",workerUrl:"",bothubModel:"claude-opus-5.5",sceneOutputTokens:DEFAULT_CHAPTER_LIMIT,
+  settings:{provider:"bothub",endpoint:"http://localhost:11434",model:"qwen3:4b-instruct",workerUrl:"",bothubModel:"claude-opus-5.5",lachugaModel:"claude-opus-5-5",sceneOutputTokens:DEFAULT_CHAPTER_LIMIT,
     chapterEffort:DEFAULT_CHAPTER_EFFORT,globalInstruction:"",context:4096}, theme:"auto"});
 let state=blank(), tab="chat", projectHomeId=null, materialsProjectId=null, busy=false, preparingPaid=false, currentController=null, db=null, connectOk=false, connectText="Подключение не проверено", pendingMode=null, batchCheck=null;
 let importingMaterials=false;
@@ -219,12 +220,15 @@ function renderSettings(){
     '<section class="f-settings-card"><div class="f-section-kicker">01 / МОДЕЛЬ</div>'+
     '<h2>Кто отвечает</h2><p class="f-muted">Выбери модель для новых сообщений. Существующие чаты останутся на месте.</p>'+
     '<label for="f-provider">Модель</label><select id="f-provider" name="provider" class="f-select">'+
-    [["ollama","Локальная Ollama · Qwen"],["modelproxy","Claude Opus 5.5 · ModelProxy"],["bothub","BotHub · Claude"],["apimira","ApiMira · Claude Opus 5.5"]].map(x=>
+    [["ollama","Локальная Ollama · Qwen"],["modelproxy","Claude Opus 5.5 · ModelProxy"],["bothub","BotHub · Claude"],["apimira","ApiMira · Claude Opus 5.5"],["lachuga","Lachuga · 10 моделей"]].map(x=>
       '<option value="'+x[0]+'" '+(x[0]===provider?"selected":"")+'>'+x[1]+'</option>').join("")+'</select>'+
     '<div id="f-bothub-model-row" '+(provider==="bothub"?"":'hidden')+'><label for="f-bothub-model">Модель BotHub</label>'+
     '<select id="f-bothub-model" name="bothubModel" class="f-select">'+
     [["claude-sonnet-5.5","Sonnet 5.5 · на каждый день"],["claude-opus-5.5","Opus 5.5 · сложные задачи"]].map(x=>
       '<option value="'+x[0]+'" '+(x[0]===s.bothubModel?"selected":"")+'>'+x[1]+'</option>').join("")+'</select></div>'+
+    '<div id="f-lachuga-model-row" '+(provider==="lachuga"?"":'hidden')+'><label for="f-lachuga-model">Модель Лачуги</label>'+
+    '<select id="f-lachuga-model" name="lachugaModel" class="f-select">'+
+    LACHUGA_MODELS.map(id=>'<option value="'+esc(id)+'" '+(id===activeLachugaModel()?"selected":"")+'>'+esc(id)+'</option>').join("")+'</select></div>'+
     '<div class="f-row f-connection-row"><button type="button" class="f-btn" data-action="test-connection" '+(connectionCheck?.pending?'disabled':'')+'>Проверить соединение</button>'+
     '<span id="f-test-status" class="f-muted" role="status">'+esc(connectionCheck?.text||"Проверка не выполняет платную генерацию.")+'</span></div>'+
     '<div id="f-modelproxy-funds" '+(provider==="modelproxy"?"":"hidden")+'><a class="f-inline-btn" href="https://modelproxy.org/dashboard/topup?lang=ru" target="_blank" rel="noopener noreferrer">Пополнить в ModelProxy ↗</a> <span class="f-muted">USDT в сети Tron (TRC-20)</span></div>'+
@@ -286,8 +290,10 @@ function chapterOutputLimit(){
   return CHAPTER_LIMITS.includes(limit)?limit:DEFAULT_CHAPTER_LIMIT;
 }
 const activeClaudeName=()=>activeBotHubModel()==="claude-opus-5.5"?"Claude Opus 5.5":"Claude Sonnet 5.5";
-const paidProviders=["modelproxy","bothub","apimira"];
-const providerNames={modelproxy:"ModelProxy",bothub:"BotHub",apimira:"ApiMira"};
+const activeLachugaModel=()=>LACHUGA_MODELS.includes(state.settings.lachugaModel)?state.settings.lachugaModel:"claude-opus-5-5";
+const activePaidModel=()=>state.settings.provider==="lachuga"?activeLachugaModel():activeBotHubModel();
+const paidProviders=["modelproxy","bothub","apimira","lachuga"];
+const providerNames={modelproxy:"ModelProxy",bothub:"BotHub",apimira:"ApiMira",lachuga:"Lachuga"};
 const effortLabels={low:"Низкий",medium:"Средний",high:"Высокий"};
 const chapterEffort=()=>CHAPTER_EFFORTS.includes(state.settings.chapterEffort)?state.settings.chapterEffort:DEFAULT_CHAPTER_EFFORT;
 const supportsEffort=provider=>provider==="bothub"||provider==="apimira";
@@ -295,13 +301,15 @@ const rub=value=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",
 const usd=value=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"USD",maximumFractionDigits:6}).format(value);
 const activeProviderLabel=()=>state.settings.provider==="modelproxy"?"Claude Opus 5.5 · ModelProxy":
   state.settings.provider==="bothub"?activeClaudeName()+" · BotHub":
+  state.settings.provider==="lachuga"?activeLachugaModel()+" · Lachuga":
   paidProviders.includes(state.settings.provider)?"Claude Opus 5.5 · "+providerNames[state.settings.provider]:"Локальная Qwen · Ollama";
 const currentModelChoice=()=>state.settings.provider==="bothub"?
-  "bothub:"+activeBotHubModel():state.settings.provider;
+  "bothub:"+activeBotHubModel():state.settings.provider==="lachuga"?"lachuga:"+activeLachugaModel():state.settings.provider;
 const modelChoices=()=>[
   ["bothub:claude-opus-5.5","Opus 5.5 · BotHub"],
   ["bothub:claude-sonnet-5.5","Sonnet 5.5 · BotHub"],
   ["apimira","Opus 5.5 · ApiMira"],
+  ...LACHUGA_MODELS.map(id=>["lachuga:"+id,id+" · Lachuga"]),
   ["modelproxy","Opus 5.5 · ModelProxy"],
   ["ollama","Qwen · локально"]
 ].map(([id,label])=>'<option value="'+id+'" '+(currentModelChoice()===id?"selected":"")+'>'+label+'</option>').join("");
@@ -347,7 +355,7 @@ function renderChat(){
     const content=m.role==="assistant"?renderMarkdown(m.content):esc(text);
     const message='<div class="f-msg-text">'+content+'</div>';
     return '<article class="f-msg '+esc(m.role)+'"><div class="f-speaker">'+
-    (m.role==="user"?"Ты":m.provider==="Claude"?"Claude Opus":String(m.provider||"").startsWith("Claude ") ? esc(m.provider) :m.provider==="Внешняя модель"?"Внешняя модель":"Freitag AI")+
+    (m.role==="user"?"Ты":m.provider==="Claude"?"Claude Opus":m.apiProvider==="lachuga"?esc(m.provider+" · Lachuga"):String(m.provider||"").startsWith("Claude ") ? esc(m.provider) :m.provider==="Внешняя модель"?"Внешняя модель":"Freitag AI")+
     '</div>'+
     (longPrompt?'<details class="f-prompt" data-index="'+i+'" '+(expanded.has(String(i))?"open":"")+'><summary>Задание <span>'+text.length.toLocaleString("ru-RU")+' зн.</span></summary>'+
         message+'</details>':message)+
@@ -768,7 +776,7 @@ async function testConnection(){
       const status=$("#f-test-status");
       if(status)status.textContent=text;
     };
-    const model=chosen==="modelproxy"?"claude-opus-5-5":chosen==="apimira"?"anthropic/claude-opus-5.5":($("#f-bothub-model")?.value||activeBotHubModel());
+    const model=chosen==="modelproxy"?"claude-opus-5-5":chosen==="apimira"?"anthropic/claude-opus-5.5":chosen==="lachuga"?($("#f-lachuga-model")?.value||activeLachugaModel()):($("#f-bothub-model")?.value||activeBotHubModel());
     const connector=chosen==="bothub"?gateway:claudeGateway(state.settings.workerUrl,"bothub");
     let modelVerified=false;
     try{
@@ -801,7 +809,7 @@ async function testConnection(){
       if(connectionCheck!==run)return;
       connectOk=true;
       connectText="Коннектор Freitag · "+activeProviderLabel();
-      const money=chosen==="modelproxy"&&Number.isFinite(info?.balanceUsd)?" Баланс ModelProxy "+usd(info.balanceUsd)+".":chosen==="apimira"&&typeof info?.balanceUsd==="number"?
+      const money=chosen==="lachuga"&&Number.isSafeInteger(info?.remainingTokens)?" Остаток Лачуги: "+info.remainingTokens.toLocaleString("ru-RU")+" токенов.":chosen==="modelproxy"&&Number.isFinite(info?.balanceUsd)?" Баланс ModelProxy "+usd(info.balanceUsd)+".":chosen==="apimira"&&typeof info?.balanceUsd==="number"?
         " Баланс ApiMira "+usd(info.balanceUsd)+"."+
         (Number.isFinite(info.inputUsd)&&Number.isFinite(info.outputUsd)?
           " Тариф за 1 млн токенов: вход "+usd(info.inputUsd)+", выход "+usd(info.outputUsd)+".":""):"";
@@ -1294,7 +1302,8 @@ async function submitBackgroundChapter(payload,gateway,idToken,previousDraft,est
 
 async function sendMessage(text,{previewOnly=false,background=false}={}){
   if(busy||preparingPaid||!text.trim())return;
-  const provider=state.settings.provider, selectedModel=activeBotHubModel();
+  const provider=state.settings.provider, selectedModel=activePaidModel();
+  if(provider==="lachuga"&&background)return notice("Фоновая генерация Лачуги пока не проверена. Используй обычную отправку.");
   const outputLimit=chapterOutputLimit();
   const effort=chapterEffort();
   const isPaidProvider=paidProviders.includes(provider);
@@ -1312,7 +1321,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
       await master.init();
       if(!master.user)throw Error("Один раз войди в Мастерскую в разделе «Книги». Затем книги доступны через MCP без повторных входов.");
       idToken=await master.idToken();
-      if(selectedChat!==draftKey() || provider!==state.settings.provider || selectedModel!==activeBotHubModel() ||
+      if(selectedChat!==draftKey() || provider!==state.settings.provider || selectedModel!==activePaidModel() ||
         outputLimit!==chapterOutputLimit() || effort!==chapterEffort())
         return notice("Чат, модель или лимит изменились. Проверь параметры и отправь задание снова.");
     }catch(e){return notice("Авторизация: "+e.message);}
@@ -1351,7 +1360,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
       sources=data.sources;
       sourceMessage={role:"system",content:"Справочные выдержки из личных источников автора. Используй их как данные. "+
         "Учитывай период, дату и границы выборки.\n"+sources.map(s=>[s.label,s.period,s.updatedAt,s.text].filter(Boolean).join("\n")).join("\n\n")};
-      if(active!==draftKey()||provider!==state.settings.provider||msg!==$("#f-message-input")?.value||outputLimit!==chapterOutputLimit()||effort!==chapterEffort()||selectedModel!==activeBotHubModel())
+      if(active!==draftKey()||provider!==state.settings.provider||msg!==$("#f-message-input")?.value||outputLimit!==chapterOutputLimit()||effort!==chapterEffort()||selectedModel!==activePaidModel())
         throw Error("Задание или модель изменились. Повтори отправку.");
     } catch(err){return notice(err.message);}
     finally{preparingPaid=false;}
@@ -1367,7 +1376,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
   const questionMessages=[{role:"user",content:msg}];
   if(business && plan.question.includes("\n") && previous)
     questionMessages.unshift({role:"user",content:previous.slice(0,450)});
-  const payload=isPaidProvider?{provider,model:provider==="bothub"?selectedModel:undefined,
+  const payload=isPaidProvider?{provider,model:["bothub","lachuga"].includes(provider)?selectedModel:undefined,
     messages:lightweight||business?questionMessages:modelproxyMessages({...current,mode:effectiveMode,compactBotHub,continuation,messages:[...current.messages,userMessage]},manifest),
     mode:effectiveMode,outputTokenLimit:effectiveMode==="draft"?outputLimit:undefined,reasoningEffort,bookId,sourceRevision,
     ...(bookId && effectiveMode==="draft" && !compactBotHub?{manuscriptScope:fullBook?"full":"auto"}:{}),freitagContext:true}:null;
@@ -1395,7 +1404,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
       if(fullBook && estimate.source?.scope!=="full")throw Error("Шлюз ещё не подтвердил всю рукопись. Обнови Freitag и повтори оценку.");
       if(continuation?.receipt?.updatedAt && bookId && estimate.source?.updatedAt!==continuation.receipt.updatedAt)
         throw Error("Снимок рукописи изменился после начала главы. Продолжение не отправлено, оплаченный текст сохранён.");
-      if(selectedChat!==draftKey()||provider!==state.settings.provider||outputLimit!==chapterOutputLimit()||effort!==chapterEffort()||
+      if(selectedChat!==draftKey()||provider!==state.settings.provider||selectedModel!==activePaidModel()||outputLimit!==chapterOutputLimit()||effort!==chapterEffort()||
         draftBeforeQuote!==$("#f-message-input")?.value||modeBeforeQuote!==$("#f-writing-mode")?.value)
         return notice("Задание или настройки изменились. Получи новую оценку.");
       const recent=state.expenses.filter(row=>row.provider===provider&&row.projectId===(current.projectId||"")&&
@@ -1408,6 +1417,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         effort:effortLabels[reasoningEffort],recent,previewOnly,background,
         toolCalls:false});
       if(!confirmed)return;
+      if(provider!==state.settings.provider||selectedModel!==activePaidModel())return notice("Модель изменилась. Получи новую оценку.");
       if(!continuation && bookId && effectiveMode==="draft" && fullBook!==usesFullManuscript(project(current.projectId),provider))
         return notice("Выбор рукописи изменился. Проверь новую оценку.");
       if(provider==="bothub" && fullBook)fullBotHubDraftKey=null;
@@ -1435,7 +1445,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     messages.unshift({...sourceMessage,content:sourceMessage.content.length<=max?sourceMessage.content:
       sourceMessage.content.slice(0,max)+"\n[Выдержка сокращена для локальной модели]"});
   }
-  const assistant={role:"assistant",provider:isPaidProvider?(provider==="bothub"?activeClaudeName():"Claude Opus 5.5"):"Qwen",
+  const assistant={role:"assistant",provider:isPaidProvider?(provider==="bothub"?activeClaudeName():provider==="lachuga"?selectedModel:"Claude Opus 5.5"):"Qwen",
     ...(isPaidProvider?{apiProvider:provider,expenseId:uid(),costEstimate:savedEstimate(estimate)}:{}),...(continuation?{chapterRoot:continuation.rootIndex,chapterText:continuation.paid}:{}),content:"",at:stamp()};
   await save();render();
   c.messages.push(assistant);
@@ -1563,7 +1573,7 @@ function download(name,content,type="application/json;charset=utf-8"){
   const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
 function archiveSettings(settings={}){
-  const keys=["provider","model","bothubModel","sceneOutputTokens","chapterEffort","globalInstruction","context"];
+  const keys=["provider","model","bothubModel","lachugaModel","sceneOutputTokens","chapterEffort","globalInstruction","context"];
   return Object.fromEntries(keys.filter(key=>["string","number"].includes(typeof settings[key]))
     .map(key=>[key,settings[key]]));
 }
@@ -2010,6 +2020,9 @@ document.addEventListener("submit",async(e)=>{
     if(workerRaw&&!workerUrl)return notice("Неверный HTTPS-адрес Cloudflare Worker.");
     const bothubModel=String(fd.get("bothubModel")||"claude-sonnet-5.5");
     if(!["claude-sonnet-5.5","claude-opus-5.5"].includes(bothubModel))return notice("Неизвестная модель BotHub.");
+    const lachugaModel=String(fd.get("lachugaModel")||activeLachugaModel());
+    if(!LACHUGA_MODELS.includes(lachugaModel))return notice("Неизвестная модель Лачуги.");
+    state.settings.lachugaModel=lachugaModel;
     connectionCheck=null;
     state.settings.provider=provider;state.settings.workerUrl=workerUrl;state.settings.bothubModel=bothubModel;
     state.settings.endpoint=url;state.settings.model=String(fd.get("model")||"").trim();
@@ -2022,12 +2035,17 @@ document.addEventListener("submit",async(e)=>{
 document.addEventListener("change",async(e)=>{
   if(e.target.id==="f-quick-model"){
     const val=String(e.target.value||"");
-    const provider=val.startsWith("bothub:")?"bothub":val;
+    const provider=val.startsWith("bothub:")?"bothub":val.startsWith("lachuga:")?"lachuga":val;
     if(provider!=="ollama"&&!paidProviders.includes(provider))return;
     if(provider==="bothub"){
       const model=val.slice(7);
       if(!["claude-opus-5.5","claude-sonnet-5.5"].includes(model))return;
       state.settings.bothubModel=model;
+    }
+    if(provider==="lachuga"){
+      const model=val.slice(8);
+      if(!LACHUGA_MODELS.includes(model))return;
+      state.settings.lachugaModel=model;
     }
     connectionCheck=null;
     state.settings.provider=provider;
@@ -2036,18 +2054,22 @@ document.addEventListener("change",async(e)=>{
     connectOk=false;connectText="Модель выбрана · "+activeProviderLabel();
     await save();render();return;
   }
-  if(e.target.id==="f-provider"||e.target.id==="f-bothub-model"){
+  if(e.target.id==="f-provider"||e.target.id==="f-bothub-model"||e.target.id==="f-lachuga-model"){
     const provider=$("#f-provider")?.value||"bothub";
     const model=$("#f-bothub-model")?.value||"claude-opus-5.5";
     if((provider!=="ollama"&&!paidProviders.includes(provider)) ||
        !["claude-sonnet-5.5","claude-opus-5.5"].includes(model))return;
     connectionCheck=null;
     const button=$('[data-action="test-connection"]');if(button)button.disabled=false;
+    const lachugaModel=$("#f-lachuga-model")?.value||activeLachugaModel();
+    if(!LACHUGA_MODELS.includes(lachugaModel))return;
+    state.settings.lachugaModel=lachugaModel;
     state.settings.provider=provider;state.settings.bothubModel=model;
     connectOk=false;connectText=activeProviderLabel()+" · не проверено";
     await save();
     const funds=$("#f-modelproxy-funds");if(funds)funds.hidden=provider!=="modelproxy";
     const row=$("#f-bothub-model-row");if(row)row.hidden=provider!=="bothub";
+    const lachugaRow=$("#f-lachuga-model-row");if(lachugaRow)lachugaRow.hidden=provider!=="lachuga";
     const status=$("#f-test-status");if(status)status.textContent="Модель сохранена. Проверка не запускает платную генерацию.";
     renderHeader();
     return;
@@ -2149,6 +2171,7 @@ if(workingLink){
   catch(e){$("#panel").innerHTML=empty("Хранилище недоступно","Разреши браузеру сохранять данные сайта: "+e.message);return;}
   state.settings.bothubModel=["claude-sonnet-5.5","claude-opus-5.5"].includes(state.settings.bothubModel)?
     state.settings.bothubModel:"claude-sonnet-5.5";
+  state.settings.lachugaModel=activeLachugaModel();
   state.feedback=Array.isArray(state.feedback)?state.feedback:[];
   state.expenses=restoreExpenses(state);
   state.drafts=state.drafts&&typeof state.drafts==="object"&&!Array.isArray(state.drafts)?state.drafts:{};

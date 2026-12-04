@@ -83,6 +83,7 @@ export function openRequestEstimate({estimate, model, memory, effort, recent, pr
   line(figures, "Вход", [input, Number.isFinite(breakdown?.input) ? fmt(breakdown.input) : ""].filter(Boolean).join(" · "));
   line(figures, "Ответ до лимита", Number.isFinite(breakdown?.output) ? fmt(breakdown.output) : "");
   line(figures, "Рассуждения", effort);
+  if(Number.isSafeInteger(estimate.remainingTokens))line(figures,"Остаток пакета Лачуги",number(estimate.remainingTokens)+" токенов");
   if (cost) {
     const balance = estimate.balanceUsd ?? estimate.balanceRub;
     if (Number.isFinite(balance)) line(figures, "Доступный баланс", fmt(balance));
