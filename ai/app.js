@@ -301,6 +301,8 @@ function chapterOutputLimit(){
 const activeClaudeName=()=>activeBotHubModel()==="claude-opus-5.5"?"Claude Opus 5.5":"Claude Sonnet 5.5";
 const activeLachugaModel=()=>LACHUGA_MODELS.includes(state.settings.lachugaModel)?state.settings.lachugaModel:"claude-opus-5-5";
 const activePaidModel=()=>state.settings.provider==="lachuga"?activeLachugaModel():activeBotHubModel();
+const deepseekFastAvailable=()=>state.settings.provider==="lachuga" && activeLachugaModel().startsWith("deepseek-") && !(chat()?.projectId||state.activeProjectId);
+const deepseekFastEnabled=()=>deepseekFastAvailable() && state.settings.deepseekFast===true;
 const paidProviders=["modelproxy","bothub","apimira","lachuga"];
 const providerNames={modelproxy:"ModelProxy",bothub:"BotHub",apimira:"ApiMira",lachuga:"Lachuga"};
 const effortLabels={low:"Низкий",medium:"Средний",high:"Высокий"};
@@ -378,7 +380,8 @@ function renderChat(){
       '<button class="f-inline-btn" type="button" data-action="bothub-receipt" data-i="'+i+'">Проверить списание BotHub</button>':"")+
     (m.apiUsage&&!m.apimiraTokens?'<p class="f-mini">'+esc(apiUsageLabel(m.apiUsage,m.apiRequestId,
       Number.isFinite(m.costRub)||Number.isFinite(m.apimiraCostUsd)||Number.isFinite(m.bothubCostRub)||Number.isFinite(m.bothubCostCaps),m.apiProvider))+'</p>':"")+
-    (m.jobError?'<p class="f-mini">'+esc(m.jobError)+'</p>':"")+
+    (m.timing&&Number.isFinite(m.timing.totalMs)?'<p class="f-mini">'+esc([Number.isFinite(m.timing.firstTextMs)?"До текста: "+(m.timing.firstTextMs/1000).toFixed(1)+" с":"Текст не получен", "Всего: "+(m.timing.totalMs/1000).toFixed(1)+" с", Number.isFinite(m.timing.headersMs)?"До HTTP: "+(m.timing.headersMs/1000).toFixed(1)+" с":"",m.timing.upstreamStatus?"API HTTP "+m.timing.upstreamStatus:""].filter(Boolean).join(" · "))+'</p>':"")+
+     (m.jobError?'<p class="f-mini">'+esc(m.jobError)+'</p>':"")+
     (Number.isSafeInteger(m.delivery?.characters)?'<p class="f-mini f-draft-delivery">'+esc(draftDeliveryLabel(m.delivery))+'</p>':"")+
     (m.interruption?'<p class="f-mini">'+esc(m.interruption)+'</p>':"")+
     (i===c.messages.length-1&&!busy&&paidProviders.includes(state.settings.provider)&&chapterContinuation(c.messages,CONTINUE_CHAPTER)?'<div class="f-feedback-actions"><button type="button" class="f-btn" data-action="resume-chapter">Продолжить главу</button></div>':"")+
@@ -460,6 +463,7 @@ function renderChat(){
       (p?.masterBookId && paidProviders.includes(state.settings.provider) && (c?.mode||pendingMode||"draft")==="draft"?
         '<label class="f-book-scope">Рукопись для глав<select id="f-book-scope" class="f-select" '+(busy?'disabled':'')+'>'+
         '<option value="auto">'+(state.settings.provider==="bothub"?'Канон и две главы':'По заданию')+'</option><option value="full" '+(usesFullManuscript(p)?'selected':'')+'>'+ (state.settings.provider==="bothub"?'Вся рукопись один раз':'Вся рукопись')+'</option></select></label>':"")+
+      (!p&&deepseekFastAvailable()?'<label class="f-book-scope"><input type="checkbox" id="f-deepseek-fast" '+(deepseekFastEnabled()?"checked":"")+' '+(busy||preparingPaid?"disabled":"")+'/> Быстрый ответ DeepSeek (эксперимент)</label>':"")+
       (canSearchBook?'<button type="button" data-action="search-book-context" '+(busy?"disabled":"")+'>Найти фразу в книге</button>':"")+
       (paidProviders.includes(state.settings.provider)?'<button type="button" data-action="preview-chapter" '+(busy?"disabled":"")+'>Контекст и цена</button>':"")+
       (paidProviders.includes(state.settings.provider)&&state.settings.provider!=="lachuga"&&(c?.mode||pendingMode||(p?"draft":"dialog"))==="draft"?
@@ -1331,6 +1335,7 @@ async function submitBackgroundChapter(payload,gateway,idToken,previousDraft,est
 async function sendMessage(text,{previewOnly=false,background=false}={}){
   if(busy||preparingPaid||!text.trim())return;
   const provider=state.settings.provider, selectedModel=activePaidModel();
+  const deepseekFast=deepseekFastEnabled();
   if(provider==="lachuga"&&background)return notice("Фоновая генерация Лачуги пока не проверена. Используй обычную отправку.");
   const outputLimit=chapterOutputLimit();
   const effort=chapterEffort();
@@ -1408,6 +1413,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
   const payload=isPaidProvider?{provider,model:["bothub","lachuga"].includes(provider)?selectedModel:undefined,
     messages:lightweight||business?questionMessages:modelproxyMessages({...current,mode:effectiveMode,compactBotHub,continuation,messages:[...current.messages,userMessage]},manifest),
     mode:effectiveMode,outputTokenLimit:effectiveMode==="draft"?outputLimit:undefined,reasoningEffort,bookId,sourceRevision,
+    ...(deepseekFast && personal && effectiveMode==="dialog"?{deepseekFast:true}:{}),
     ...(bookId && effectiveMode==="draft" && !compactBotHub?{manuscriptScope:fullBook?"full":"auto"}:{}),freitagContext:true}:null;
   if(continuation&&payload){
     if(payload.messages.some(m=>m.content.length>130000)||payload.messages.reduce((n,m)=>n+m.content.length,0)>180000)
@@ -1434,7 +1440,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
       if(continuation?.receipt?.updatedAt && bookId && estimate.source?.updatedAt!==continuation.receipt.updatedAt)
         throw Error("Снимок рукописи изменился после начала главы. Продолжение не отправлено, оплаченный текст сохранён.");
       if(selectedChat!==draftKey()||provider!==state.settings.provider||selectedModel!==activePaidModel()||outputLimit!==chapterOutputLimit()||effort!==chapterEffort()||
-        draftBeforeQuote!==$("#f-message-input")?.value||modeBeforeQuote!==$("#f-writing-mode")?.value)
+        deepseekFast!==deepseekFastEnabled()||draftBeforeQuote!==$("#f-message-input")?.value||modeBeforeQuote!==$("#f-writing-mode")?.value)
         return notice("Задание или настройки изменились. Получи новую оценку.");
       const recent=state.expenses.filter(row=>row.provider===provider&&row.projectId===(current.projectId||"")&&
         Object.keys(row.charges||{}).length).sort((a,b)=>String(b.at).localeCompare(String(a.at)))[0];
@@ -1446,7 +1452,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         effort:effortLabels[reasoningEffort],recent,previewOnly,background,
         toolCalls:false});
       if(!confirmed)return;
-      if(provider!==state.settings.provider||selectedModel!==activePaidModel())return notice("Модель изменилась. Получи новую оценку.");
+      if(provider!==state.settings.provider||selectedModel!==activePaidModel()||deepseekFast!==deepseekFastEnabled())return notice("Модель или режим изменились. Получи новую оценку.");
       if(!continuation && bookId && effectiveMode==="draft" && fullBook!==usesFullManuscript(project(current.projectId),provider))
         return notice("Выбор рукописи изменился. Проверь новую оценку.");
       if(provider==="bothub" && fullBook)fullBotHubDraftKey=null;
@@ -1487,6 +1493,8 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
   const target=el.querySelector(".f-msg-text");
   currentController=new AbortController();
   let checkpointTimer=null,firstFragment=true;
+  const started=performance.now();
+  if(isPaidProvider)assistant.timing={};
   if(isPaidProvider)assistant.receiving=true;
   try{
     const res=isPaidProvider?await fetch(gateway+"/chat",{
@@ -1498,8 +1506,10 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
       body:JSON.stringify({model:state.settings.model,stream:true,messages,think:false,keep_alive:"5m",
         options:{num_ctx:Number(state.settings.context)||4096,num_predict:(WRITING_MODES[c.mode]||WRITING_MODES.dialog).maxTokens}}),
       signal:currentController.signal});
+    if(isPaidProvider)assistant.timing.headersMs=Math.round(performance.now()-started);
     if(!res.ok){
       const error=await res.json().catch(()=>null);
+      if(isPaidProvider){assistant.timing.httpStatus=res.status;if(Number.isInteger(error?.upstreamStatus))assistant.timing.upstreamStatus=error.upstreamStatus;}
       if(isPaidProvider && error?.requestId){
         assistant.apiRequestId=error.requestId;
         if(provider==="apimira")assistant.apimiraRequestId=error.requestId;
@@ -1558,7 +1568,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         target.classList.remove("pending");target.textContent=assistant.content;
         if(follow)log.scrollTop=log.scrollHeight;
         // Persist long chapters during streaming; closing the tab must not erase paid text.
-        if(firstFragment){firstFragment=false;void save();}
+        if(firstFragment){firstFragment=false;if(isPaidProvider)assistant.timing.firstTextMs=Math.round(performance.now()-started);void save();}
         else if(checkpointTimer===null)checkpointTimer=setTimeout(()=>{checkpointTimer=null;void save();},1000);
       }
     };
@@ -1598,6 +1608,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     connectOk=false;connectText=e.name==="AbortError"?"Ответ остановлен":isPaidProvider?"Ошибка · "+failedModel:"Нет соединения";
   }finally{
     clearTimeout(checkpointTimer);delete assistant.receiving;
+    if(isPaidProvider)assistant.timing.totalMs=Math.round(performance.now()-started);
     rememberExpense(assistant,c);
     busy=false;currentController=null;c.updated=stamp();await save();render();
     if(assistant.apimiraRequestId)void readApimiraReceipt(assistant,c,gateway,idToken).catch(()=>{});
@@ -2120,6 +2131,11 @@ document.addEventListener("change",async(e)=>{
     const lengthRow=$("#f-chapter-limit-wrap");if(lengthRow)lengthRow.hidden=e.target.value!=="draft";
     const effortRow=$("#f-effort-wrap");if(effortRow)effortRow.hidden=e.target.value!=="draft";
     return;
+  }
+  if(e.target.id==="f-deepseek-fast"){
+    if(busy||preparingPaid||!deepseekFastAvailable())return;
+    state.settings.deepseekFast=e.target.checked;
+    await save();return;
   }
   if(e.target.id==="f-chapter-limit"){
     const limit=Number(e.target.value);
