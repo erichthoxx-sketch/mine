@@ -27,7 +27,8 @@ const PROVIDERS = Object.freeze({
   apimira: Object.freeze({
     name: "ApiMira", model: APIMIRA_MODEL, secret: "APIMIRA_API_KEY",
     endpoint: APIMIRA_API + "/chat/completions"
-  })
+  }),
+  lachuga: LACHUGA_PROVIDER
 });
 const ORIGINS = new Set(["https://erichthoxx-sketch.github.io", "https://freitag-ai-test.pages.dev", "http://localhost:8765", "http://127.0.0.1:8765"]);
 const allowedOrigin = origin => {
@@ -818,6 +819,15 @@ const PUBLIC_RATES={
   "claude-sonnet-5.5":{input:235.71,output:1178.57,currency:"RUB",tariff:"Публичный тариф BotHub ECO"},
   "claude-opus-5-5":{input:.30,output:1.50,currency:"USD",tariff:"Публичный тариф ModelProxy"}
 };
+function lachugaEstimate(model,messages,maxTokens,remainingTokens){
+  const inputTokens=Math.ceil(messages.reduce((n,m)=>n+8+m.content.length,0));
+  const multiplier=model==="claude-opus-5-5"?4:["claude-fable-5","claude-fable-5-1"].includes(model)?8:null;
+  if(multiplier===null)return {ready:remainingTokens>0,remainingTokens,inputTokens,approximate:true,tariff:"Коэффициент модели пока не подтверждён; цена неизвестна"};
+  const input=inputTokens*multiplier*5.10/1e6,output=maxTokens*multiplier*5.10/1e6;
+  return {ready:(inputTokens+maxTokens)*multiplier<=remainingTokens,remainingTokens,inputTokens,approximate:true,
+    tariff:"Оценка по пакету 100 млн за 510 ₽ и заявленному коэффициенту ×"+multiplier,
+    costBreakdown:{currency:"RUB",input,output},estimateRub:Math.ceil((input+output)*100)/100};
+}
 function publicEstimate(model,messages,maxTokens){
   const rate=PUBLIC_RATES[model];
   if(!rate)return {};
@@ -942,7 +952,9 @@ async function generate(req, env, estimateOnly = false, background = false) {
         typeof x.content !== "string" || x.content.length > 130000) ||
       entries.reduce((n, x) => n + x.content.length, 0) > 180000)
     return fail(req, 400, "Неверный формат сообщений.");
-  const model = input.provider === "bothub" ? (input.model || provider.model) : provider.model;
+  const model = ["bothub","lachuga"].includes(providerId) ? (input.model || provider.model) : provider.model;
+  if(providerId==="lachuga" && !isLachugaModel(model))return fail(req,400,"Неизвестная модель Лачуги.");
+  if(providerId==="lachuga" && !env.LACHUGA_ORDER_ID)return fail(req,503,"Не настроен идентификатор заказа Лачуги.");
   if (input.provider === "bothub" && !BOTHUB_MODELS.includes(model))
     return fail(req, 400, "Эта модель BotHub не разрешена.");
   if(input.provider==="apimira" && model!==APIMIRA_MODEL)
@@ -961,6 +973,8 @@ async function generate(req, env, estimateOnly = false, background = false) {
     return fail(req,400,"Неизвестный режим рукописи.");
   if (full && (!isDraft || !input.bookId || !useMcp))
     return fail(req,424,"Для всей рукописи выбери главу и книгу с подключённой Мастерской.");
+  if(providerId==="lachuga" && !estimateOnly && !input.contextQuote)return fail(req,409,"Сначала подтверди оценку Лачуги.");
+  if(providerId==="lachuga" && background)return fail(req,400,"Фоновая генерация Лачуги пока не проверена.");
   if (full && !estimateOnly && !(apimira ? input.apimiraQuote : input.contextQuote))
     return fail(req,409,"Сначала подтверди оценку для всей рукописи.");
   if(background && (!isDraft || !(apimira ? input.apimiraQuote : input.contextQuote)))
@@ -1017,7 +1031,7 @@ async function generate(req, env, estimateOnly = false, background = false) {
       }
     }catch(e){return json(req,424,{error:e.message,code:"BOOK_SOURCE"});}
   }
-  if(!input.freitagContext && useMcp && !isDraft && !separateGateway && !estimateOnly){
+  if(providerId!=="lachuga" && !input.freitagContext && useMcp && !isDraft && !separateGateway && !estimateOnly){
     try{return await mcpToolsCompletion(req,env,provider,model,messages,
       greeting?"":(input.bookId||""),maxTokens,greeting?"dialog":input.mode);}
     catch(e){return fail(req,502,"MCP: "+e.message);}
@@ -1034,6 +1048,18 @@ async function generate(req, env, estimateOnly = false, background = false) {
   };
   if(input.contextQuote && input.contextQuote!==await requestFingerprint(body))
     return fail(req,409,"Задание или снимок книги изменились. Получи новую оценку.");
+  if(providerId==="lachuga"){
+    try{
+      const account=await readLachugaAccount(env);
+      if(!account.models.includes(model))return fail(req,403,"Модель недоступна этому ключу Лачуги.");
+      if(account.remainingTokens===0)return fail(req,402,"Баланс Лачуги исчерпан.");
+      if(estimateOnly){
+        const estimate=lachugaEstimate(model,messages,maxTokens,account.remainingTokens);
+        return json(req,200,{ok:true,...estimate,outputTokenLimit:maxTokens,fingerprint:await requestFingerprint(body),...(quoteSource?{source:quoteSource}:{})});
+      }
+      if(!lachugaEstimate(model,messages,maxTokens,account.remainingTokens).ready)return fail(req,402,"Недостаточно токенов Лачуги для оценки запроса.");
+    }catch{return fail(req,502,"Не удалось проверить баланс Лачуги. Генерация не запускалась.");}
+  }
   if (apimira) {
     const quote=await apimiraQuote(req,env,body,estimateOnly?null:input.apimiraQuote,quoteSource);
     if(quote)return quote;
@@ -1057,7 +1083,7 @@ async function openProviderStream(req,env,{providerId,bothubChapter,body}){
       headers: { Authorization:"Bearer "+env[provider.secret],
         "Content-Type":"application/json", Accept:"text/event-stream",
         ...(bothubChapter?{"anthropic-version":"2023-06-01"}:{}) },
-      ...(providerId==="apimira"||bothubChapter?{redirect:"manual"}:{}),
+      ...(providerId==="apimira"||providerId==="lachuga"||bothubChapter?{redirect:"manual"}:{}),
       // Глава приходит постепенно и может писаться дольше пяти минут.
       body: JSON.stringify(body), signal:req.signal
     });
@@ -1389,7 +1415,8 @@ export default {
           availableProviders: {
             modelproxy: !!env.MODELPROXY_API_KEY && !!env.OWNER_UID,
             bothub: bothubConfigured,
-            apimira: !!env.APIMIRA_API_KEY && !!env.OWNER_UID
+            apimira: !!env.APIMIRA_API_KEY && !!env.OWNER_UID,
+            lachuga: !!env.LACHUGA_API_KEY && !!env.LACHUGA_ORDER_ID && !!env.OWNER_UID
           },
           booksConnected: !!env.BOOKS || (!!env.BOOKS_MCP_URL && !!env.MCP_READ_KEY),
           autoSyncSupported: !separate && !!env.BOOKS && typeof env.BOOKS.put === "function" });
