@@ -152,6 +152,9 @@ try {
         if(body.provider==="bothub" ? !workingRoute : !providerRoute)
           throw Error("Неверный шлюз для "+body.provider);
         window.submitted.push(body);
+        if(window.failDeepSeek && body.provider==="lachuga"){
+          return Promise.resolve(Response.json({error:"Lachuga · генерация: HTTP 503."},{status:503}));
+        }
         const bytes=new TextEncoder();
         return Promise.resolve(new Response(new ReadableStream({start(controller){
           const data=value=>controller.enqueue(bytes.encode("data: "+JSON.stringify(value)+"\r\n\r\n"));
@@ -563,6 +566,17 @@ try {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       if(screenshots)await page.screenshot({path:screenshots+"/expenses-"+width+".png",fullPage:true});
     }
+    await chooseProvider("lachuga");
+    await page.locator("#f-chat-project").selectOption("");
+    await page.locator("#f-quick-model").selectOption("lachuga:deepseek-v4.1-flash-1017-abliterated");
+    await page.evaluate(()=>{window.failDeepSeek=true;});
+    await page.locator("#f-message-input").fill("Привет!");
+    const beforeFailure=await page.evaluate(()=>window.submitted.length);
+    await page.locator('#f-chat-form button[type="submit"]').click();
+    await approve();
+    await page.getByText("Ошибка (DeepSeek V4.1 Flash Abliterated · Lachuga): Lachuga · генерация: HTTP 503.",{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.submitted.length),beforeFailure+1);
+    assert.equal(await page.evaluate(()=>window.submitted.at(-1).model),"deepseek-v4.1-flash-1017-abliterated");
     assert.deepEqual(errors,[]);
     await page.close();
     console.log("Проверено получение и сохранение главы при ширине "+width+" px");
