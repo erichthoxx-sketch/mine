@@ -307,7 +307,7 @@ const paidProviders=["modelproxy","bothub","apimira","lachuga"];
 const providerNames={modelproxy:"ModelProxy",bothub:"BotHub",apimira:"ApiMira",lachuga:"Lachuga"};
 const effortLabels={low:"Низкий",medium:"Средний",high:"Высокий"};
 const chapterEffort=()=>CHAPTER_EFFORTS.includes(state.settings.chapterEffort)?state.settings.chapterEffort:DEFAULT_CHAPTER_EFFORT;
-const supportsEffort=provider=>provider==="bothub"||provider==="apimira";
+const supportsEffort=provider=>provider==="bothub"||provider==="apimira"||(provider==="lachuga"&&activeLachugaModel().startsWith("claude-"));
 const rub=value=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",maximumFractionDigits:4}).format(value);
 const usd=value=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"USD",maximumFractionDigits:6}).format(value);
 const activeProviderLabel=()=>state.settings.provider==="modelproxy"?"Claude Opus 5.5 · ModelProxy":
@@ -380,6 +380,7 @@ function renderChat(){
       '<button class="f-inline-btn" type="button" data-action="bothub-receipt" data-i="'+i+'">Проверить списание BotHub</button>':"")+
     (m.apiUsage&&!m.apimiraTokens?'<p class="f-mini">'+esc(apiUsageLabel(m.apiUsage,m.apiRequestId,
       Number.isFinite(m.costRub)||Number.isFinite(m.apimiraCostUsd)||Number.isFinite(m.bothubCostRub)||Number.isFinite(m.bothubCostCaps),m.apiProvider))+'</p>':"")+
+    (m.apiProvider==="lachuga"&&m.requestedModel?'<p class="f-mini">'+esc(["Запрошена: "+m.requestedModel,"API сообщает: "+(m.reportedModel||"модель не указана"),m.requestedEffort?"Усилия: "+(effortLabels[m.requestedEffort]||m.requestedEffort):"",typeof m.reasoningObserved==="boolean"?(m.reasoningObserved?"Получены признаки рассуждений":"Рассуждения в потоке не наблюдались"):"",m.finishReason?"Завершение: "+m.finishReason:""].filter(Boolean).join(" · "))+'</p>':"")+
     (m.timing&&Number.isFinite(m.timing.totalMs)?'<p class="f-mini">'+esc([Number.isFinite(m.timing.firstTextMs)?"До текста: "+(m.timing.firstTextMs/1000).toFixed(1)+" с":"Текст не получен", "Всего: "+(m.timing.totalMs/1000).toFixed(1)+" с", Number.isFinite(m.timing.headersMs)?"До HTTP: "+(m.timing.headersMs/1000).toFixed(1)+" с":"",m.timing.upstreamStatus?"API HTTP "+m.timing.upstreamStatus:""].filter(Boolean).join(" · "))+'</p>':"")+
      (m.jobError?'<p class="f-mini">'+esc(m.jobError)+'</p>':"")+
     (Number.isSafeInteger(m.delivery?.characters)?'<p class="f-mini f-draft-delivery">'+esc(draftDeliveryLabel(m.delivery))+'</p>':"")+
@@ -1482,7 +1483,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
       sourceMessage.content.slice(0,max)+"\n[Выдержка сокращена для локальной модели]"});
   }
   const assistant={role:"assistant",provider:isPaidProvider?(provider==="bothub"?activeClaudeName():provider==="lachuga"?selectedModel:"Claude Opus 5.5"):"Qwen",
-    ...(isPaidProvider?{apiProvider:provider,expenseId:uid(),costEstimate:savedEstimate(estimate)}:{}),...(continuation?{chapterRoot:continuation.rootIndex,chapterText:continuation.paid}:{}),content:"",at:stamp()};
+    ...(isPaidProvider?{apiProvider:provider,expenseId:uid(),costEstimate:savedEstimate(estimate),...(provider==="lachuga"?{requestedModel:selectedModel,requestedEffort:reasoningEffort}: {})}:{}),...(continuation?{chapterRoot:continuation.rootIndex,chapterText:continuation.paid}:{}),content:"",at:stamp()};
   await save();render();
   c.messages.push(assistant);
   const el=document.createElement("div");el.className="f-msg assistant";
@@ -1552,6 +1553,10 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
         if(!obj || !Array.isArray(obj.choices))throw Error("Провайдер вернул неизвестный формат потока.");
         const reason=obj.choices?.[0]?.finish_reason;
         if(reason){finishReason=String(reason);streamFinished=true;}
+        if(provider==="lachuga"){
+          if(typeof obj.model==="string"&&/^[A-Za-z0-9._:/-]{1,120}$/.test(obj.model))assistant.reportedModel=obj.model;
+          if(obj.reasoning_observed===true)reasoningSeen=true;
+        }
         const delta=obj.choices?.[0]?.delta;
         if(provider==="lachuga" && (typeof delta?.reasoning_content==="string"&&delta.reasoning_content.length || typeof delta?.reasoning==="string"&&delta.reasoning.length))reasoningSeen=true;
         const fragment=delta?.content;
@@ -1584,6 +1589,7 @@ async function sendMessage(text,{previewOnly=false,background=false}={}){
     }
     pending+=decoder.decode();
     if(pending.trim())consume(pending.trimEnd());
+    if(provider==="lachuga"){assistant.reasoningObserved=reasoningSeen;assistant.finishReason=finishReason;}
     if(!assistant.content){
       const detail=finishReason==="length"?"Достигнут лимит генерации.":finishReason==="stop"?"Провайдер завершил поток без видимого ответа.":finishReason?"Причина завершения: "+finishReason+".":"Завершение потока не подтверждено.";
       throw Error("Модель не вернула видимый текст. "+(reasoningSeen?"Получены фрагменты рассуждений. ":"")+detail+" Проверь расходы перед повтором.");
