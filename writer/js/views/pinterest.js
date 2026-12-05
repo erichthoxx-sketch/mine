@@ -30,6 +30,8 @@ export function mountPinterest(root,a){
  // Смена аккаунта не переносит черновики и изображения между аккаунтами.
  s.root=root;s.a=a;
  const books=()=>catalogOf(s.a.ctx().wbooks||[]);
+ const agentBooks=()=>books().filter(b=>!s.agentBook||b.id===s.agentBook);
+ const agentPins=()=>s.pins.filter(p=>!s.agentBook||p.bookId===s.agentBook);
  const author=()=>s.a.ctx().settings?.pseudonym||'Лана Фрейтаг';
  const active=()=>s.a.store.user?.uid===account||account==='local-demo'&&!s.a.store.user?.uid;
  const save=()=>{if(s.problem)return false;try{localStorage.setItem(key,JSON.stringify({...snapshotPayload(s.pins,s.done,s.ideas),revision:s.revision}));return true;}catch(e){s.problem='Не удалось сохранить локальный архив: '+e.message;return false;}};
@@ -46,7 +48,7 @@ export function mountPinterest(root,a){
      (s.message?'<p role="status" class="small">'+esc(s.message)+'</p>':'')+
      '<div class="chips">'+tabs.map(([id,t])=>'<button type="button" class="chip'+(s.tab===id?' on':'')+'" data-pin-act="tab" data-v="'+id+'">'+esc(t)+'</button>').join('')+'</div>';
    if(s.tab==='ideas'){
-     r.insertAdjacentHTML('beforeend','<h3>ИИ-маркетолог</h3><p class="small muted">Бесплатный режим: скопируйте запрос в ChatGPT или Claude и вставьте JSON-ответ сюда. Передаются только названия, жанры, теги и история пинов, без рукописей. Если Ollama уже запущена на вашем компьютере, можно получить идеи прямо здесь.</p>'+field('focus','Фокус недели',600,s.focus,true)+field('model','Установленная локальная модель Ollama',100,s.model||'qwen3:4b-instruct',false)+btn('localAI',s.busy?'Выполняется запрос…':'Получить идеи через Ollama')+btn('agent','Скопировать запрос для ИИ')+field('raw','Ответ ИИ (JSON)',60000,s.raw,true)+btn('import','Добавить рекомендации')+'<h3>Что генерировать</h3><p class="small muted">Без живой статистики это гипотезы. ИИ-советы требуют проверки.</p>'+
+     r.insertAdjacentHTML('beforeend','<h3>Pinterest-агент</h3><p class="small muted">Бесплатный режим: скопируйте запрос в ChatGPT или Claude и вставьте JSON-ответ сюда. Передаются только названия, жанры, теги и история пинов, без рукописей. Если Ollama уже запущена на вашем компьютере, можно получить идеи прямо здесь.</p><label>Книга для агента<select name="agentBook"><option value="">Весь каталог</option>'+books().map(b=>'<option value="'+esc(b.id)+'"'+(s.agentBook===b.id?' selected':'')+'>'+esc(b.title)+'</option>').join('')+'</select></label>'+field('focus','Фокус недели',600,s.focus,true)+field('model','Установленная локальная модель Ollama',100,s.model||'qwen3:4b-instruct',false)+btn('localAI',s.busy?'Выполняется запрос…':'Получить идеи через Ollama')+btn('agent','Скопировать запрос для ИИ')+field('raw','Ответ ИИ (JSON)',60000,s.raw,true)+btn('import','Добавить рекомендации')+'<h3>Что генерировать</h3><p class="small muted">Без живой статистики это гипотезы. ИИ-советы требуют проверки.</p>'+
        (currentIdeas().map((p,i)=>'<div class="item" style="padding:12px 0;border-top:1px solid var(--line,#ddd)"><span class="small muted">'+esc(books().find(b=>b.id===p.bookId)?.title||'Книга')+' · '+esc(p.source==='ai'?'ИИ':'Гипотеза')+'</span><h3>'+esc(p.title)+'</h3><p>'+esc(p.reason)+'</p><p class="small">'+esc(p.prompt)+'</p><div class="row">'+btn('idea','В студию',i)+btn('prompt','Копировать промт',i)+'</div></div>').join('')||'<p>Пока нет рекомендаций.</p>'));
    }else if(s.tab==='pins'){
      r.insertAdjacentHTML('beforeend','<div class="row">'+btn('new','+ Пин')+btn('export','Экспорт JSON')+btn('cloudSave','Сохранить в облако')+btn('cloudLoad','Загрузить из облака')+'</div><p class="small muted">Версия облака: '+s.revision+' · Готовых: '+s.pins.filter(p=>p.status==='ready').length+'</p>');
@@ -84,6 +86,7 @@ export function mountPinterest(root,a){
  });
  root.addEventListener('change',e=>{
    const el=e.target;
+   if(el.name==='agentBook'){s.agentBook=el.value;return;}
    if(el.dataset.pinBoard){s.boardChoices[el.dataset.pinBoard]=el.value;return;}
    if(el.dataset.pinCheck&&checks.includes(el.dataset.pinCheck)){s.done=el.checked?[...new Set([...s.done,el.dataset.pinCheck])]:s.done.filter(x=>x!==el.dataset.pinCheck);save();render();return;}
    if(!el.matches('[data-pin-file]')||!s.editing||!el.files?.[0])return;
@@ -93,7 +96,7 @@ export function mountPinterest(root,a){
  root.addEventListener('click',e=>{
    const el=e.target.closest('[data-pin-act]');if(!el||s.busy)return;
    const {pinAct:act,v}=el.dataset,p=s.pins.find(x=>x.id===v),ideas=currentIdeas();
-   if(act==='agent')return copy(agentPrompt(books(),s.pins,author(),s.focus));
+   if(act==='agent')return copy(agentPrompt(agentBooks(),agentPins(),author(),s.focus));
    if(act==='prompt'&&ideas[Number(v)])return copy(ideas[Number(v)].prompt);
    if(act==='copy'&&p)return copy(bundle(p));
    if(act==='export')return copy(JSON.stringify(snapshotPayload(s.pins,s.done,s.ideas),null,2));
@@ -114,8 +117,8 @@ export function mountPinterest(root,a){
        if(!active())return;
        p.status='published';save();s.message='Pinterest подтвердил отправку. ID пина: '+result.pinId+'. Публичность зависит от уровня доступа.';
      }
-     if(act==='localAI'){if(!window.confirm('Передать метаданные книг и историю пинов запущенной на этом компьютере Ollama?'))return;s.message='Запрашиваю рекомендации локальной модели…';render();const ideas=await localIdeas({books:books(),pins:s.pins,author:author(),focus:s.focus,model:s.model});if(!active())return;s.ideas=ideas;save();s.message='Рекомендации локальной модели добавлены';}
-     if(act==='import'){s.ideas=parseAgentIdeas(s.raw,books());s.raw='';save();s.message='Рекомендации ИИ добавлены';}
+     if(act==='localAI'){if(!window.confirm('Передать метаданные книг и историю пинов запущенной на этом компьютере Ollama?'))return;s.message='Запрашиваю рекомендации локальной модели…';render();const ideas=await localIdeas({books:agentBooks(),pins:agentPins(),author:author(),focus:s.focus,model:s.model});if(!active())return;s.ideas=ideas;save();s.message='Рекомендации локальной модели добавлены';}
+     if(act==='import'){s.ideas=parseAgentIdeas(s.raw,agentBooks());s.raw='';save();s.message='Рекомендации ИИ добавлены';}
      if(act==='tab'&&leave()){clearPreview();s.editing=null;s.dirty=false;s.tab=v;}
      if(act==='idea'&&ideas[Number(v)]&&leave()){edit(ideas[Number(v)]);s.dirty=false;}
      if(act==='new'&&leave()){edit();s.dirty=false;}
