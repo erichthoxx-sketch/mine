@@ -996,7 +996,7 @@ async function generate(req, env, estimateOnly = false, background = false) {
   if(deepseekFast && !(providerId==="lachuga" && model.startsWith("deepseek-") && !input.bookId && !isDraft && input.mode==="dialog"))
     return fail(req,400,"Быстрый режим доступен только для личных диалогов DeepSeek через Лачугу.");
   const bothubChapter = providerId === "bothub" && isDraft;
-  const effort = (bothubChapter || apimira && isDraft) ? input.reasoningEffort : undefined;
+  const effort = (bothubChapter || apimira && isDraft || providerId==="lachuga" && isLachugaClaude(model) && isDraft) ? input.reasoningEffort : undefined;
   if(effort!==undefined && !CHAPTER_EFFORTS.includes(effort))
     return fail(req,400,"Выбери низкий, средний или высокий уровень рассуждений.");
   let quoteSource;
@@ -1046,7 +1046,7 @@ async function generate(req, env, estimateOnly = false, background = false) {
     catch(e){return fail(req,502,"MCP: "+e.message);}
   }
   const nativeLachuga=providerId==="lachuga" && isLachugaClaude(model);
-  const body = nativeLachuga ? lachugaClaudeBody(model,messages,maxTokens) : bothubChapter ? {
+  const body = nativeLachuga ? {...lachugaClaudeBody(model,messages,maxTokens),...(effort?{output_config:{effort}}:{})} : bothubChapter ? {
     model, stream:true, max_tokens:maxTokens, thinking:{type:"adaptive"}, output_config:{effort:effort||"low"},
     system:messages.filter(m=>m.role==="system").map(m=>({type:"text",text:m.content})),
     messages:messages.filter(m=>m.role!=="system")
@@ -1119,8 +1119,14 @@ function anthropicChapterStream(body) {
     const data = source.slice(5).trim();
     if (!data || data==="[DONE]") return;
     const event = JSON.parse(data);
-    if(event.type==="message_start"&&validRequestId(event.message?.id))
-      send(controller,{choices:[],request_id:event.message.id});
+    if(event.type==="message_start"){
+      const id=event.message?.id,model=event.message?.model;
+      const reportedModel=typeof model==="string"&&/^[A-Za-z0-9._:/-]{1,120}$/.test(model)?model:undefined;
+      if(validRequestId(id)||reportedModel)send(controller,{choices:[],...(validRequestId(id)?{request_id:id}:{}),...(reportedModel?{model:reportedModel}:{})});
+    }
+    if(event.type==="content_block_start"&&["thinking","redacted_thinking"].includes(event.content_block?.type) ||
+       event.type==="content_block_delta"&&event.delta?.type==="thinking_delta")
+      send(controller,{choices:[],reasoning_observed:true});
     const counts=event.message?.usage||event.usage;
     if(Number.isSafeInteger(counts?.input_tokens))usage.prompt_tokens=counts.input_tokens+
       (Number.isSafeInteger(counts.cache_read_input_tokens)?counts.cache_read_input_tokens:0)+
