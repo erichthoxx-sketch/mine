@@ -1255,7 +1255,7 @@ async function refreshExpenses(id,automatic=false){
 }
 
 async function saveBackgroundChapter(job, item){
-  if(busy||preparingPaid)return notice("Дождись завершения текущей операции.");
+  if(busy||preparingPaid||cloudPending)return notice("Дождись завершения текущей операции.");
   if(!job.text)return false;
   let p=project(job.projectId)||state.projects.find(entry=>job.bookId&&entry.masterBookId===job.bookId);
   if(!p&&job.projectId){
@@ -1812,6 +1812,7 @@ document.addEventListener("click",async(e)=>{
     catch(err){notice("Ошибка чтения из Мастерской: "+err.message);}
   }
   if(a==="master-import"){
+    if(busy||preparingPaid||cloudPending)return;
     const b=master.books.find(x=>x.id===id);if(!b)return;
     let p=state.projects.find(x=>x.masterBookId===b.id);
     if(!p){
@@ -1890,10 +1891,10 @@ document.addEventListener("click",async(e)=>{
     await sendMessage(value,{previewOnly:a==="preview-chapter",background:a==="send-background-chapter"});
   }
   if(a==="new-project-chat"){if(!project(id)||!changeWorkspace("work",{projectId:id,chatId:null}))return;await save();tab="chat";render();$("#f-message-input")?.focus();}
-  if(a==="delete-project"){const p=project(id);if(!p||!confirm("Удалить проект «"+p.name+"» и все его чаты и материалы?"))return;
+  if(a==="delete-project"){if(busy||preparingPaid||cloudPending)return;const p=project(id);if(!p||!confirm("Удалить проект «"+p.name+"» и все его чаты и материалы?"))return;
     if(handoff.managed(id))try{await handoff.revoke(id);}catch(e){return notice("Отзыв доступа не подтвердился. "+e.message);}
     state.projects=state.projects.filter(x=>x.id!==id);state.chats=state.chats.filter(x=>x.projectId!==id);state.docs=state.docs.filter(x=>x.projectId!==id);
-    if(state.activeProjectId===id){state.activeProjectId=null;state.activeChatId=null;}await save();render();}
+    if(state.activeProjectId===id){state.activeProjectId=state.projects[0]?.id||null;state.activeChatId=null;projectHomeId=null;}await save();render();}
   if(a==="choose-materials")$("#f-upload")?.click();
   if(a==="open-doc"){
     const doc=state.docs.find(d=>d.id===id);if(doc)openMaterial(doc);
@@ -1917,7 +1918,7 @@ document.addEventListener("click",async(e)=>{
     state.feedback=state.feedback.filter(x=>x.id!==id);await save();render();
   }
   if(a==="rename-chat"){const c=chat();if(!c)return;const v=await openModal("Название чата",[{key:"title",label:"Название",required:true}],{title:c.title});if(v){c.title=v.title.trim();await save();render();}}
-  if(a==="delete-chat"){const c=chat();if(!c||!confirm("Удалить этот чат?"))return;if(state.drafts)delete state.drafts["chat:"+c.id];state.chats=state.chats.filter(x=>x.id!==c.id);state.activeChatId=null;await save();render();}
+  if(a==="delete-chat"){if(busy||preparingPaid||cloudPending)return;const c=chat();if(!c||!confirm("Удалить этот чат?"))return;if(state.drafts)delete state.drafts["chat:"+c.id];state.chats=state.chats.filter(x=>x.id!==c.id);state.activeChatId=null;await save();render();}
   if(a==="copy-answer"){
     const message=chat()?.messages[Number(b.dataset.i)];
     if(message?.role!=="assistant" || !message.content)return;
