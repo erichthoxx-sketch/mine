@@ -580,11 +580,12 @@ try {
       if(screenshots)await page.screenshot({path:screenshots+"/expenses-"+width+".png",fullPage:true});
     }
     for(const dialog of await page.locator("dialog[open]").all())await dialog.evaluate(d=>d.close());
+    // Independent profiles: first set a work model, then switch to personal.
+    await page.locator('[data-action="switch-workspace"][data-id="work"]').click();
+    await chooseProvider("apimira");
+    await page.locator('[data-action="switch-workspace"][data-id="personal"]').click();
     await chooseProvider("lachuga");
-    await page.locator("#f-chat-project").selectOption("");
-    // Wait for asynchronous IndexedDB saves and the resulting composer render
-    // before changing another selector or entering the prompt.
-    await page.waitForFunction(()=>document.querySelector("#f-chat-project")?.value==="" && document.querySelector("#f-writing-mode")?.value==="dialog");
+    await page.waitForFunction(()=>!document.querySelector("#f-chat-project") && document.querySelector("#f-writing-mode")?.value==="dialog");
     await page.locator('[data-action="new-chat"]:visible').first().click();
     await page.locator("#f-quick-model").selectOption("lachuga:deepseek-v4.1-flash-1017-abliterated");
     await page.waitForFunction(()=>document.querySelector("#connection-label")?.textContent.includes("DeepSeek V4.1 Flash Abliterated"));
@@ -634,6 +635,15 @@ try {
     assert.ok(followup.messages.some(m=>m.role==="assistant"&&m.content==="Привет! Всё хорошо."));
     assert.ok(followup.messages.every(m=>m.role!=="system"));
 
+    // Switching twice restores both the selected chat and its workspace model.
+    await page.locator('[data-action="switch-workspace"][data-id="work"]').click();
+    assert.equal(await page.locator("#f-quick-model").inputValue(),"apimira");
+    assert.equal(await page.locator("#f-chat-project").count(),1);
+    await page.locator('[data-action="switch-workspace"][data-id="personal"]').click();
+    assert.equal(await page.locator("#f-quick-model").inputValue(),"lachuga:deepseek-v4.1-flash-1017-abliterated");
+    assert.equal(await page.locator("#f-chat-project").count(),0);
+    await page.getByText("Привет! Всё хорошо.",{exact:true}).last().waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await nav("expenses");
     await page.getByRole("button",{name:"Сверить списания",exact:true}).click();
     await page.getByRole("heading",{name:"Пакет Лачуги",exact:true}).waitFor();

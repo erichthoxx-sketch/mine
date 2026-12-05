@@ -3,6 +3,7 @@ import { projectAccessClient } from "./handoff.js";
 import { chapterCues, isAcknowledgement, isSimpleGreeting, sourcePlan } from "./source-plan.js";
 import { qwenSetupCommand } from "./qwen-windows.js";
 import { master } from './master-sync.js';
+import {WORKSPACE_NAMES,initWorkspaces,captureWorkspace,switchWorkspace,workspaceArchive} from "./workspaces.js";
 import { renderMarkdown } from './markdown.js';
 import { projectHomeHtml } from './project-view.js';
 import { feedbackForContext, isServiceReply, materialMode, projectMemoryContext, rejectedReply, usableReply } from './project-context.js';
@@ -54,7 +55,7 @@ const putDb=(v,rollback)=>new Promise((resolve,reject)=>{
   store.put(v,"state");t.oncomplete=resolve;t.onabort=()=>reject(t.error);t.onerror=()=>reject(t.error);
 });
 let saveChain=Promise.resolve();
-const save=()=>{const snapshot=structuredClone(state); saveChain=saveChain.catch(()=>{}).then(()=>putDb(snapshot))
+const save=()=>{captureWorkspace(state);const snapshot=structuredClone(state); saveChain=saveChain.catch(()=>{}).then(()=>putDb(snapshot))
   .then(()=>{handoff.schedule();return true;}).catch(e=>{notice("Не удалось сохранить данные: "+e.message);return false;});return saveChain;};
 const notice=(msg)=>{let el=$("#f-flash");if(!el){el=document.createElement("div");el.id="f-flash";el.className="f-notice f-flash";document.body.appendChild(el);}el.textContent=msg;el.hidden=false;clearTimeout(notice.timer);notice.timer=setTimeout(()=>el.hidden=true,7000);};
 const project=(id=state.activeProjectId)=>state.projects.find(p=>p.id===id);
@@ -103,6 +104,15 @@ function updateCloudControls(){
   for(const control of document.querySelectorAll('[data-action^="archive-"]'))control.disabled=cloudPending;
   const undo=$('[data-action="archive-undo"]');if(undo)undo.hidden=!cloudPrefs.undo;
 }
+function changeWorkspace(space,target){
+  if(busy||preparingPaid||cloudPending)return false;
+  const input=$("#f-message-input");if(input){state.drafts[draftKey()]=input.value;}
+  const changed=state.activeWorkspace!==space;
+  switchWorkspace(state,space,target);
+  if(changed){connectionCheck=null;connectOk=false;connectText=activeProviderLabel()+" · не проверено";}
+  pendingMode=null;projectHomeId=null;
+  return true;
+}
 function renderSidebar(){
   const el=$("#sidebar-content");
   if(tab==="chat"){
@@ -111,16 +121,16 @@ function renderSidebar(){
       .sort((a,b)=>String(b.updated||"").localeCompare(String(a.updated||"")));
     el.innerHTML=
       '<button type="button" class="f-btn primary f-new-chat" data-action="new-chat"><span aria-hidden="true">＋</span> Новый чат</button>'+
-      '<button type="button" class="f-btn f-new-chat" data-action="open-chapter-jobs">Фоновые главы</button>'+
+      (state.activeWorkspace==="work"?'<button type="button" class="f-btn f-new-chat" data-action="open-chapter-jobs">Фоновые главы</button>'+
       '<div class="f-side-section"><label for="f-sidebar-project" class="f-side-label">Диалоги по книге</label>'+
-      '<select id="f-sidebar-project" class="f-select" aria-label="Активная книга"><option value="">Без книги</option>'+
+      '<select id="f-sidebar-project" class="f-select" aria-label="Активная книга">'+
       state.projects.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selected?"selected":"")+'>'+esc(x.name)+'</option>').join("")+
-      '</select></div>'+
+      '</select></div>':"")+
       '<div class="f-side-section f-side-history">'+
       (arr.length?'<ul class="f-list f-chat-list">'+arr.map(x=>
         '<li><button type="button" class="'+(x.id===state.activeChatId?"on":"")+
         '" data-action="select-chat" data-id="'+esc(x.id)+'" title="'+esc(x.title)+'">'+chatListLabel(x,arr)+'</button></li>'
-      ).join("")+'</ul>':'<p class="f-sidebar-empty">Здесь появятся диалоги по выбранной книге.</p>')+
+      ).join("")+'</ul>':'<p class="f-sidebar-empty">'+(state.activeWorkspace==="work"?"Здесь появятся диалоги по выбранной книге.":"Здесь появятся личные диалоги.")+'</p>')+
       '</div>';
   }else if(tab==="projects"||tab==="knowledge"){
     el.innerHTML='<div class="f-side-label">Библиотека</div>'+
@@ -135,12 +145,17 @@ function renderSidebar(){
 }
 function renderHeader(){
   const activeTab=tab==="knowledge"?"projects":tab;
+  for(const button of document.querySelectorAll('[data-action="switch-workspace"]')){
+    const active=button.dataset.id===state.activeWorkspace;
+    button.classList.toggle("on",active);button.setAttribute("aria-pressed",String(active));
+  }
   document.querySelectorAll("[data-nav]").forEach(b=>b.classList.toggle("on",b.dataset.nav===activeTab));
   $("#connection-label").textContent=connectText;
   $("#status-dot").className="f-status-dot"+(connectOk?" on":connectText==="Нет соединения"?" bad":"");
 }
 function render(){
   // Chat gets the full available viewport; other pages remain document-scrolled.
+  if(tab==="chat"&&state.activeWorkspace==="work"&&!project())tab="projects";
   const wasChat=document.documentElement.classList.contains("f-chat-mode");
   document.documentElement.classList.toggle("f-chat-mode",tab==="chat");
   if(tab==="chat"&&!wasChat)document.scrollingElement?.scrollTo(0,0);
@@ -224,7 +239,7 @@ function renderSettings(){
   const provider=s.provider||"ollama";
   $("#panel").innerHTML=
     '<div class="f-content f-settings-page">'+
-    titleLine("Настройки","Все необходимое для работы. Технические параметры — в дополнительных разделах.")+
+    titleLine("Настройки · "+WORKSPACE_NAMES[state.activeWorkspace],"Модели и лимиты сохраняются отдельно для работы и личных диалогов. Подключения общие.")+
     '<form id="f-settings" class="f-form">'+
     '<section class="f-settings-card"><div class="f-section-kicker">01 / МОДЕЛЬ</div>'+
     '<h2>Кто отвечает</h2><p class="f-muted">Выбери поставщика API. В чате будут только его модели. Существующие чаты останутся на месте.</p>'+
@@ -340,7 +355,6 @@ function renderChat(){
   const effortOptions=CHAPTER_EFFORTS.map(effort=>'<option value="'+effort+'" '+
     (effort===chapterEffort()?"selected":"")+'>'+effortLabels[effort]+'</option>').join("");
   const c=chat();
-  if(c && c.projectId!==state.activeProjectId)state.activeProjectId=c.projectId||null;
   const p=project(c?.projectId||state.activeProjectId);
   const draft=state.drafts?.[draftKey()]||"";
   const canSearchBook=p?.masterBookId&&paidProviders.includes(state.settings.provider)&&
@@ -409,16 +423,16 @@ function renderChat(){
        '" class="'+(x.id===state.activeChatId?"on":"")+'">'+chatListLabel(x,mobileChats)+'</button>'
       ).join("")+'</div>'
     :'<div class="f-mobile-history-panel"><p>Диалогов пока нет.</p></div>';
-  const bookOptions='<option value="">Без книги</option>'+state.projects.map(x=>
+  const bookOptions=state.projects.map(x=>
     '<option value="'+esc(x.id)+'" '+(x.id===(p?.id||"")?"selected":"")+'>'+esc(x.name)+'</option>').join("");
   const source=p?.masterBookId?"Мастерская":p?"Локальный проект":"Личный чат";
   $("#panel").innerHTML=
-    '<section class="f-chat" aria-label="Литературный чат">'+
+    '<section class="f-chat" aria-label="'+(p?"Литературный чат":"Личный чат")+'">'+
     '<div class="f-chat-meta"><div class="f-chat-identity">'+
     '<h1 class="f-title">'+esc(c?.title&&c.title!=="Новый чат"?c.title:"Новый диалог")+'</h1>'+
-    '<div class="f-chat-book"><label for="f-chat-project">Книга</label>'+
+    (p?'<div class="f-chat-book"><label for="f-chat-project">Книга</label>'+
     '<select id="f-chat-project" class="f-select" aria-label="Выбрать книгу">'+bookOptions+'</select>'+
-    '</div></div>'+
+    '</div>':"")+'</div>'+
     '<div class="f-chat-head-actions">'+
     '<button type="button" class="f-btn f-btn-new" data-action="new-chat">＋ Новый чат</button>'+
     '<details class="f-mobile-history"><summary aria-label="История разговоров">История</summary>'+
@@ -537,7 +551,7 @@ async function editProject(id){
   const details={name:v.name.trim(),description:v.description.trim(),instruction:v.instruction,
     canon:v.canon||"",voice:v.voice||"",scene:v.scene||""};
   if(p)Object.assign(p,details);
-  else{const q={id:uid(),...details};state.projects.unshift(q);state.activeProjectId=q.id;state.activeChatId=null;projectHomeId=q.id;}
+  else{const q={id:uid(),...details};state.projects.unshift(q);changeWorkspace("work",{projectId:q.id,chatId:null});projectHomeId=q.id;}
   await save();render();
 }
 async function editMaterial(doc){
@@ -1241,7 +1255,7 @@ async function refreshExpenses(id,automatic=false){
 }
 
 async function saveBackgroundChapter(job, item){
-  if(busy||preparingPaid)return notice("Дождись завершения текущей операции.");
+  if(busy||preparingPaid||cloudPending)return notice("Дождись завершения текущей операции.");
   if(!job.text)return false;
   let p=project(job.projectId)||state.projects.find(entry=>job.bookId&&entry.masterBookId===job.bookId);
   if(!p&&job.projectId){
@@ -1272,7 +1286,9 @@ async function saveBackgroundChapter(job, item){
   if(job.requestId)message.apiRequestId=job.requestId;
   if(job.providerRequestId)message.providerRequestId=job.providerRequestId;
   if(job.provider==="apimira"&&job.requestId)message.apimiraRequestId=job.requestId;
-  c.updated=stamp();state.activeProjectId=c.projectId;state.activeChatId=c.id;tab="chat";
+  c.updated=stamp();
+  if(!changeWorkspace(c.projectId?"work":"personal",{projectId:c.projectId,chatId:c.id}))return;
+  tab="chat";
   rememberExpense(message,c);
   if(!await save())return false;
   render();notice(message.receiving?"Фрагмент сохранён в чате.":"Глава сохранена в чате.");
@@ -1637,7 +1653,7 @@ function archiveSettings(settings={}){
 function fullArchiveValue(){
   const {projects,chats,docs,feedback,expenses,drafts,activeProjectId,activeChatId,theme,settings}=state;
   return {app:"FreitagAI",version:1,data:{projects,chats,docs,feedback,expenses,drafts,activeProjectId,activeChatId,theme,
-    settings:archiveSettings(settings)}};
+    settings:archiveSettings(settings),...workspaceArchive(state)}};
 }
 async function saveCloudArchive(manual){
   if(cloudPending||busy||preparingPaid){
@@ -1678,6 +1694,7 @@ function restoreProviderChoice(settings){
 }
 async function applyArchive(next,rollback){
   restoreProviderChoice(next.settings);
+  initWorkspaces(next);
   next.expenses=restoreExpenses(next);
   const app=$("#app");
   app.inert=true;
@@ -1764,14 +1781,23 @@ async function importMaterials(files,projectId){
   }finally{importingMaterials=false;render();}
 }
 document.addEventListener("click",async(e)=>{
-  const nav=e.target.closest("[data-nav]");if(nav){tab=nav.dataset.nav;if(tab==="projects")projectHomeId=null;render();if(tab==="expenses")void refreshExpenses(undefined,true);return;}
+  const nav=e.target.closest("[data-nav]");if(nav){
+    const next=nav.dataset.nav;
+    if(next==="projects"&&state.activeWorkspace!=="work"){if(!changeWorkspace("work"))return notice("Сначала заверши текущую операцию.");await save();}
+    tab=next;if(tab==="projects")projectHomeId=null;render();if(tab==="expenses")void refreshExpenses(undefined,true);return;
+  }
   const b=e.target.closest("[data-action]");if(!b)return;
   const a=b.dataset.action,id=b.dataset.id;
+  if(a==="switch-workspace"){
+    if(!Object.hasOwn(WORKSPACE_NAMES,id))return;
+    if(!changeWorkspace(id))return notice("Сначала заверши текущую операцию.");
+    tab="chat";render();await save();return;
+  }
   if(a==="expense-unit"){expenseFilters.unit=id;renderExpenses();return;}
   if(a==="refresh-expenses"||a==="expense-receipt"){await refreshExpenses(a==="expense-receipt"?id:undefined);return;}
   if(a==="theme"){state.theme=state.theme==="auto"?"light":state.theme==="light"?"dark":"auto";save();render();}
-  if(a==="new-chat"){state.activeChatId=null;pendingMode=null;tab="chat";render();$("#f-message-input")?.focus();await save();return;}
-  if(a==="select-chat"){state.activeChatId=id;state.activeProjectId=chat(id)?.projectId||null;pendingMode=null;await save();tab="chat";render();}
+  if(a==="new-chat"){if(busy||preparingPaid)return;state.activeChatId=null;pendingMode=null;tab="chat";render();$("#f-message-input")?.focus();await save();return;}
+  if(a==="select-chat"){const selected=chat(id);if(!selected||!changeWorkspace(selected.projectId?"work":"personal",{projectId:selected.projectId,chatId:id}))return;tab="chat";render();await save();return;}
   if(a==="add-project")await editProject(null);
   if(a==="edit-project")await editProject(id);
   if(a==="master-connect"){
@@ -1786,6 +1812,7 @@ document.addEventListener("click",async(e)=>{
     catch(err){notice("Ошибка чтения из Мастерской: "+err.message);}
   }
   if(a==="master-import"){
+    if(busy||preparingPaid||cloudPending)return;
     const b=master.books.find(x=>x.id===id);if(!b)return;
     let p=state.projects.find(x=>x.masterBookId===b.id);
     if(!p){
@@ -1793,7 +1820,8 @@ document.addEventListener("click",async(e)=>{
       state.projects.unshift(p);
     }
     p.masterCanon=master.canonicalText(b);p.masterSyncedAt=stamp();
-    state.activeProjectId=p.id;state.activeChatId=null;projectHomeId=p.id;await save();render();notice("Книга «"+p.name+"» связана с Freitag AI.");
+    if(!changeWorkspace("work",{projectId:p.id,chatId:null}))return;
+    projectHomeId=p.id;await save();render();notice("Книга «"+p.name+"» связана с Freitag AI.");
   }
   if(a==="edit-active-project"){const selected=project(chat()?.projectId||state.activeProjectId);if(selected)await editProject(selected.id);}
   if(a==="check-book-source"){
@@ -1839,7 +1867,7 @@ document.addEventListener("click",async(e)=>{
       await save();render();notice("Google Docs обновлен в Мастерской. Чатов и данных проекта не меняли.");
     }catch(err){notice("Обновление Google Docs: "+err.message);}
   }
-  if(a==="open-project"||a==="project-home"){projectHomeId=id;state.activeProjectId=id;tab="projects";await save();render();}
+  if(a==="open-project"||a==="project-home"){if(!project(id)||!changeWorkspace("work",{projectId:id,chatId:chat()?.projectId===id?chat().id:null}))return;projectHomeId=id;tab="projects";await save();render();}
   if(a==="open-project-materials"){materialsProjectId=id;tab="knowledge";render();}
   if(a==="projects-back"){projectHomeId=null;tab="projects";render();}
   if(a==="open-story-map"){
@@ -1862,11 +1890,11 @@ document.addEventListener("click",async(e)=>{
     if(!value?.trim())return notice("Введи задание для главы.");
     await sendMessage(value,{previewOnly:a==="preview-chapter",background:a==="send-background-chapter"});
   }
-  if(a==="new-project-chat"){state.activeProjectId=id;state.activeChatId=null;projectHomeId=null;pendingMode=null;await save();tab="chat";render();$("#f-message-input")?.focus();}
-  if(a==="delete-project"){const p=project(id);if(!p||!confirm("Удалить проект «"+p.name+"» и все его чаты и материалы?"))return;
+  if(a==="new-project-chat"){if(!project(id)||!changeWorkspace("work",{projectId:id,chatId:null}))return;await save();tab="chat";render();$("#f-message-input")?.focus();}
+  if(a==="delete-project"){if(busy||preparingPaid||cloudPending)return;const p=project(id);if(!p||!confirm("Удалить проект «"+p.name+"» и все его чаты и материалы?"))return;
     if(handoff.managed(id))try{await handoff.revoke(id);}catch(e){return notice("Отзыв доступа не подтвердился. "+e.message);}
     state.projects=state.projects.filter(x=>x.id!==id);state.chats=state.chats.filter(x=>x.projectId!==id);state.docs=state.docs.filter(x=>x.projectId!==id);
-    if(state.activeProjectId===id){state.activeProjectId=null;state.activeChatId=null;}await save();render();}
+    if(state.activeProjectId===id){state.activeProjectId=state.projects[0]?.id||null;state.activeChatId=null;projectHomeId=null;}await save();render();}
   if(a==="choose-materials")$("#f-upload")?.click();
   if(a==="open-doc"){
     const doc=state.docs.find(d=>d.id===id);if(doc)openMaterial(doc);
@@ -1890,7 +1918,7 @@ document.addEventListener("click",async(e)=>{
     state.feedback=state.feedback.filter(x=>x.id!==id);await save();render();
   }
   if(a==="rename-chat"){const c=chat();if(!c)return;const v=await openModal("Название чата",[{key:"title",label:"Название",required:true}],{title:c.title});if(v){c.title=v.title.trim();await save();render();}}
-  if(a==="delete-chat"){const c=chat();if(!c||!confirm("Удалить этот чат?"))return;if(state.drafts)delete state.drafts["chat:"+c.id];state.chats=state.chats.filter(x=>x.id!==c.id);state.activeChatId=null;await save();render();}
+  if(a==="delete-chat"){if(busy||preparingPaid||cloudPending)return;const c=chat();if(!c||!confirm("Удалить этот чат?"))return;if(state.drafts)delete state.drafts["chat:"+c.id];state.chats=state.chats.filter(x=>x.id!==c.id);state.activeChatId=null;await save();render();}
   if(a==="copy-answer"){
     const message=chat()?.messages[Number(b.dataset.i)];
     if(message?.role!=="assistant" || !message.content)return;
@@ -2177,7 +2205,8 @@ document.addEventListener("change",async(e)=>{
     return;
   }
   if(e.target.id==="f-sidebar-project"||e.target.id==="f-chat-project"){
-    state.activeProjectId=e.target.value||null;state.activeChatId=null;pendingMode=null;render();await save();return;
+    if(!project(e.target.value)||!changeWorkspace("work",{projectId:e.target.value,chatId:null}))return;
+    render();await save();return;
   }
   if(e.target.id==="f-upload"){
     const files=Array.from(e.target.files||[]);e.target.value="";
@@ -2191,6 +2220,7 @@ document.addEventListener("change",async(e)=>{
       if(!confirm("Заменить текущие чаты, проекты и материалы импортированным архивом?"))return;
       state={...blank(),...data.data,feedback:Array.isArray(data.data.feedback)?data.data.feedback:[],settings:{...blank().settings,...data.data.settings}};
       restoreProviderChoice(state.settings);
+      initWorkspaces(state);
       state.expenses=restoreExpenses(state);
       await save();render();notice("Архив импортирован.");
     }catch(err){notice("Ошибка импорта: "+err.message);}
@@ -2229,7 +2259,8 @@ if(workingLink){
 (async()=>{
   try{db=await openDb();const loaded=await getDb();if(loaded&&Array.isArray(loaded.projects)&&Array.isArray(loaded.chats))state={...blank(),...loaded,settings:{...blank().settings,...loaded.settings}};
     // Migrate existing test settings: Polza is no longer available.
-    restoreProviderChoice(state.settings);}
+    restoreProviderChoice(state.settings);
+    initWorkspaces(state);}
   catch(e){$("#panel").innerHTML=empty("Хранилище недоступно","Разреши браузеру сохранять данные сайта: "+e.message);return;}
   state.settings.bothubModel=["claude-sonnet-5.5","claude-opus-5.5"].includes(state.settings.bothubModel)?
     state.settings.bothubModel:"claude-sonnet-5.5";
