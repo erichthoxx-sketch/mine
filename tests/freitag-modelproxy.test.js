@@ -135,6 +135,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
       if(prompt.startsWith("Мы пишем главу 23")){
         assert.equal(prompt.length,41703);
         assert.equal(payload.max_tokens,32000);
+        assert.deepEqual(payload.output_config,{effort:"high"});
         assert.ok(payload.system.some(b=>b.text.length===26000));
         assert.ok(payload.system.some(b=>b.text.length===35000));
       }else if(prompt==="fixture invalid context"){
@@ -143,7 +144,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
         assert.equal(payload.max_tokens,prompt==="Напиши главу."?14000:8192);
       }
       const events=[
-        {type:"message_start",message:{id:"msg_fixture",usage:{input_tokens:100,output_tokens:1}}},
+        {type:"message_start",message:{id:"msg_fixture",model:"claude-opus-5-5-fixture",usage:{input_tokens:100,output_tokens:1}}},
         {type:"content_block_delta",delta:{type:"thinking_delta",thinking:"private reasoning"}},
         {type:"content_block_delta",delta:{type:"text_delta",text:"Глава целиком."}},
         {type:"message_delta",delta:{stop_reason:"end_turn"},usage:{output_tokens:20}},
@@ -537,12 +538,14 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
       }
     }
     const largePrompt=("Мы пишем главу 23. "+ "Текст задания. ".repeat(4000)).slice(0,41703);
-    const large={...payload,model:"claude-opus-5-5",mode:"draft",outputTokenLimit:32000,messages:[
+    const large={...payload,model:"claude-opus-5-5",mode:"draft",reasoningEffort:"high",outputTokenLimit:32000,messages:[
       {role:"system",content:"М".repeat(26000)},{role:"system",content:"К".repeat(35000)},{role:"user",content:largePrompt}
     ]};
     const beforeLarge=paidLachuga();
     const largeQuote=await (await request("quote",large)).json();
     assert.equal(largeQuote.ready,true);
+    assert.equal(paidLachuga(),beforeLarge);
+    assert.equal((await request("chat",{...large,reasoningEffort:"medium",contextQuote:largeQuote.fingerprint})).status,409);
     assert.equal(paidLachuga(),beforeLarge);
     const largeAnswer=await request("chat",{...large,contextQuote:largeQuote.fingerprint});
     assert.equal(largeAnswer.status,200);
@@ -550,6 +553,8 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     assert.match(stream,/Глава целиком/);
     assert.match(stream,/data: \[DONE\]/);
     assert.doesNotMatch(stream,/private reasoning/);
+    assert.match(stream,/"model":"claude-opus-5-5-fixture"/);
+    assert.match(stream,/"reasoning_observed":true/);
     assert.equal(paidLachuga(),beforeLarge+1);
     const invalidContext={...payload,model:"claude-opus-5-5",messages:[{role:"user",content:"fixture invalid context"}]};
     const invalidQuote=await (await request("quote",invalidContext)).json();
