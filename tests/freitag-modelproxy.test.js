@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 import gateway from "../proxy/freitag-modelproxy-worker.js";
+import { LACHUGA_MODELS } from "../proxy/freitag-lachuga.js";
+import { usableReply } from "../ai/project-context.js";
+import { chapterCues } from "../ai/source-plan.js";
+import { CHAPTER_LIMITS } from "../ai/chapter-limits.js";
 
 const ORIGIN = "https://freitag-ai-test.pages.dev";
 const url = path => "https://freitag-opus-gateway.example/" + path;
@@ -83,8 +87,12 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     calls.push({input,init});
     if (String(input).includes("googleapis.com"))
       return Response.json({keys:[jwk]});
-    if (String(input) === "https://openai.bothub.chat/v1/models")
+    if (String(input) === "https://bothub.chat/api/v2/anthropic/v1/models")
       return Response.json({object:"list",data:[{id:"claude-sonnet-5.5",kind:"chat",endpoints:["/v1/chat/completions"]},{id:"claude-opus-5.5",kind:"chat"}]});
+    if (String(input) === "https://bothub.chat/api/v2/anthropic/v1/messages")
+      return new Response('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"OK"}}\n\n'+
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n'+
+        'data: {"type":"message_stop"}\n\n',{headers:{"Content-Type":"text/event-stream"}});
     if (String(input) === "https://openai.bothub.chat/v1/batches/models")
       return Response.json({data:[{id:"claude-opus-5.5:batch"}]});
     if (String(input) === "https://openai.bothub.chat/v1/files" && init.method==="POST"){
@@ -105,6 +113,58 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     if (String(input) === "https://openai.bothub.chat/v1/files/file-answer-test/content")
       return new Response(JSON.stringify({custom_id:"freitag-abcdef",
         response:{status_code:200,body:{choices:[{message:{content:"Готовая глава целиком."},finish_reason:"stop"}],usage:{prompt_tokens:999,completion_tokens:333}}}})+"\n");
+    if(String(input)==="https://lachuga.shop/api/llm/v1/models"){
+      assert.equal(init.headers.Authorization,"Bearer lachuga-test");
+      return Response.json({data:LACHUGA_MODELS.map(id=>({id}))});
+    }
+    if(String(input)==="https://lachuga.shop/api/llm/v1/me"){
+      assert.equal(init.headers.Authorization,"Bearer lachuga-test");
+      assert.equal(init.headers["X-Lachuga-Order"],"order-test");
+      return Response.json({remaining_tokens:100000000,models:LACHUGA_MODELS});
+    }
+    if(String(input)==="https://lachuga.shop/api/llm/v1/messages"){
+      assert.equal(init.headers["x-api-key"],"lachuga-test");
+      assert.equal(init.headers["anthropic-version"],"2023-06-01");
+      assert.equal(init.redirect,"manual");
+      const payload=JSON.parse(init.body);
+      assert.ok(payload.model.startsWith("claude-"));
+      assert.equal(payload.stream,true);
+      assert.equal(payload.stream_options,undefined);
+      assert.equal(payload.messages.at(-1).role,"user");
+      const prompt=payload.messages.at(-1).content.at(-1).text;
+      if(prompt.startsWith("Мы пишем главу 23")){
+        assert.equal(prompt.length,41703);
+        assert.equal(payload.max_tokens,32000);
+        assert.deepEqual(payload.output_config,{effort:"high"});
+        assert.ok(payload.system.some(b=>b.text.length===26000));
+        assert.ok(payload.system.some(b=>b.text.length===35000));
+      }else if(prompt==="fixture invalid context"){
+        return Response.json({error:{type:"invalid_request_error",message:"context window exceeded: PRIVATE-MANUSCRIPT"}},{status:400});
+      }else{
+        assert.equal(payload.max_tokens,prompt==="Напиши главу."?14000:8192);
+      }
+      const events=[
+        {type:"message_start",message:{id:"msg_fixture",model:"claude-opus-5-5-fixture",usage:{input_tokens:100,output_tokens:1}}},
+        {type:"content_block_delta",delta:{type:"thinking_delta",thinking:"private reasoning"}},
+        {type:"content_block_delta",delta:{type:"text_delta",text:"Глава целиком."}},
+        {type:"message_delta",delta:{stop_reason:"end_turn"},usage:{output_tokens:20}},
+        {type:"message_stop"}
+      ];
+      return new Response(events.map(event=>"data: "+JSON.stringify(event)+"\n\n").join(""),{headers:{"Content-Type":"text/event-stream"}});
+    }
+    if(String(input)==="https://lachuga.shop/api/llm/v1/chat/completions"){
+      assert.equal(init.headers.Authorization,"Bearer lachuga-test");
+      assert.equal(init.redirect,"manual");
+      const payload=JSON.parse(init.body);
+      assert.ok(LACHUGA_MODELS.includes(payload.model));
+      assert.equal(payload.stream,true);
+      assert.equal(payload.max_tokens,payload.messages.at(-1).content==="Напиши главу."?14000:8192);
+      assert.ok(["Привет!","Напиши главу.","Расскажи о себе.","fixture fast chat","fixture timeout"].includes(payload.messages.at(-1).content));
+      if(payload.messages.at(-1).content==="fixture fast chat")assert.deepEqual(payload.thinking,{type:"disabled"});
+      else assert.equal(payload.thinking,undefined);
+      if(payload.messages.at(-1).content==="fixture timeout")return Response.json({error:{message:"private upstream detail"}},{status:504});
+      return new Response('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":null}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}});
+    }
     if (String(input) === "https://apimira.com/v1/models")
       return Response.json({object:"list",data:[{id:"anthropic/claude-opus-5.5",object:"model"}]});
     if (String(input) === "https://apimira.com/v1/account/balance"){
@@ -249,7 +309,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     const authorPrompt="Глава 15, заметки и полная глава 14. ".repeat(1450);
     assert.ok(masterPrompt.length>24000);
     assert.ok(authorPrompt.length>40000);
-    const paidBefore=calls.filter(c=>String(c.input).includes("bothub.chat/v1/chat/completions")).length;
+    const paidBefore=calls.filter(c=>String(c.input).includes("bothub.chat/")).length;
     const fullChapter=await gateway.fetch(new Request(url("chat"),{
       method:"POST",headers:{...headers,"Content-Type":"application/json"},
       body:JSON.stringify({bookId:"test",provider:"bothub",model:"claude-opus-5.5",
@@ -262,15 +322,16 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     const chapterEvents=await fullChapter.text();
     assert.match(chapterEvents,/OK/);
     assert.match(chapterEvents,/data: \[DONE\]/);
-    const paidAfter=calls.filter(c=>String(c.input).includes("bothub.chat/v1/chat/completions")).length;
+    const paidAfter=calls.filter(c=>String(c.input).includes("bothub.chat/")).length;
     assert.equal(paidAfter-paidBefore,1,"full chapter must take only one paid generation");
-    const chapterCall=JSON.parse(calls.filter(c=>String(c.input).includes("bothub.chat/v1/chat/completions")).at(-1).init.body);
+    const chapterCall=JSON.parse(calls.findLast(c=>String(c.input)==="https://bothub.chat/api/v2/anthropic/v1/messages").init.body);
     assert.equal(chapterCall.max_tokens,14000);
     assert.equal(chapterCall.stream,true,"full chapter must stream from BotHub; nonstreaming can time out at Cloudflare");
     assert.equal(chapterCall.tools,undefined,"no iterative MCP tool calls during full chapter");
-    assert.equal(chapterCall.messages.find(m=>m.content===masterPrompt)?.content,masterPrompt);
+    assert.equal(chapterCall.system.find(m=>m.text===masterPrompt)?.text,masterPrompt);
+    assert.deepEqual(chapterCall.output_config,{effort:"low"});
     assert.equal(chapterCall.messages.at(-1).content,authorPrompt);
-    assert.match(chapterCall.messages.find(m=>m.content.includes("Справочные материалы выбранного романа"))?.content||"",/новая глава/);
+    assert.match(chapterCall.system.find(m=>m.text.includes("Справочные материалы выбранного романа"))?.text||"",/новая глава/);
     const readyBatch=await gateway.fetch(new Request(url("batch-models"),{headers}),env);
     assert.equal(readyBatch.status,200);
     assert.equal((await readyBatch.json()).model,"claude-opus-5.5:batch");
@@ -310,7 +371,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     }),env);
     assert.equal(toolResponse.status,200);
     assert.match(await toolResponse.text(),/События главы подтверждены/);
-    assert.equal(calls.filter(c=>String(c.input).includes("bothub.chat/v1/chat/completions")).length,4);
+    assert.equal(calls.slice(beforeToolCalls).filter(c=>String(c.input).includes("bothub.chat/v1/chat/completions")).length,2);
     const followup=JSON.parse(calls.at(-1).init.body);
     assert.equal(followup.messages.at(-1).role,"tool");
     assert.match(followup.messages.at(-1).content,/новая глава/);
@@ -322,7 +383,7 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     }),env);
     assert.equal(botRes.status,200);
     assert.match(await botRes.text(),/OK/);
-    assert.equal(calls.filter(c=>String(c.input).includes("bothub.chat/v1/chat/completions")).length,5);
+    assert.equal(calls.slice(beforeBotHubCalls).filter(c=>String(c.input).includes("bothub.chat/v1/chat/completions")).length,1);
     const botCall=calls.at(-1);
     assert.equal(String(botCall.input),"https://openai.bothub.chat/v1/chat/completions");
     assert.equal(botCall.init.headers.Authorization,"Bearer bh-test");
@@ -413,6 +474,97 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
     assert.ok(mcpData.tools.includes("get_income_overview"));
     assert.ok(mcpData.tools.includes("get_direct_live"));
     assert.ok(!mcpData.tools.includes("delete_book"));
+    {
+    const lachugaEnv={...env,FREITAG_PROVIDER_GATEWAY:"1",LACHUGA_API_KEY:"lachuga-test",LACHUGA_ORDER_ID:"order-test"};
+    const paidLachuga=()=>calls.filter(c=>["https://lachuga.shop/api/llm/v1/chat/completions","https://lachuga.shop/api/llm/v1/messages"].includes(String(c.input))).length;
+    const freeCheck=await gateway.fetch(new Request(url("preflight?provider=lachuga&model=deepseek-v4-pro-0813"),{headers}),lachugaEnv);
+    assert.equal(freeCheck.status,200);
+    const account=await freeCheck.json();
+    assert.equal(account.remainingTokens,100000000);
+    assert.equal(account.ok,true);
+    assert.equal(paidLachuga(),0);
+    const payload={provider:"lachuga",model:"deepseek-v4-pro-0813",freitagContext:true,mode:"dialog",messages:[{role:"user",content:"Привет!"}]};
+    const request=(route,body)=>gateway.fetch(new Request(url(route),{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify(body)}),lachugaEnv);
+    assert.equal((await request("chat",payload)).status,409);
+    assert.equal((await request("quote",{...payload,model:"unlisted"})).status,400);
+    const quote=await request("quote",payload);
+    assert.equal(quote.status,200);
+    const estimate=await quote.json();
+    assert.equal(estimate.ready,true);
+    assert.equal(estimate.estimateRub,undefined);
+    assert.equal(paidLachuga(),0);
+    assert.equal((await request("chat",{...payload,contextQuote:estimate.fingerprint,messages:[{role:"user",content:"Изменено"}]})).status,409);
+    assert.equal(paidLachuga(),0);
+    const result=await request("chat",{...payload,contextQuote:estimate.fingerprint});
+    assert.equal(result.status,200);
+    assert.match(await result.text(),/data: \[DONE\]/);
+    assert.equal(paidLachuga(),1);
+    assert.deepEqual(account.models,LACHUGA_MODELS);
+    const fast={...payload,deepseekFast:true,messages:[{role:"user",content:"fixture fast chat"}]};
+    const beforeFast=paidLachuga();
+    const fastQuote=await (await request("quote",fast)).json();
+    assert.equal(fastQuote.ready,true);
+    assert.equal(paidLachuga(),beforeFast);
+    assert.equal((await request("chat",{...fast,deepseekFast:false,contextQuote:fastQuote.fingerprint})).status,409);
+    assert.equal((await request("quote",{...fast,model:"claude-opus-5-5"})).status,400);
+    assert.equal((await request("quote",{...fast,mode:"draft",outputTokenLimit:14000})).status,400);
+    assert.equal(paidLachuga(),beforeFast);
+    const fastResult=await request("chat",{...fast,contextQuote:fastQuote.fingerprint});
+    assert.equal(fastResult.status,200);
+    assert.match(await fastResult.text(),/data: \[DONE\]/);
+    assert.equal(paidLachuga(),beforeFast+1);
+    const timeout={...payload,messages:[{role:"user",content:"fixture timeout"}]};
+    const timeoutQuote=await (await request("quote",timeout)).json();
+    const timedOut=await request("chat",{...timeout,contextQuote:timeoutQuote.fingerprint});
+    assert.equal(timedOut.status,502);
+    const timeoutError=await timedOut.json();
+    assert.equal(timeoutError.upstreamStatus,504);
+    assert.match(timeoutError.error,/автоматического повтора нет/);
+    assert.doesNotMatch(timeoutError.error,/private upstream detail/);
+    assert.equal(paidLachuga(),beforeFast+2);
+    for(const model of LACHUGA_MODELS){
+      for(const mode of ["dialog","draft"]){
+        const body={...payload,model,mode,messages:[{role:"user",content:mode==="draft"?"Напиши главу.":"Расскажи о себе."}],...(mode==="draft"?{outputTokenLimit:14000}:{})};
+        const before=paidLachuga();
+        const q=await request("quote",body);
+        assert.equal(q.status,200,model+" "+mode);
+        const info=await q.json();
+        assert.equal(info.outputTokenLimit,mode==="draft"?14000:8192);
+        assert.equal(paidLachuga(),before);
+        const result=await request("chat",{...body,contextQuote:info.fingerprint});
+        assert.equal(result.status,200,model+" "+mode);
+        assert.match(await result.text(),/data: \[DONE\]/);
+        assert.equal(paidLachuga(),before+1);
+      }
+    }
+    const largePrompt=("Мы пишем главу 23. "+ "Текст задания. ".repeat(4000)).slice(0,41703);
+    const large={...payload,model:"claude-opus-5-5",mode:"draft",reasoningEffort:"high",outputTokenLimit:32000,messages:[
+      {role:"system",content:"М".repeat(26000)},{role:"system",content:"К".repeat(35000)},{role:"user",content:largePrompt}
+    ]};
+    const beforeLarge=paidLachuga();
+    const largeQuote=await (await request("quote",large)).json();
+    assert.equal(largeQuote.ready,true);
+    assert.equal(paidLachuga(),beforeLarge);
+    assert.equal((await request("chat",{...large,reasoningEffort:"medium",contextQuote:largeQuote.fingerprint})).status,409);
+    assert.equal(paidLachuga(),beforeLarge);
+    const largeAnswer=await request("chat",{...large,contextQuote:largeQuote.fingerprint});
+    assert.equal(largeAnswer.status,200);
+    const stream=await largeAnswer.text();
+    assert.match(stream,/Глава целиком/);
+    assert.match(stream,/data: \[DONE\]/);
+    assert.doesNotMatch(stream,/private reasoning/);
+    assert.match(stream,/"model":"claude-opus-5-5-fixture"/);
+    assert.match(stream,/"reasoning_observed":true/);
+    assert.equal(paidLachuga(),beforeLarge+1);
+    const invalidContext={...payload,model:"claude-opus-5-5",messages:[{role:"user",content:"fixture invalid context"}]};
+    const invalidQuote=await (await request("quote",invalidContext)).json();
+    const rejected=await request("chat",{...invalidContext,contextQuote:invalidQuote.fingerprint});
+    assert.equal(rejected.status,400);
+    const err=await rejected.json();
+    assert.match(err.error,/превышении контекста/);
+    assert.doesNotMatch(err.error,/PRIVATE-MANUSCRIPT/);
+    assert.equal(paidLachuga(),beforeLarge+2);
+    }
     const beforeProviderInvalid=calls.length;
     const invalid=await gateway.fetch(new Request(url("chat"),{
       method:"POST",headers:{...headers,"Content-Type":"application/json"},
@@ -423,20 +575,22 @@ test("valid owner gets accurate snapshot and sends a streamed ModelProxy request
   } finally {globalThis.fetch=original;}
 });
 
-test("health reports both API configurations separately, without paid requests",async()=>{
+test("health reports API configurations separately, without paid requests",async()=>{
   const env={OWNER_UID:"owner",BOTHUB_API_KEY:"bh-test"};
   const res=await gateway.fetch(new Request(url("health"),{headers:{Origin:ORIGIN}}),env);
   const data=await res.json();
   assert.equal(data.configured,false);
   assert.equal(data.bothubConfigured,true);
-  assert.deepEqual(data.availableProviders,{modelproxy:false,bothub:true,apimira:false});
+  assert.deepEqual(data.availableProviders,{modelproxy:false,bothub:true,apimira:false,lachuga:false});
+  const configured=await gateway.fetch(new Request(url("health"),{headers:{Origin:ORIGIN}}),{...env,LACHUGA_API_KEY:"test",LACHUGA_ORDER_ID:"test-order"});
+  assert.equal((await configured.json()).availableProviders.lachuga,true);
 });
 
 test("browser and Pages bridge preserve authenticated provider routing and optional refresh",async()=>{
   const app=await readFile(new URL("../ai/app.js",import.meta.url),"utf8");
   const pages=await readFile(new URL("../functions/api/freitag/[route].js",import.meta.url),"utf8");
   assert.match(app,/await master\.idToken\(\)/);
-  assert.match(app,/modelproxyMessages\(c\)/);
+  assert.match(app,/modelproxyMessages\(\{\.\.\.c,compactBotHub:true\}\)/);
   assert.match(app,/if\(a==="sync-current-book"\)/);
   assert.match(app,/refreshLinkedBook\(\{/);
   assert.match(app,/sourceRevision/);
@@ -462,15 +616,16 @@ test("book project uses the exact large master instruction and verbatim long cha
     readFile(new URL("../ai/app.js",import.meta.url),"utf8"),
     readFile(new URL("../proxy/freitag-modelproxy-worker.js",import.meta.url),"utf8")
   ]);
-  const source=app.slice(app.indexOf("function modelproxyMessages(c){"),app.indexOf("function buildMessages(c){"));
+  const source=app.slice(app.indexOf("function modelproxyMessages("),app.indexOf("function buildMessages(c){"));
   const masterPrompt="Мастер-промпт с правилами. ".repeat(1450);
   const chapterPrompt="Глава 14 — текст и поток событий. ".repeat(1450);
   assert.ok(masterPrompt.length>26000);
   assert.ok(chapterPrompt.length>40000);
-  const fn=Function("project","state","userInstruction",source+"\nreturn modelproxyMessages;")(
+  const fn=Function("project","state","userInstruction","memoryForProject","usableReply","chapterCues",source+"\nreturn modelproxyMessages;")(
     ()=>({id:"book-1",instruction:masterPrompt,voice:"",canon:"",scene:""}),
     {settings:{globalInstruction:""},feedback:[]},
-    v=>String(v||"")
+    v=>String(v||""),
+    ()=>"",usableReply,chapterCues
   );
   const out=fn({projectId:"book-1",messages:[{role:"user",content:chapterPrompt}]});
   assert.deepEqual(out,[
@@ -490,10 +645,10 @@ test("book project uses the exact large master instruction and verbatim long cha
   assert.match(app,/p\.instruction=String\(fd\.get\("instruction"\)\|\|""\);/);
   assert.doesNotMatch(source,/slice\(0,26000\)|slice\(0,20000\)|slice\(0,6000\)/);
   assert.match(app,/if\(c\.projectId && !c\.mode\) c\.mode="draft"/);
-  assert.match(app,/outputTokenLimit:requestMode==="draft"/);
-  assert.match(worker,/\[4500,9000,14000\]\.includes\(requestedDraftLimit\)/);
-  assert.match(worker,/maxTokens=greeting\?128:isDraft\?requestedDraftLimit/);
-  assert.match(worker,/if\(useMcp && !isDraft\)/);
+  assert.match(app,/outputTokenLimit:effectiveMode==="draft"/);
+  assert.match(worker,/CHAPTER_LIMITS\.includes\(requestedDraftLimit\)/);
+  assert.match(worker,/maxTokens=lachugaDialog\?8192:greeting\?128:isDraft\?requestedDraftLimit/);
+  assert.match(worker,/if\(providerId!=="lachuga" && !input.freitagContext && useMcp && !isDraft && !separateGateway && !estimateOnly\)/);
 });
 
 
@@ -503,10 +658,10 @@ test("ordinary book greetings stay cheap; genuine chapters retain large prompts"
     readFile(new URL("../proxy/freitag-modelproxy-worker.js",import.meta.url),"utf8")
   ]);
   assert.match(app,/const lightweight=isSimpleGreeting\(msg\)/);
-  assert.match(app,/lightweight\?\[\{role:"user",content:msg\}\]:modelproxyMessages\(c\)/);
+  assert.match(app,/lightweight\|\|business\?questionMessages:modelproxyMessages\(/);
   assert.match(app,/const bookId=lightweight\?null:/);
-  assert.match(worker,/if\(input.bookId&&!greeting\)/);
-  assert.match(worker,/const maxTokens=greeting\?128:/);
+  assert.match(worker,/if\(input.bookId&&!greeting/);
+  assert.match(worker,/const maxTokens=lachugaDialog\?8192:greeting\?128:/);
   assert.match(app,/void save\(\)/);
-  assert.match(app,/\[4500,"4 500"\],\[9000,"9 000"\],\[14000,"14 000"\]/);
+  assert.deepEqual(CHAPTER_LIMITS,[4500,9000,14000,20000,32000]);
 });
