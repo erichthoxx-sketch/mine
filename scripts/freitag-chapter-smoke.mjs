@@ -29,6 +29,10 @@ try {
     const working=width===1440;
     const origin=working?workingOrigin:"https://fixture.freitag-ai-test.pages.dev";
     const page=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
+    async function openModelOptions(){
+      const toggle=page.locator("#f-model-toggle");
+      if(await toggle.isVisible() && await toggle.getAttribute("aria-expanded")==="false")await toggle.click();
+    }
     const errors=[];
     const backgroundJobs=[];let handoffInfo={ok:true,enabled:false};
     page.on("pageerror",e=>errors.push(e.message));
@@ -223,8 +227,19 @@ try {
     await page.locator('[data-action="test-connection"]').click();
     await page.locator("#f-test-status").filter({hasText:/Остаток Лачуги/}).waitFor();
     await nav("chat");
+    if(width===390){
+      await page.setViewportSize({width:320,height:568});
+      assert.equal(await page.locator("#f-model-toggle").getAttribute("aria-expanded"),"false");
+      assert.equal(await page.locator("#f-quick-model").isVisible(),false);
+      await page.locator(".f-mobile-history summary").click();
+      const bounds=await page.locator(".f-mobile-history-panel").boundingBox();
+      assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=320);
+      await page.locator(".f-mobile-history summary").click();
+      await page.setViewportSize({width,height:900});
+    }
     assert.equal(await page.locator("#f-quick-model option").count(),10);
     assert.deepEqual(await page.locator("#f-quick-model option").allTextContents(),["GPT-6.2 Astra","GPT-6 Astra","Claude Fable 5.2","Claude Fable 5.1","Claude Fable 5","Claude Opus 5.5","DeepSeek V4 Pro","DeepSeek V4.1 Flash","DeepSeek V4.1 Flash Abliterated","DeepSeek V4 Flash"]);
+    await openModelOptions();
     await page.locator("#f-quick-model").selectOption("lachuga:deepseek-v4-pro-0813");
     await page.locator(".f-provider-shortcut").click();
     assert.equal(await page.locator("#f-provider").inputValue(),"lachuga");
@@ -447,6 +462,7 @@ try {
         await page.locator('[data-action="new-project-chat"]').click();
         await chooseProvider(provider);
         assert.equal(await page.locator("#f-quick-model option").count(),provider==="bothub"?2:1);
+        await openModelOptions();
         await page.locator("#f-quick-model").selectOption(provider==="bothub"?"bothub:claude-opus-5.5":"apimira");
         const limit=page.locator("#f-chapter-limit");
         if(provider==="bothub"){
@@ -527,9 +543,11 @@ try {
       await page.getByRole("button",{name:"Глава 1 · сцена 2",exact:true}).waitFor();
       await page.locator('[data-action="new-project-chat"]').click();
       await chooseProvider("bothub");
+      await openModelOptions();
       await page.locator("#f-quick-model").selectOption("bothub:claude-opus-5.5");
       for(const model of ["apimira","bothub:claude-opus-5.5"]){
         await chooseProvider(model.startsWith("bothub:")?"bothub":model);
+        await openModelOptions();
         await page.locator("#f-quick-model").selectOption(model);
         await page.locator("#f-message-input").fill("Сколько было продаж за вчера?");
         if(!await page.locator("#f-chat-tools").evaluate(e=>e.open))await page.locator("#f-chat-tools summary").click();
@@ -587,6 +605,7 @@ try {
     await chooseProvider("lachuga");
     await page.waitForFunction(()=>!document.querySelector("#f-chat-project") && document.querySelector("#f-writing-mode")?.value==="dialog");
     await page.locator('[data-action="new-chat"]:visible').first().click();
+    await openModelOptions();
     await page.locator("#f-quick-model").selectOption("lachuga:deepseek-v4.1-flash-1017-abliterated");
     await page.waitForFunction(()=>document.querySelector("#connection-label")?.textContent.includes("DeepSeek V4.1 Flash Abliterated"));
     await page.evaluate(()=>{window.failDeepSeek=true;});

@@ -364,6 +364,7 @@ function renderChat(){
   const scrollTop=sameChat&&!nearEnd(previous)?previous.scrollTop:null;
   const expanded=new Set(sameChat?[...previous.querySelectorAll(".f-prompt[open]")].map(el=>el.dataset.index):[]);
   const toolsOpen=sameChat&&$("#f-chat-tools")?.open;
+  const modelOptionsOpen=sameChat&&$("#f-model-toggle")?.getAttribute("aria-expanded")==="true";
   let preceding;
   const body=(c?.messages||[]).map((m,i)=>{
     const text=String(m.content??"");
@@ -434,7 +435,7 @@ function renderChat(){
     '<select id="f-chat-project" class="f-select" aria-label="Выбрать книгу">'+bookOptions+'</select>'+
     '</div>':"")+'</div>'+
     '<div class="f-chat-head-actions">'+
-    '<button type="button" class="f-btn f-btn-new" data-action="new-chat">＋ Новый чат</button>'+
+    '<button type="button" class="f-btn f-btn-new" data-action="new-chat" aria-label="Новый чат"><span aria-hidden="true">＋</span><span class="f-new-label"> Новый чат</span></button>'+
     '<details class="f-mobile-history"><summary aria-label="История разговоров">История</summary>'+
       mobileHistory+'</details>'+
     (c?'<details class="f-chat-more"><summary aria-label="Действия с чатом" title="Действия с чатом">···</summary>'+
@@ -455,7 +456,8 @@ function renderChat(){
       '<h3>Инструкция проекта</h3><p>'+(userInstruction(p.instruction).trim()?'Сохранена и применяется в чатах книги.':'Пока пустая.')+'</p>'+
       '<button type="button" class="f-btn" data-action="project-home" data-id="'+esc(p.id)+'">Открыть проект ↗</button></aside>':"")+
     '<form id="f-chat-form" class="f-compose">'+
-      '<div class="f-compose-surface"><div class="f-writing-bar">'+
+      '<div class="f-compose-surface"><button type="button" class="f-model-toggle" id="f-model-toggle" data-action="toggle-model-options" aria-controls="f-model-options" aria-expanded="'+Boolean(modelOptionsOpen)+'">'+
+      esc(activeProviderLabel())+'</button><div id="f-model-options" class="f-writing-bar">'+
       '<button type="button" class="f-inline-btn f-provider-shortcut" data-action="open-settings" title="Сменить провайдера" '+(busy||preparingPaid?"disabled":"")+'>'+esc(providerNames[state.settings.provider]||"Ollama")+' ↗</button>'+
        '<label class="f-visually-hidden" for="f-quick-model">Модель</label>'+
       '<select id="f-quick-model" class="f-select f-quick-model" aria-label="Модель для следующего ответа" '+(busy?"disabled":"")+'>'+modelChoices()+'</select>'+
@@ -1788,6 +1790,10 @@ document.addEventListener("click",async(e)=>{
   }
   const b=e.target.closest("[data-action]");if(!b)return;
   const a=b.dataset.action,id=b.dataset.id;
+  if(a==="toggle-model-options"){
+    b.setAttribute("aria-expanded",String(b.getAttribute("aria-expanded")!=="true"));
+    return;
+  }
   if(a==="switch-workspace"){
     if(!Object.hasOwn(WORKSPACE_NAMES,id))return;
     if(!changeWorkspace(id))return notice("Сначала заверши текущую операцию.");
