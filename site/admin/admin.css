@@ -2,9 +2,9 @@
 :root{
   --paper:#fbfbfd; --paper-2:#f2f2f6; --ink:#131318; --ink-2:#64636f; --line:rgba(19,19,24,.12); --hover:rgba(19,19,24,.045);
   --a1:#8a9aa6; --a2:#d3dbe0; --bad:#b4343f;
-  --f-display:"Manrope",Arial,sans-serif;
+  --f-display:"Playfair Display",Georgia,serif;
   --f-italic:var(--f-display);
-  --f-body:"Manrope",Arial,sans-serif;
+  --f-body:"Golos Text",Arial,sans-serif;
 }
 @media (prefers-color-scheme:dark){:root{
   --paper:#111115; --paper-2:#1a1a20; --ink:#f2f0f4; --ink-2:#a3a1ad; --line:rgba(242,240,244,.14); --hover:rgba(242,240,244,.06); --bad:#ef8a92; color-scheme:dark}}
@@ -234,4 +234,10 @@ h3.sub{margin:28px 0 16px}
 }
 @media(max-height:570px){.tabs{display:flex;overflow:auto}.tabs button{padding:10px}.ed-top{padding:8px 12px}}
 
-.ed-top .logo,h3.sub,.dash h2{font-weight:700;letter-spacing:-.035em;font-size:22px}
+
+
+.try-link{padding:14px 16px;font-weight:700;color:var(--accent);border:1px solid currentColor;border-radius:8px;text-decoration:none}
+.trial-bar{display:flex;align-items:center;justify-content:center;gap:18px;position:fixed;inset:0 0 auto;z-index:10;background:#224c48;color:white;min-height:44px;font-size:13px;padding:4px 12px}
+.trial-bar button{padding:6px 12px;border:1px solid #fff9;border-radius:6px;background:none;color:white}
+.adm.trial{padding-top:44px}
+@media(max-width:620px){.trial-bar{justify-content:space-between}.trial-bar span{display:none}}

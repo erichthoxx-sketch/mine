@@ -1,3 +1,5 @@
+import { trialStore } from './trial.js';
+const trial = new URLSearchParams(location.search).has('demo');
 // Админка сайта: блоки (порядок, скрыть, удалить, добавить), книги, цвета, общее.
 // Всё сохраняется само через секунду после правки; справа — живой сайт.
 import { moscowDate, promoBooks, tone, TONES, PLATFORMS, bookLinks, fragBlocks, BLOCKS, BOOK_GROUPS, PALETTES, STATUS, DEFAULT_CONTENT, normalize, newBlock, newBook, newId, colors, esc, seriesList, slugify, raffleFriday, drawRaffle, BOOK_SECTIONS, bookOrder, writingBook, withUtm } from '../content.js';
@@ -33,10 +35,10 @@ async function checkVersion() {
     if (v && v !== MY_V) location.reload();
   } catch { /* нет сети — проверим позже */ }
 }
-if (MY_V && MY_V !== '__V__') { setInterval(checkVersion, 120000); addEventListener('focus', checkVersion); }
+if (!trial && MY_V && MY_V !== '__V__') { setInterval(checkVersion, 120000); addEventListener('focus', checkVersion); }
 // «Мастерская» могла обновить книги сайта (аннотация, фрагмент) — при возвращении во вкладку берём свежее, если здесь ничего не правится
 addEventListener('focus', async () => {
-  if (S.phase !== 'ready' || S.save !== 'ok' || document.activeElement?.matches?.('input,textarea')) return;
+  if (trial || S.phase !== 'ready' || S.save !== 'ok' || document.activeElement?.matches?.('input,textarea')) return;
   try {
     const d = await S.store.load();
     if (d.owner !== 'me' || !d.content || S.save !== 'ok') return;
@@ -47,7 +49,7 @@ addEventListener('focus', async () => {
 
 // ---------- запуск ----------
 (async () => {
-  try { S.store = await openStore(); } catch { app.innerHTML = '<div class="boot">Нет интернета — обновите страницу.</div>'; return; }
+  try { const source = await openStore(); S.store = trial ? trialStore(source) : source; } catch { app.innerHTML = '<div class="boot">Нет интернета — обновите страницу.</div>'; return; }
   S.store.onUser((u) => { S.user = u; if (!u) { S.phase = 'login'; render(); } else loadAll(); });
 })();
 
@@ -59,7 +61,7 @@ async function loadAll() {
     S.content = normalize(d.content);
     S.imgs = d.imgs || {};
     S.phase = 'ready'; render();
-    cleanImgs();
+    if (!trial) cleanImgs();
     loadSubs();
     loadRaf();
   } catch (e) {
@@ -117,7 +119,8 @@ function render() {
     return;
   }
   if (!document.querySelector('.adm')) {
-    app.innerHTML = `<div class="adm">
+    app.innerHTML = `<div class="adm${trial ? ' trial' : ''}">
+      ${trial ? '<div class="trial-bar"><b>Пробный режим</b><span>Изменения исчезнут после обновления</span><button data-act="resetTrial">Сбросить</button></div>' : ''}
       <aside class="ed">
         <div class="ed-top"><span class="logo">${esc(S.content.name || 'Сайт')}</span><span class="sp"></span><span class="saved" id="saved"></span></div>
         <nav class="tabs" role="tablist" id="tabs"></nav>
@@ -186,7 +189,8 @@ function renderEditor() {
 function loginHtml() {
   return `<form class="login" data-form="login"><div class="login-box">
     <div class="mist-line"></div>
-    <h1>Сайт <i>· админка</i></h1>
+    <h1>${trial ? 'Пробный режим' : 'Сайт · админка'}</h1>
+    ${trial ? '<p class="note">Войдите как обычно. Правки останутся в этой вкладке.</p>' : ''}
     <label class="f"><span>Почта</span><input id="l-email" type="email" autocomplete="email" required></label>
     <label class="f"><span>Пароль</span><input id="l-pw" type="password" autocomplete="current-password" required></label>
     <div class="err" id="l-err"></div>
@@ -263,6 +267,8 @@ function overview() {
   ]).filter(Boolean);
   return `<div class="dash">
     <div class="dash-top"><h2>Обзор сайта</h2><a href="../" target="_blank" rel="noopener">На сайт ↗</a></div>
+    ${trial ? '<p class="note">Это копия сайта без адресов и кодов. Откройте «Цвета» или «Книги» и посмотрите, как меняется экран справа. На телефоне нажмите «Сайт» внизу.</p>' :
+      '<a class="try-link" href="./?demo=1" target="_blank" rel="noopener">Попробовать без публикации ↗</a>'}
     <div class="metrics">${jump('books', `<b>${bs.length}</b> На сайте`)}${jump('books', `<b>${bs.filter((b) => fragBlocks(b.frag).length).length}</b> С фрагментом`)}${jump('sub', `<b>${S.subs && !S.subsErr ? S.subs.length : '—'}</b> Подписчицы`)}</div>
     <div class="shortcuts"><button data-act="addBook">＋ Книга</button>${jump('house', 'Записка')}${jump('look','Цвета')}<button data-act="backup">Скачать копию</button></div>
     <section><h3>Пятница · ${dmy(fri)}</h3>
@@ -281,6 +287,7 @@ function overview() {
 const cabTeaser = 'В Москве есть Дом, где у каждого жильца своя история любви. У консьержки — ещё и два незарегистрированных кота.';
 const draftKey = 'lanaSite.houseDraft';
 function readDraft() {
+  if (trial) return {};
   try { return JSON.parse(localStorage.getItem(draftKey)) || {}; } catch { return {}; }
 }
 function houseTab() {
@@ -682,6 +689,7 @@ app.addEventListener('input', ({ target: el }) => {
     S.draft ||= readDraft(); S.draft[el.dataset.note] = el.value; preview();
     if (el.tagName === 'TEXTAREA') grow(el);
     const state = document.getElementById('draft-state');
+    if (trial) { state.textContent = 'Черновик только в этой пробной вкладке'; return; }
     try { localStorage.setItem(draftKey, JSON.stringify(S.draft)); state.textContent = 'Черновик сохранён в этом браузере'; }
     catch { state.textContent = 'Память браузера недоступна. Скопируйте текст перед выходом.'; }
   }
@@ -694,6 +702,7 @@ app.addEventListener('toggle', (e) => {
   if (e.target.open) e.target.querySelectorAll('textarea').forEach(grow);
 }, true);
 const acts = {
+  resetTrial: () => { if (trial && confirm('Сбросить пробные изменения в этой вкладке?')) location.reload(); return false; },
   size: (d) => { S.size = d.size; toolbar(); return false; },
   view: (d) => { choosePage(d.mode); if (matchMedia('(max-width:820px)').matches) { S.pv = true; return; } return false; },
   tone: (d) => { const old = S.content.tone; S.content.tone = d.id; changed(); toast('Палитра изменена', () => { S.content.tone = old; changed(); renderEditor(); }); },
@@ -838,6 +847,7 @@ const acts = {
 
 app.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
+  if (trial && e.target.closest('a')) { e.preventDefault(); toast('В пробном режиме внешние переходы отключены'); return; }
   if (!el || el.disabled) return;
   e.preventDefault();
   const r = await acts[el.dataset.act]?.(el.dataset, el, e);
@@ -879,7 +889,7 @@ function status() {
   const el = document.getElementById('saved');
   if (!el) return;
   el.className = 'saved' + (S.save === 'busy' ? ' busy' : S.save === 'bad' ? ' bad' : '');
-  el.innerHTML = `<i></i>${S.save === 'busy' ? 'Сохраняю…' : S.save === 'bad' ? 'Не сохранилось' : S.store?.local ? 'Пробный режим' : 'Всё сохранено'}`;
+  el.innerHTML = `<i></i>${S.save === 'busy' ? 'Сохраняю…' : S.save === 'bad' ? 'Не сохранилось' : trial ? 'Только здесь' : S.store?.local ? 'Пробный режим' : 'Всё сохранено'}`;
 }
 addEventListener('beforeunload', (e) => { if (S.save !== 'ok') { e.preventDefault(); e.returnValue = ''; } });
 

@@ -46,9 +46,10 @@ async function firebase() {
     reset: (email) => A.sendPasswordResetEmail(auth, email),
     signOut: () => A.signOut(auth),
     // owner: 'me' — это она; 'other' — сайт закреплён за другим входом; при запрете правил — ошибка permission-denied
-    async load() {
+    async load({ readOnly = false } = {}) {
       const uid = auth.currentUser.uid;
       const own = await F.getDoc(ref('site', 'owner'));
+      if (readOnly && !own.exists()) return { owner:'other' };
       if (!own.exists()) await F.setDoc(ref('site', 'owner'), { uid, at: new Date().toISOString() });
       else if (own.data().uid !== uid) return { owner: 'other' };
       const main = await F.getDoc(ref('site', 'main'));

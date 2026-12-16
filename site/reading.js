@@ -24,9 +24,10 @@ export function readingShelf(c, compact = false, preview = false) {
   if (compact) return resume;
   const first = active.find((b) => b.status === 'writing') || active[0];
   const next = c.houseOn && s.follow && c.houseNotes?.[0]?.id !== s.latest && c.houseNotes?.length;
-  return `<div class="local-shelf">${resume || (first ? `<a class="house-note" href="${href(first)}">Читать фрагмент · ${fmt(first.title)} →</a>` : '')}
-    <details ${marks.length ? 'open' : ''}><summary>Мои закладки　${marks.length}</summary>
-    ${marks.map((b) => `<a class="house-note" href="${href(b)}&amp;mark=1">${fmt(b.title)} →</a>`).join('') || '<p>Нажмите на значок закладки вверху читалки. Место сохранится в этом браузере.</p>'}
+  return `<div class="local-shelf">${resume || (first ? `<div class="resume"><div class="lbl">С чего начать</div>
+      <h2>${fmt(first.title, false)}</h2><a class="btn btn-dark" href="${href(first)}">Читать фрагмент　→</a></div>` : '')}
+    <details ${marks.length ? 'open' : ''}><summary>Мои закладки<small>${marks.length}　⌄</small></summary>
+    ${marks.map((b) => `<a class="house-note" href="${href(b)}&amp;mark=1"><span>${fmt(b.title, false)}</span><span aria-hidden="true">→</span></a>`).join('') || '<p>Нажмите на значок закладки вверху читалки. Место сохранится в этом браузере.</p>'}
     </details>${next ? '<a href="./?vysotka" class="house-note">Новая записка консьержки →</a>' : ''}
     ${houseCard(c)}</div>`;
 }

@@ -75,7 +75,7 @@ function show(content, imgs) {
   if (cabOn && !readKey) loadCab();
   const cp = cabOn && cab && cabPage ? cab.page(normalize(current), shownImgs, cabPage) : null;
   if (cp) r = { ...r, main: cp.main, title: cp.title };
-  else if (cabPage && cabOn) r = { ...r, main: '<div class="wrap sec">Открываю библиотеку…</div>' }; // кабинет ещё грузится — не мелькаем главной
+  else if (cabPage && cabOn) r = { ...r, main: '<div class="wrap sec">Открываю кабинет…</div>' }; // кабинет ещё грузится — не мелькаем главной
   document.documentElement.style.setProperty('--a1', r.colors.a1);
   document.documentElement.style.setProperty('--a2', r.colors.a2);
   document.body.classList.toggle('is-book', isBook);

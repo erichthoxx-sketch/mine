@@ -4,9 +4,9 @@
   --paper:#f6f6f4; --paper-2:#ecece8; --ink:#141517; --ink-2:#5c6167; --ink-t:#45494e; --ink-3:#979ca1; --line:rgba(20,21,23,.12);
   --a1:#8a9aa6; --a2:#d3dbe0;           /* акценты: меняются в админке → «Цвета» */
   --tint:color-mix(in srgb,var(--a2) 45%,var(--paper));
-  --f-display:"Manrope",Arial,sans-serif;
-  --f-italic:var(--f-display);
-  --f-body:"Manrope",Arial,sans-serif;
+  --f-display:"Oranienbaum","Times New Roman",serif;
+  --f-italic:"Cormorant","Georgia",serif;
+  --f-body:"Golos Text",system-ui,-apple-system,"Segoe UI",sans-serif;
   --wrap:1180px;
   --gut:max(20px,env(safe-area-inset-left,0px));
   --gut-r:max(20px,env(safe-area-inset-right,0px));
@@ -121,7 +121,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .run{border-block:1px solid var(--line);overflow:hidden;white-space:nowrap;padding-block:14px}
 .run-in{display:inline-flex;align-items:center;justify-content:center;align-items:center;width:100%}
 .run span{font:400 16px/1 var(--f-display);letter-spacing:.2em;text-transform:uppercase;padding:0 24px}
-.run span.it{font-size:19px;letter-spacing:0;text-transform:none}
+
 .run b{font-weight:400;font-size:9px;color:var(--ink-3)}
 
 
@@ -659,7 +659,7 @@ button.lnk{background:none;border:0;cursor:pointer;color:inherit}
 :root{
  --paper:#faf8f3;--paper-2:#efece6;--ink:#272426;--ink-t:#474145;--ink-2:#655f61;--line:#31262922;
  --day:#763e52;--night:#efb4c6;--soft:#eee2e4;--accent:var(--day);--accent-ink:#fff;
- --f-display:"Manrope",Arial,sans-serif;--f-italic:var(--f-display);
+ --f-display:"Playfair Display",Georgia,serif;--f-italic:var(--f-display);
  --f-read:"FreitagReading",Georgia,serif;--wrap:1140px;
 }
 @media(prefers-color-scheme:dark){
@@ -695,9 +695,9 @@ h1 .it,h2 .it,.hero .lbl,.house-card .lbl,.rd-h .lbl,.lnk,.cab-link,.nav a:hover
 .hero .lead{font:400 17px/1.6 var(--f-body);color:var(--ink-2);max-width:31em}
 .hero .acts{margin-top:5px}
 .run{padding-block:11px;background:var(--paper-2)}
-.run span,.run .it{font:700 11px/1.45 var(--f-body);letter-spacing:.16em;text-transform:uppercase}
-.run b{width:26px;height:2px;background:var(--accent);transform:skewX(-26deg);font-size:0}
+.run span,.run .it{font:500 11px/1.45 var(--f-body);letter-spacing:.15em;text-transform:uppercase}
 .run-in>*:nth-child(n+4){display:none}
+.run b{color:var(--accent);font-size:9px}
 .house-card{padding:clamp(30px,5vw,76px) 0;background:color-mix(in srgb,var(--accent) 10%,var(--paper))}
 .house-card h2,.house-page h2{font-size:clamp(26px,3vw,42px);margin:10px 0}
 .house-card p,.house-page p{max-width:39em;color:var(--ink-t)}
@@ -805,27 +805,14 @@ html:has(.is-reader),.is-reader{scroll-behavior:auto;scroll-padding-block:78px 9
 .rd-flash:not(:empty){position:fixed;bottom:calc(78px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:8px 18px;white-space:nowrap;background:var(--ink);color:var(--paper);border-radius:9px;font-size:14px;z-index:25}
 @media(max-width:640px){.rd .lbl{font-size:9px}.rd .rd-top span{font-size:15px}.rd-txt p{margin-bottom:.9em}.rd-in{padding-inline:20px}}
 
-
-/* Прямая типографика витрины. Книжный шрифт и авторское выделение остаются в тексте романа. */
-html{scrollbar-gutter:stable}
-.logo{font-weight:700;letter-spacing:-.05em;font-size:clamp(22px,2.1vw,29px)}
-h1,h2,h3,.cab-h,.mini-t{font-weight:700;letter-spacing:-.04em;line-height:1.13}
-h1 .it,h2 .it,h3 .it{font:inherit;letter-spacing:inherit}
-.hero h1{font-size:clamp(40px,4.35vw,62px);line-height:1.06;max-width:16ch}
-.hero .lbl,.lbl,.btn,.nav a,.lnk,.acc,.mnav a:not(.btn),.bk-top .btn,.bk-final .btn,.rd-end .btn{font-weight:700}
-.hero .acts .btn,.bk-top .btn,.rd-end .btn{min-height:48px}
-.btn{border-radius:5px}
-.hero .lbl:before{display:block;width:17px;height:9px;transform:skew(-22deg);opacity:1;background:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 6px)}
-.ann,.bk-hook,.genre,.mood,.quote blockquote,.qc blockquote{font-family:var(--f-body);font-style:normal;line-height:1.48}
-.genre,.mood{font-size:15px}
-.quote blockquote{font-size:clamp(22px,2.1vw,30px);letter-spacing:-.022em}
-.rd .rd-top span,.rd-dock button:not(:first-child){font-weight:700;letter-spacing:-.02em}
-.rd-txt h2,.rd-h h1{font:400 clamp(29px,5vw,36px)/1.22 var(--f-read);letter-spacing:-.01em}
-.rd-txt .it{font-family:inherit}
-.cab-t,.cab-pt,.bk-sticky span{font-weight:700;letter-spacing:-.02em;text-transform:none}
-@media(max-width:640px){
- .hero h1{font-size:clamp(29px,8.35vw,40px);max-width:16ch}
- .hero .lbl{font-size:9px;letter-spacing:.11em}
- .logo{font-size:clamp(19px,5.7vw,23px)}
- .hero .btn,.hero .lnk{font-size:13px}
-}
+/* Сохраняем акцент первого экрана. Название книги остаётся одной фразой. */
+.hero h1 .it{font-style:italic}
+.cab-narrow>.cab-h{font-size:clamp(31px,3vw,42px);margin-top:0}
+.local-shelf .house-note{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px}
+.local-shelf .house-note span{overflow-wrap:anywhere}
+.local-shelf summary{gap:12px}
+.local-shelf summary small{color:var(--ink-2)}
+.local-shelf .resume h2 .it,.home-resume .resume h2 .it,.local-shelf .house-note .it{font:inherit;letter-spacing:inherit;color:inherit}
+.local-shelf .resume h2{line-height:1.24}
+.local-shelf .resume .btn{justify-self:start}
+@media(max-width:640px){.local-shelf .resume .btn{justify-self:stretch}}

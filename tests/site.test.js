@@ -339,3 +339,23 @@ test('Пятница: запас только для видимых площад
   c.rafAvailable = []; assert.equal(readyBooks(c).length,0);
   assert.equal(moscowDate(new Date('2027-01-07T21:00:00Z')), '2027-01-08');
 });
+
+test('пробный редактор читает только копию, не пишет на сайт и не получает подписчиц и коды', async () => {
+  const { trialStore } = await import('../site/admin/trial.js');
+  const data = { owner:'me', content:{ tone:'wine' }, imgs:{ x:'original' } };
+  const ops = [];
+  const source = new Proxy({ load: async (o) => { ops.push(o); return data; } }, {
+    get: (t,k) => { assert.equal(k, 'load'); return t[k]; },
+  });
+  const demo = trialStore(source);
+  const c = await demo.load(); c.content.tone = 'pine';
+  await demo.saveContent(c.content); await demo.putImg('y','test'); await demo.delImg('x');
+  await demo.setCodes('b',['test']); await demo.award({book:'b',code:'test',week:'2027-01-08'});
+  assert.deepEqual(await demo.listSubs(), []);
+  assert.deepEqual(await demo.listRaffle(), []);
+  assert.deepEqual((await demo.load()).imgs,{ y:'test' });
+  assert.equal((await demo.load()).content.tone,'pine');
+  assert.equal(data.content.tone,'wine'); assert.deepEqual(data.imgs,{x:'original'});
+  assert.deepEqual(ops,[{readOnly:true}]);
+  assert.equal((await trialStore({load: async () => ({owner:'other'})}).load()).owner,'other');
+});
