@@ -659,7 +659,7 @@ button.lnk{background:none;border:0;cursor:pointer;color:inherit}
 :root{
  --paper:#faf8f3;--paper-2:#efece6;--ink:#272426;--ink-t:#474145;--ink-2:#655f61;--line:#31262922;
  --day:#763e52;--night:#efb4c6;--soft:#eee2e4;--accent:var(--day);--accent-ink:#fff;
- --f-display:"Playfair Display",Georgia,serif;--f-italic:var(--f-display);
+ --f-display:"Oranienbaum","Times New Roman",serif;--f-italic:"Cormorant","Georgia",serif;
  --f-read:"FreitagReading",Georgia,serif;--wrap:1140px;
 }
 @media(prefers-color-scheme:dark){
