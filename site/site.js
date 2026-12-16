@@ -1,5 +1,6 @@
 import { reader, readingShelf, remember, readState } from './reading.js';
 // Сайт автора: главная или страница книги (?kniga=адрес). Сначала — сохранённое в браузере (мгновенно), потом свежее.
+import { publicContent } from './public.js';
 import { fmt, readyBooks, raffleLive, renderHouse, tone, findBook, renderSite, renderBook, renderPrivacy, renderReader, DEFAULT_CONTENT, normalize, safeUrl, esc, MSG_DONE } from './content.js';
 import { loadPublic, subscribe, sendLetter, LOCAL } from './data.js';
 
@@ -26,7 +27,12 @@ let cab = null;
 let cabLoading = false;
 const loadCab = () => { if (cab || cabLoading || preview) return; cabLoading = true; import('./cabinet.js' + ((/\?v=[^&]+/.exec(import.meta.url) || [''])[0])).then((m) => { cab = m; if (current) show(current, shownImgs); }).catch(() => { cabLoading = false; if (cabPage) $('top').innerHTML = '<div class="wrap sec">Не удалось открыть библиотеку. <a class="lnk" href="./?kabinet">Повторить</a></div>'; }); };
 let shelfPreview = false;
-let housePage = qs.has('vysotka');
+let housePage = false;
+if (!preview && qs.has('vysotka')) {
+  const clean = new URL(location.href);
+  clean.searchParams.delete('vysotka');
+  history.replaceState(null, '', clean.pathname + clean.search);
+}
 const cabPage = qs.has('kabinet') ? 'kabinet' : '';
 
 // Яндекс Метрика: счётчик из «Общее»; не в предпросмотре админки и не при проверке на своём компьютере
@@ -46,6 +52,7 @@ function metrika(c) {
 const goal = (name, params) => { if (ymId && window.ym) window.ym(Number(ymId), 'reachGoal', name, params); };
 
 function show(content, imgs) {
+  if (!preview) content = publicContent(content);
   current = content || DEFAULT_CONTENT;
   const c = normalize(current);
   const [, , day, night, soft] = tone(c);
@@ -56,7 +63,7 @@ function show(content, imgs) {
   if (housePage && c.houseOn) r = renderHouse(c, imgs || {}, qs.get('vysotka'));
   if (preview && shelfPreview) {
     r = renderSite(c, imgs);
-    r.main = `<section class="cab"><div class="wrap cab-narrow"><h1 class="cab-h">Моя библиотека</h1>
+    r.main = `<section class="cab"><div class="wrap cab-narrow"><h1 class="cab-h">Кабинет</h1>
       ${c.localShelf ? readingShelf(c, false, true) : ''}
       ${c.cabOn ? `<h2>${fmt(c.cabIntro)}</h2><p>${esc(c.cabText)}</p><button class="btn btn-dark">${esc(c.cabBtnNew)}</button>` : ''}</div></section>`;
   }
@@ -327,7 +334,7 @@ if (preview) {
     freshAt = Date.now();
     if (await checkVersion()) return;
     loadPublic(shownImgs).then((d) => {
-      if (JSON.stringify(d.content) === JSON.stringify(current)) return;
+      if (JSON.stringify(publicContent(d.content)) === JSON.stringify(current)) return;
       const y = scrollY;
       show(d.content, d.imgs); scrollTo(0, y);
       if (!LOCAL) try { localStorage.setItem(CACHE, JSON.stringify(d)); } catch { /* места мало — без кэша */ }

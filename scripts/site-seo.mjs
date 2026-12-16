@@ -6,7 +6,8 @@
 //  • sitemap.xml и robots.txt.
 // Браузер потом рисует страницу как обычно (site.js), внешне ничего не меняется. Ссылки ./?kniga= продолжают работать.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { normalize, renderSite, renderBook, renderPrivacy, findBook, esc, genreOf, bookLinks, safeUrl } from '../site/content.js';
+import { publicContent } from '../site/public.js';
+import { renderSite, renderBook, renderPrivacy, findBook, esc, genreOf, bookLinks, safeUrl } from '../site/content.js';
 
 const OUT = process.argv[2] || 'out';
 const ORIGIN = 'https://lanafreitag.ru';
@@ -47,7 +48,7 @@ export function pageHtml(shell, { title, description, canonical, jsonld, r, isBo
 }
 
 export function buildSeo(raw, shell, { origin = ORIGIN, today = new Date().toISOString().slice(0, 10) } = {}) {
-  const c = normalize(raw), name = c.name || 'Лана Фрейтаг', files = {};
+  const c = publicContent(raw), name = c.name || 'Лана Фрейтаг', files = {};
   const books = c.books.filter((b) => !b.hidden && findBook(c, b.url || b.id));
   const person = { '@type': 'Person', name, url: origin + '/', jobTitle: 'Писательница', description: cut(`${name} — любовные романы: ${books.map(T).join(', ')}.`, 300),
     sameAs: [...new Set(books.flatMap((b) => bookLinks(b).map((x) => safeUrl(x.url)).filter((u) => /litnet\.com\/\w+\/[\w-]+-u\d+/.test(u))))] };
@@ -55,7 +56,7 @@ export function buildSeo(raw, shell, { origin = ORIGIN, today = new Date().toISO
   const home = renderSite(c, {});
   const homeDesc = cut(`${name} — любовные романы: ${books.map((b) => `«${T(b)}»`).join(', ')}. Читать онлайн на Литнете, новости о новых книгах.`);
   files['index.html'] = pageHtml(shell, { title: `${name} — любовные романы, читать онлайн`, description: homeDesc, canonical: origin + '/',
-    jsonld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name, url: origin + '/', inLanguage: 'ru' }, person] }, r: home, image: origin + '/hero-bear.jpg' });
+    jsonld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name, url: origin + '/', inLanguage: 'ru' }, person] }, r: home, image: origin + '/hero-freitag.jpg' });
   // страницы книг: от корня через <base href="/">, чтобы site.css, site.js и картинки нашлись из /kniga/…/
   const bookShell = shell.replace('<head>', '<head>\n<base href="/">');
   const urls = [{ loc: origin + '/', pri: '1.0' }];

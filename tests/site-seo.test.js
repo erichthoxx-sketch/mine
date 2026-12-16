@@ -32,3 +32,20 @@ test('«Письмо автору» в «Об авторе»: только ко�
   assert.match(on, /data-letter-form/); assert.match(on, /Написать мне/); assert.match(on, /name="site"/); // ловушка для ботов
   assert.ok(!renderSite({ ...base, mailUrl: 'https://f/x', blocks: [{ ...about, msgOn: false }] }).main.includes('data-letter'));
 });
+
+test('скрытый цикл не виден в старой копии сайта, оглавлении, поиске и по прямой ссылке', async () => {
+  const { publicContent } = await import('../site/public.js');
+  const { renderSite, renderBook, renderReader } = await import('../site/content.js');
+  const raw = structuredClone(DEFAULT_CONTENT);
+  raw.houseOn = true;
+  raw.houseNotes = [{id:'n1',title:'Закрытая записка',text:'Текст записки'}];
+  raw.books.push({ id:'n2', title:'Тестовая рукопись', series:'Высотка', frag:'Текст записки' });
+  const c = publicContent(raw);
+  const pages = buildSeo(raw, readFileSync(new URL('../site/index.html', import.meta.url), 'utf8'));
+  const pattern = /высотк|консьержк|vysotka|закрытая записка|текст записки|тестовая рукопись/i;
+  assert.doesNotMatch(Object.values(pages).join(''), pattern);
+  assert.doesNotMatch(renderSite(c, {}).main, pattern);
+  assert.equal(renderBook(c, {}, 'n2'), null);
+  assert.equal(renderReader(c, {}, 'n2'), null);
+  assert.equal(raw.houseNotes.length, 1);
+});

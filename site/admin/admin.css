@@ -2,9 +2,9 @@
 :root{
   --paper:#fbfbfd; --paper-2:#f2f2f6; --ink:#131318; --ink-2:#64636f; --line:rgba(19,19,24,.12); --hover:rgba(19,19,24,.045);
   --a1:#8a9aa6; --a2:#d3dbe0; --bad:#b4343f;
-  --f-display:"Oranienbaum","Times New Roman",serif;
-  --f-italic:"Cormorant","Georgia",serif;
-  --f-body:"Golos Text",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-display:"Manrope",Arial,sans-serif;
+  --f-italic:var(--f-display);
+  --f-body:"Manrope",Arial,sans-serif;
 }
 @media (prefers-color-scheme:dark){:root{
   --paper:#111115; --paper-2:#1a1a20; --ink:#f2f0f4; --ink-2:#a3a1ad; --line:rgba(242,240,244,.14); --hover:rgba(242,240,244,.06); --bad:#ef8a92; color-scheme:dark}}
@@ -35,7 +35,7 @@ a{color:inherit}
 .login{min-height:100%;display:grid;place-items:center;padding:32px max(20px,env(safe-area-inset-left,0px))}
 .login-box{width:min(380px,100%);display:grid;gap:18px}
 .login h1,.card-h{font:400 40px/.95 var(--f-display);text-transform:uppercase;margin:0}
-.login h1 i,.card-h i{font:italic 400 .9em var(--f-italic);text-transform:none}
+.login h1 i,.card-h i{font:400 .9em var(--f-italic);text-transform:none}
 .mist-line{height:3px;background:linear-gradient(90deg,var(--a1),var(--a2))}
 .err{color:var(--bad);font-size:13px;min-height:1em}
 
@@ -233,3 +233,5 @@ h3.sub{margin:28px 0 16px}
  .task{flex-wrap:wrap}
 }
 @media(max-height:570px){.tabs{display:flex;overflow:auto}.tabs button{padding:10px}.ed-top{padding:8px 12px}}
+
+.ed-top .logo,h3.sub,.dash h2{font-weight:700;letter-spacing:-.035em;font-size:22px}

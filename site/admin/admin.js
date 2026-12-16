@@ -18,7 +18,7 @@ const ICON = {
 const ic = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const plain = (s) => String(s ?? '').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
 const TYPE_NOTE = {
-  hero: 'Большая фраза и книга справа', marquee: 'Строка, которая плывёт', book: 'Одна книга с аннотацией и кнопкой',
+  hero: 'Большая фраза и книга справа', marquee: 'Строка под первым экраном', book: 'Одна книга с аннотацией и кнопкой',
   series: 'Цикл: книги встают сами по номеру', start: 'Несколько книг на выбор', books: 'Все книги с фильтром по циклам', quote: 'Цитата из книги на тумане',
   about: 'Фото, текст и цифры', tg: 'Тёмная полоса с кнопкой', now: 'Книга, которую пишу, и «Читать на Литнете»', text: 'Заголовок и абзацы',
 };
@@ -278,6 +278,7 @@ function overview() {
   </div>`;
 }
 
+const cabTeaser = 'В Москве есть Дом, где у каждого жильца своя история любви. У консьержки — ещё и два незарегистрированных кота.';
 const draftKey = 'lanaSite.houseDraft';
 function readDraft() {
   try { return JSON.parse(localStorage.getItem(draftKey)) || {}; } catch { return {}; }
@@ -285,17 +286,10 @@ function readDraft() {
 function houseTab() {
   const c = S.content, d = S.draft || readDraft();
   return `<h3 class="sub">Из жизни Высотки</h3><div class="list">
-    ${field('site', c, { k:'houseOn', type:'toggle', label:'Раздел на сайте и в библиотеке' })}
-    ${field('site', c, { k:'houseText', type:'area', label:'Описание цикла на главной' })}
-    ${field('site', c, { k:'houseDate', type:'date', label:'Объявить дату старта', hint:'Без даты обратного отсчёта нет. После старта ссылка на календарь исчезнет.' })}
-    <p class="note">Здесь автоматически появятся видимые книги из цикла «Высотка». Дату и описание сайт сохраняет сразу.</p>
-    <h3 class="sub">Записки консьержки</h3>
-    <p class="note">Черновик хранится только в этом браузере. Публикация добавит текст на сайт без отправки писем.</p>
+    <p class="note">Раздел скрыт от читательниц. Черновик виден только в этом браузере. В публикацию он не попадает.</p>
     <label class="f"><span>Название</span><input data-note="title" maxlength="160" value="${esc(d.title)}"></label>
     <label class="f"><span>Текст</span><textarea rows="4" data-note="text">${esc(d.text)}</textarea></label>
     <small id="draft-state" role="status"></small>
-    <button class="btn" data-act="publishNote" ${!c.houseOn ? 'disabled' : ''}>Опубликовать записку</button>
-    ${(c.houseNotes || []).map((n) => `<div class="stock"><a href="../?vysotka=${encodeURIComponent(n.id)}" target="_blank" rel="noopener">${esc(n.title)} ↗</a><button class="quiet" data-act="withdraw" data-id="${esc(n.id)}">Снять</button></div>`).join('')}
   </div>`;
 }
 
@@ -315,7 +309,7 @@ function filterBooks() {
 }
 function toolbar() {
   const mode = S.mode || 'home';
-  const pages = [['home','Главная'],['book','Книга'],['reader','Читалка'],['house','Высотка'],['shelf','Библиотека']];
+  const pages = [['home','Главная'],['book','Книга'],['reader','Читалка'],['house','Высотка'],['shelf','Кабинет']];
   document.querySelector('.pv-bar').innerHTML = `<select id="view-page" aria-label="Страница предпросмотра">${pages.map(([k,n]) =>
     `<option value="${k}" ${k === mode ? 'selected' : ''}>${n}</option>`).join('')}</select>
     <div>${[['phone','Телефон'],['wide','Широко']].map(([k,n]) => `<button data-act="size" data-size="${k}" aria-pressed="${S.size === k}">${n}</button>`).join('')}</div>`;
@@ -347,7 +341,7 @@ function booksTab() {
     ${bookSecList()}
     <h3 class="sub">Конец фрагмента</h3>
     <p class="note">Под ознакомительным фрагментом в читалке. Вместо {площадка} встанет первая площадка книги из «Где читать» — Литнет, Литрес или любая другая. Когда у книги статус «Завершена», сам показывается второй текст.</p>
-    ${field('site', S.content, { k: 'rdTitle', label: 'Заголовок', hint: '*Слово в звёздочках* — курсивом' })}
+    ${field('site', S.content, { k: 'rdTitle', label: 'Заголовок', hint: '*Слово в звёздочках* — с выделением' })}
     ${field('site', S.content, { k: 'rdWriting', label: 'Пока пишу', type: 'area' })}
     ${field('site', S.content, { k: 'rdDone', label: 'Когда книга завершена', type: 'area' })}`;
 }
@@ -392,7 +386,7 @@ function lookTab() {
   const c = S.content;
   const cur = colors(c);
   return `<h3 class="sub">Цвет сайта</h3>
-    <p class="note">Палитра меняет кнопки, курсив и подложки. В тёмной теме акцент становится светлее. Изменения сохраняются сразу.</p>
+    <p class="note">Палитра меняет кнопки, акцент и подложки. В тёмной теме акцент становится светлее. Изменения сохраняются сразу.</p>
     <div class="tones">${TONES.map(([id,n,dark,light,soft]) => `<button data-act="tone" data-id="${id}" aria-pressed="${tone(c)[0]===id}">
       <span style="background:${soft}"><i style="background:${dark}"></i><i style="background:${light}"></i></span>${n}</button>`).join('')}</div>
     <h3 class="sub">Фон обложек</h3><p class="note">Для фона обложек можно оставить текущие оттенки или выбрать свои.</p>
@@ -455,10 +449,10 @@ function rafTab() {
 function cabTab() {
   const c = S.content;
   const proto = new URL('../?kabinet', location.href).href;
-  return `${field('site', c, { k:'localShelf', label:'Библиотека без регистрации', type:'toggle' })}
+  return `${field('site', c, { k:'localShelf', label:'Кабинет без регистрации', type:'toggle' })}
     <p class="note">Дверца в шапке открывает закладки, продолжение чтения и записки в этом браузере.</p>
     ${field('site', c, { k:'cabOn', label:'Разрешить вход в личный кабинет', type:'toggle' })}
-    <p class="note">Аккаунт добавляет полку, бонусы и участие в розыгрыше. Письма — только по желанию. <a href="${proto}" target="_blank" rel="noopener">Открыть библиотеку ↗</a></p>
+    <p class="note">Аккаунт добавляет полку, бонусы и участие в розыгрыше. Письма — только по желанию. <a href="${proto}" target="_blank" rel="noopener">Открыть кабинет ↗</a></p>
     <h3 class="sub">Окно входа</h3>
     <div class="list" style="gap:16px">
       ${field('site', c, { k: 'cabTitle', label: 'Заголовок' })}
@@ -504,7 +498,7 @@ function subTab() {
     <h3 class="sub">Что написано</h3>
     <div class="list" style="gap:16px">
       ${field('site', c, { k: 'subTitle', label: 'Строка над заголовком' })}
-      ${c.giftName ? '' : field('site', c, { k: 'subHead', label: 'Заголовок', hint: '*Звёздочки* — курсив' })}
+      ${c.giftName ? '' : field('site', c, { k: 'subHead', label: 'Заголовок', hint: '*Звёздочки* — акцент' })}
       ${field('site', c, { k: 'subText', label: 'Текст', type: 'area' })}
       ${field('site', c, { k: 'subBtn', label: 'Кнопка' })}
       ${field('site', c, { k: 'consent', label: 'Галочка согласия', type: 'area' })}
@@ -516,7 +510,7 @@ function subTab() {
     <div class="list" style="gap:16px">
       ${field('site', c, { k: 'popOn', label: 'Показывать окно подписки', type: 'toggle' })}
       ${field('site', c, { k: 'popDelay', label: 'Через сколько секунд на сайте', type: 'num', hint: 'Лучше 30–60. Не меньше 15' })}
-      ${field('site', c, { k: 'popHead', label: 'Заголовок окна', hint: 'Пусто — как в форме выше. *Звёздочки* — курсив' })}
+      ${field('site', c, { k: 'popHead', label: 'Заголовок окна', hint: 'Пусто — как в форме выше. *Звёздочки* — акцент' })}
       ${field('site', c, { k: 'popText', label: 'Текст окна', type: 'area', hint: 'Пусто — как в форме выше' })}
     </div>
     <h3 class="sub">Подарок за подписку</h3>
@@ -685,7 +679,7 @@ app.addEventListener('submit', async (e) => {
 app.addEventListener('input', ({ target: el }) => {
   if (el.id === 'search-books') { S.term = el.value; filterBooks(); }
   if (el.dataset.note) {
-    S.draft ||= readDraft(); S.draft[el.dataset.note] = el.value;
+    S.draft ||= readDraft(); S.draft[el.dataset.note] = el.value; preview();
     if (el.tagName === 'TEXTAREA') grow(el);
     const state = document.getElementById('draft-state');
     try { localStorage.setItem(draftKey, JSON.stringify(S.draft)); state.textContent = 'Черновик сохранён в этом браузере'; }
@@ -704,24 +698,6 @@ const acts = {
   view: (d) => { choosePage(d.mode); if (matchMedia('(max-width:820px)').matches) { S.pv = true; return; } return false; },
   tone: (d) => { const old = S.content.tone; S.content.tone = d.id; changed(); toast('Палитра изменена', () => { S.content.tone = old; changed(); renderEditor(); }); },
   edit: (d) => { S.tab = 'books'; S.term = ''; S.filter = 'all'; S.open = S.pvBook = d.id; S.mode = 'book'; S.jump = d.field; preview(); },
-  publishNote: async () => {
-    const d = S.draft || readDraft();
-    if (!d.title?.trim() || !d.text?.trim()) { toast('Нужны заголовок и текст'); return false; }
-    if (!S.content.houseOn || !confirm(`Опубликовать «${d.title}» на сайте?`)) return false;
-    const saved = S.content.houseNotes || [];
-    S.content.houseNotes = [{ id:newId('n'), title:d.title.trim(), text:d.text.trim() }, ...saved];
-    if (new Blob([JSON.stringify(S.content)]).size > 1000000) { S.content.houseNotes = saved; toast('Текст не помещается. Черновик сохранён.'); return false; }
-    S.draft = {}; S.publishing = { id:S.content.houseNotes[0].id, draft:d };
-    changed();
-  },
-  withdraw: (d) => {
-    const c = S.content, before = c.houseNotes, n = before.find((x) => x.id === d.id);
-    if ((S.draft || readDraft()).text) { toast('Сначала сохраните текущий черновик отдельно и очистите поле текста.'); return false; }
-    if (!n || !confirm(`Снять с сайта «${n.title}» и вернуть в черновик?`)) return false;
-    c.houseNotes = before.filter((x) => x !== n);
-    if (!(S.draft || readDraft()).text) { S.draft = n; try { localStorage.setItem(draftKey, JSON.stringify(n)); } catch {} }
-    changed(); toast('Записка снята', () => { c.houseNotes = before; changed(); renderEditor(); });
-  },
   tab: (d) => { S.toTop = true; S.mode = ({house:'house', cab:'shelf'})[d.t] || 'home'; S.tab = d.t; S.open = null; S.adding = false; S.pasting = false; if (S.pvBook) S.pvBook = ''; preview(d.t === 'sub' ? 'podpiska' : null); },
   pv: (d) => { S.pv = d.v === '1'; },
   open: (d) => {
@@ -891,14 +867,7 @@ async function saveNow() {
       if (pendingCodes.get(id) === list) pendingCodes.delete(id);
     }
     syncStock();
-    const note = S.publishing;
     await S.store.saveContent(S.content);
-    if (note && note === S.publishing && S.content.houseNotes.some((n) => n.id === note.id)) {
-      if (JSON.stringify(readDraft()) === JSON.stringify(note.draft)) {
-        try { localStorage.removeItem(draftKey); } catch {}
-      }
-      S.publishing = null;
-    }
     S.save = saveT || pendingCodes.size ? 'busy' : 'ok';
   } catch (e) {
     S.save = 'bad';
@@ -921,7 +890,12 @@ function preview(goto) {
     const f = document.getElementById('pv');
     if (!f || !pvReady) return;
     const book = S.pvBook && normalize(S.content).books.find((b) => b.id === S.pvBook);
-    const content = book?.hidden ? { ...S.content, books: S.content.books.map((b) => b.id === book.id ? { ...b, hidden:false } : b) } : S.content;
+    let content = book?.hidden ? { ...S.content, books: S.content.books.map((b) => b.id === book.id ? { ...b, hidden:false } : b) } : S.content;
+    if (S.mode === 'house') {
+      const d = S.draft || readDraft();
+      const notes = d.text ? [{ id:'draft', title:d.title || 'Черновик', text:d.text }] : [];
+      content = { ...content, houseOn:true, houseNotes:notes, houseText:cabTeaser };
+    } else content = { ...content, houseOn:false };
     f.contentWindow.postMessage({ kind: 'site', content, reader: S.mode === 'reader', house: S.mode === 'house', shelf: S.mode === 'shelf', imgs: S.imgs, goto: pvGoto, book: book ? book.url : '' }, location.origin);
     pvGoto = null;
   }, 120);
@@ -990,7 +964,7 @@ function aiText() {
 Правила ответа: верни ВЕСЬ JSON целиком одним блоком кода. Не меняй поля id, type, cover, photo. Можно менять тексты, порядок блоков (массив blocks), добавлять блоки и книги (новый id — любая уникальная строка).
 - blocks — блоки сайта сверху вниз; типы: ${types}
 - books — книги, у каждой своя страница: title, series (цикл) и seriesNo (номер), status: writing (пишется) или done (завершена), tagline (крючок — одна фраза), tags (тропы через запятую), ann (аннотация), quotes (цитаты через пустую строку), excerpt (отрывок), heroes (строки «Имя — описание»), reviews (отзывы), mood и short (для подборок). Не выдумывай цитаты, отрывки и отзывы — только из текста книги, который я дам
-- *слово в звёздочках* — тонкий курсив; hidden: true — скрыто с сайта; menu — пункт меню сверху
+- *слово в звёздочках* — тонкий акцент; hidden: true — скрыто с сайта; menu — пункт меню сверху
 
 \`\`\`json
 ${JSON.stringify(S.content, null, 2)}

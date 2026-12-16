@@ -71,8 +71,8 @@ function calLinks(b, st) {
 
 // ---------- вход в шапке ----------
 export function headEntry() {
-  const txt = 'Моя библиотека';
-  return `<a class="acc acc-door${user ? ' acc-on' : ''}" href="./?kabinet" data-cab="go" aria-label="${txt}" title="Моя библиотека">${DOOR}<span>${txt}</span></a>`;
+  const txt = 'Кабинет';
+  return `<a class="acc acc-door${user ? ' acc-on' : ''}" href="./?kabinet" data-cab="go" aria-label="${txt}" title="Кабинет">${DOOR}<span>${txt}</span></a>`;
 }
 
 // ---------- окно входа: почта и пароль ----------
@@ -180,7 +180,7 @@ function cabinet(c, imgs) {
   const T = (k, d) => esc(c[k] || d);
   const shelf = c.localShelf ? readingShelf(c) : '';
   if (!user || !c.cabOn) return `<section class="cab"><div class="wrap cab-narrow">
-    <div class="lbl">На этом устройстве</div><h1 class="cab-h">Моя библиотека</h1>
+    <div class="lbl">На этом устройстве</div><h1 class="cab-h">Кабинет</h1>
     ${shelf}
     ${c.cabOn ? `<section class="cab-sec" id="friday">
       <div class="lbl">${T('cabLabel', 'Личный кабинет')}</div><h2>${fmt(c.cabIntro || 'Личный кабинет', false)}</h2>
