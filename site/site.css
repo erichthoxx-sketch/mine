@@ -118,11 +118,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .hero-mist img.sm{display:none}
 
 /* бегущая строка */
-.run{border-block:1px solid var(--line);overflow:hidden;white-space:nowrap;padding-block:14px}
-.run-in{display:inline-flex;align-items:center;justify-content:center;align-items:center;width:100%}
-.run span{font:400 16px/1 var(--f-display);letter-spacing:.2em;text-transform:uppercase;padding:0 24px}
 
-.run b{font-weight:400;font-size:9px;color:var(--ink-3)}
 
 
 /* разделы */
@@ -694,10 +690,6 @@ h1 .it,h2 .it,.hero .lbl,.house-card .lbl,.rd-h .lbl,.lnk,.cab-link,.nav a:hover
 .hero-mist img{object-fit:contain;object-position:center}
 .hero .lead{font:400 17px/1.6 var(--f-body);color:var(--ink-2);max-width:31em}
 .hero .acts{margin-top:5px}
-.run{padding-block:11px;background:var(--paper-2)}
-.run span,.run .it{font:500 11px/1.45 var(--f-body);letter-spacing:.15em;text-transform:uppercase}
-.run-in>*:nth-child(n+4){display:none}
-.run b{color:var(--accent);font-size:9px}
 .house-card{padding:clamp(30px,5vw,76px) 0;background:color-mix(in srgb,var(--accent) 10%,var(--paper))}
 .house-card h2,.house-page h2{font-size:clamp(26px,3vw,42px);margin:10px 0}
 .house-card p,.house-page p{max-width:39em;color:var(--ink-t)}
@@ -744,8 +736,7 @@ h1 .it,h2 .it,.hero .lbl,.house-card .lbl,.rd-h .lbl,.lnk,.cab-link,.nav a:hover
  .hero .acts{justify-content:center;gap:10px 20px}
  .hero .btn{padding:14px 18px}
  .hero .lnk,.hero .btn{font-size:14px}
- .hero+.run{display:none}
- .hero+.run+.sec,.hero+.sec{border-top:1px solid var(--line);padding-top:26px}
+ .hero+.sec{border-top:1px solid var(--line);padding-top:26px}
  .feat{grid-template-columns:31% minmax(0,1fr);align-items:start;gap:16px}
  .feat .feat-txt{gap:10px}
  .feat .feat-t{font-size:clamp(21px,5.7vw,27px);line-height:1.19}
@@ -816,3 +807,12 @@ html:has(.is-reader),.is-reader{scroll-behavior:auto;scroll-padding-block:78px 9
 .local-shelf .resume h2{line-height:1.24}
 .local-shelf .resume .btn{justify-self:start}
 @media(max-width:640px){.local-shelf .resume .btn{justify-self:stretch}}
+
+/* Восстановлена исходная бегущая строка */
+.run{border-block:1px solid var(--line);overflow:hidden;white-space:nowrap;padding-block:14px}
+.run-in{display:inline-flex;align-items:center;animation:run 60s linear infinite}
+.run span{font:400 16px/1 var(--f-display);letter-spacing:.2em;text-transform:uppercase;padding:0 24px}
+.run span.it{font-size:19px;letter-spacing:0;text-transform:none}
+.run b{font-weight:400;font-size:9px;color:var(--ink-3)}
+@keyframes run{to{transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){.run-in{animation:none}}
