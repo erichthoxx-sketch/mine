@@ -20,7 +20,7 @@ test('сайт: первый экран — медведь в тумане с о
   const r = renderSite(c);
   const hero = r.main.slice(0, r.main.indexOf('id="k3"'));
   assert.ok(!hero.includes('class="cover'), 'обложек на первом экране нет');
-  assert.match(hero, /<img src="hero-bear.jpg"/);
+  assert.match(hero, /<img src="hero-freitag.jpg"/);
   assert.match(hero, /href="\.\/\?kniga=razvod-dlya-chernoy-vdovy"/);
   c.blocks[0].photo = 'p1';
   assert.match(renderSite(c, { p1: 'data:image/jpeg;base64,AA' }).main, /class="hero-mist"[^>]*><img src="data:image\/jpeg;base64,AA"/);
@@ -283,4 +283,59 @@ test('сайт: переменные окна подписки объявлен�
   assert.ok(s.indexOf("const POP = 'lanaSite.pop'") > 0);
   assert.ok(s.indexOf("const POP = 'lanaSite.pop'") < s.indexOf('if (cached) { show('));
   assert.ok(s.indexOf('let popT') < s.indexOf('if (cached) { show('));
+});
+
+test('витрина: фрагмент на первом экране, скрытые площадки не попадают в кнопки и ссылки', async () => {
+  const { renderReader } = await import('../site/content.js');
+  const c = normalize(ex()), b = c.books[0];
+  Object.assign(b, { frag:'Пролог\nОтрывок', litnet:'https://litnet.com/book',
+    litmarket:'https://litmarket.ru/a', litgorod:'https://litgorod.ru/b',
+    links:'Другой адрес — https://www.litgorod.ru/c', show_litmarket:false, show_litgorod:false });
+  assert.match(renderSite(c).main.split('</section>')[0], /Читать фрагмент/);
+  for (const html of [renderSite(c).main, renderBook(c, {}, b.id).main, renderReader(c, {}, b.id).main]) {
+    assert.match(html, /litnet\.com/);
+    assert.doesNotMatch(html, /litmarket\.ru|litgorod\.ru/);
+  }
+  b.show_litmarket = true;
+  assert.match(renderReader(c, {}, b.id).main, /litmarket\.ru/);
+  assert.equal(b.litgorod, 'https://litgorod.ru/b');
+  b.hidden = true;
+  assert.equal(renderReader(c, {}, b.id), null);
+  assert.ok(!renderSite(c).main.includes('?chitat=' + b.url));
+});
+test('оформление: шесть контрастных схем, незнакомый цвет безопасно заменяется первой схемой', async () => {
+  const { TONES, tone } = await import('../site/content.js');
+  const brightness = (hex) => hex.slice(1).match(/../g).reduce((sum, h, i) => {
+    const v = parseInt(h, 16) / 255;
+    return sum + [0.2126,0.7152,0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v+0.055)/1.055)**2.4);
+  },0);
+  assert.equal(new Set(TONES.map(([k]) => k)).size, 6);
+  assert.equal(tone({ tone:'other' }), TONES[0]);
+  for (const [k,,day,night] of TONES) {
+    assert.equal(tone({ tone:k })[0], k);
+    assert.ok((brightness('#faf8f3') + 0.05) / (brightness(day) + 0.05) >= 4.5);
+    assert.ok((brightness(night) + 0.05) / (brightness('#211d20') + 0.05) >= 4.5);
+  }
+});
+test('Высотка: календарь только при выбранной дате, записка по прямой ссылке, скрытые книги отсутствуют', async () => {
+  const { renderHouse } = await import('../site/content.js');
+  const c = normalize(ex());
+  c.books[0].series = 'Высотка'; c.books[0].hidden = true;
+  c.houseNotes = [{id:'n1',title:'Письмо',text:'<b>Текст</b>'}];
+  const home = renderHouse(c, {}).main;
+  assert.doesNotMatch(home, /data-calendar/); assert.ok(!home.includes(c.books[0].url));
+  assert.match(home, /vysotka=n1/);
+  assert.match(renderHouse(c, {}, 'n1').main, /&lt;b&gt;Текст/);
+  c.houseDate = '2099-01-02'; assert.match(renderHouse(c, {}).main, /data-calendar/);
+  c.houseOn = false;
+  assert.doesNotMatch(renderSite(c).main + renderSite(c).head, /vysotka/);
+});
+test('Пятница: запас только для видимых площадок Литнета, московская граница дня', async () => {
+  const { readyBooks, promoBooks, moscowDate } = await import('../site/content.js');
+  const c = normalize(ex());
+  c.books.forEach((b) => { b.litnet = 'https://litnet.com/b'; });
+  c.books[0].hidden = true; c.books[1].show_litnet = false;
+  assert.deepEqual(promoBooks(c).map((b) => b.id), [c.books[2].id]);
+  c.rafAvailable = []; assert.equal(readyBooks(c).length,0);
+  assert.equal(moscowDate(new Date('2027-01-07T21:00:00Z')), '2027-01-08');
 });

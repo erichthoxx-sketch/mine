@@ -1,12 +1,12 @@
 // Админка сайта: блоки (порядок, скрыть, удалить, добавить), книги, цвета, общее.
 // Всё сохраняется само через секунду после правки; справа — живой сайт.
-import { BLOCKS, BOOK_GROUPS, PALETTES, STATUS, DEFAULT_CONTENT, normalize, newBlock, newBook, newId, colors, esc, seriesList, slugify, raffleFriday, drawRaffle, BOOK_SECTIONS, bookOrder, writingBook, withUtm } from '../content.js';
+import { moscowDate, promoBooks, tone, TONES, PLATFORMS, bookLinks, fragBlocks, BLOCKS, BOOK_GROUPS, PALETTES, STATUS, DEFAULT_CONTENT, normalize, newBlock, newBook, newId, colors, esc, seriesList, slugify, raffleFriday, drawRaffle, BOOK_SECTIONS, bookOrder, writingBook, withUtm } from '../content.js';
 import { openStore, authError } from './store.js';
 import { RULES } from './rules.js';
 import { PROPOSALS } from '../proposals.js';
 
 const app = document.getElementById('app');
-const S = { store: null, user: null, phase: 'boot', content: null, imgs: {}, tab: 'blocks', open: null, adding: false, pasting: false, pv: false, save: 'ok', pvBook: '', subs: null, subsErr: '', raf: null, drawn: null };
+const S = { store: null, user: null, phase: 'boot', content: null, imgs: {}, tab: 'home', mode: 'home', size: 'phone', open: null, adding: false, pasting: false, pv: false, save: 'ok', pvBook: '', subs: null, subsErr: '', raf: null, drawn: null };
 
 const ICON = {
   up: '<path d="M6 15l6-6 6 6"/>',
@@ -70,28 +70,31 @@ async function loadAll() {
 
 async function loadSubs() {
   try { S.subs = await S.store.listSubs(); S.subsErr = ''; } catch (e) { S.subs = []; S.subsErr = /permission/i.test(e?.code || e?.message || '') ? 'rules' : 'net'; }
-  if (S.tab === 'sub') renderEditor();
+  if (['sub','home'].includes(S.tab)) renderEditor();
 }
 
 // Сколько промокодов в запасе — числом в содержимое сайта (сами коды видит только владелица): без них подарок читательницам не показывается
 function syncStock() {
   if (!S.raf || S.raf.err) return;
-  const n = Object.values(S.raf.codes || {}).reduce((k, l) => k + (l || []).length, 0);
-  if (Number(S.content.rafStock || 0) !== n) { S.content.rafStock = n; changed(); }
+  const available = rafBooks().filter((b) => S.raf.stored[b.id]?.length).map((b) => b.id);
+  const n = available.reduce((sum, id) => sum + S.raf.stored[id].length, 0);
+  if (Number(S.content.rafStock || 0) === n && JSON.stringify(S.content.rafAvailable || []) === JSON.stringify(available)) return;
+  S.content.rafStock = n;
+  S.content.rafAvailable = available;
+  changed();
 }
 // Розыгрыш: кто какую книгу хочет, промокоды, победы. До обновления правил Firebase — подсказка обновить
 async function loadRaf() {
   try {
     const [entries, wins, codes] = await Promise.all([S.store.listRaffle(), S.store.listWins(), S.store.getCodes()]);
-    S.raf = { entries, wins, codes };
+    S.raf = { entries, wins, codes, stored: structuredClone(codes) };
     syncStock();
   } catch (e) { S.raf = { err: /permission/i.test(e?.code || e?.message || '') ? 'rules' : 'net', entries: [], wins: [], codes: {} }; }
-  if (S.tab === 'raf') renderEditor();
+  if (['raf','home'].includes(S.tab)) renderEditor();
 }
-const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const todayIso = moscowDate;
 const dmy = (t) => String(t || '').slice(0, 10).split('-').reverse().join('.');
-// книги для розыгрыша — те, что есть на Литнете; ссылок нет ни у одной — все видимые
-const rafBooks = () => { const all = S.content.books.filter((b) => !b.hidden); const lit = all.filter((b) => b.litnet); return lit.length ? lit : all; };
+const rafBooks = () => promoBooks(S.content);
 
 // Картинки, которые больше нигде не стоят (заменили обложку, удалили книгу), убираем при следующем входе
 function cleanImgs() {
@@ -120,7 +123,7 @@ function render() {
         <nav class="tabs" role="tablist" id="tabs"></nav>
         <div class="ed-body" id="body"></div>
       </aside>
-      <section class="pv"><iframe id="pv" title="Как выглядит сайт" src="../index.html?preview=1"></iframe></section>
+      <section class="pv"><div class="pv-bar"></div><iframe id="pv" title="Как выглядит сайт" src="../index.html?preview=1"></iframe></section>
       <nav class="mtabs" id="mtabs"></nav>
     </div>`;
   }
@@ -154,15 +157,28 @@ function propTab() {
 }
 
 function renderEditor() {
-  const tabs = [['blocks', 'Блоки'], ['books', 'Книги'], ['sub', 'Подписка'], ['cab', 'Кабинет'], ['raf', 'Подарок'], ['look', 'Вид'], ['more', 'Ещё']].filter(([k]) => k !== 'raf' || S.content.cabOn === true || S.tab === 'raf'); // подарок — только с кабинетом
+  const tabs = [['home','Обзор'], ['books','Книги'], ['blocks','Главная'], ['look','Цвета'], ['house','Высотка'], ['cab','Кабинет'], ['sub','Подписка'], ['raf','Пятница'], ['more','Ещё']];
+  toolbar();
   document.getElementById('tabs').innerHTML = tabs.map(([k, n]) => `<button role="tab" aria-selected="${S.tab === k}" data-act="tab" data-t="${k}">${n}</button>`).join('');
   document.getElementById('mtabs').innerHTML = `<button aria-selected="${!S.pv}" data-act="pv" data-v="0">Правка</button><button aria-selected="${S.pv}" data-act="pv" data-v="1">Сайт</button>`;
   document.querySelector('.adm').classList.toggle('show-pv', S.pv);
   document.querySelector('.ed-top .logo').textContent = S.content.name || 'Сайт';
   const body = document.getElementById('body');
   const nProp = S.tab === 'prop' ? 0 : pendingProps().length;
-  body.innerHTML = (nProp ? `<button class="prop-bar" data-act="tab" data-t="prop">Новые тексты для сайта: ${nProp} — посмотреть</button>` : '') + ({ prop: propTab, blocks: blocksTab, books: booksTab, sub: subTab, look: lookTab, cab: cabTab, raf: rafTab, more: moreTab }[S.tab] || blocksTab)();
+  body.innerHTML = (nProp ? `<button class="prop-bar" data-act="tab" data-t="prop">Новые тексты для сайта: ${nProp} — посмотреть</button>` : '') + ({ home: overview, house: houseTab, prop: propTab, blocks: blocksTab, books: booksTab, sub: subTab, look: lookTab, cab: cabTab, raf: rafTab, more: moreTab }[S.tab] || blocksTab)();
   body.querySelectorAll('textarea').forEach(grow);
+  if (S.tab === 'books') {
+    document.getElementById('search-books').value = S.term || '';
+    document.getElementById('filter-books').value = S.filter || 'all';
+    filterBooks();
+  }
+  if (S.toTop) { body.scrollTop = 0; S.toTop = false; }
+  if (S.jump) {
+    const field = body.querySelector(`[data-k="${S.jump}"]`) || body.querySelector('.row.open');
+    const group = field?.closest('details');
+    if (group) group.open = true;
+    field?.scrollIntoView({ block:'center' }); S.jump = '';
+  }
   applyColors();
   status();
 }
@@ -234,10 +250,94 @@ function thumb(b) {
   return src ? `<img class="thumb" src="${esc(src)}" alt="">` : '<span class="thumb ph"></span>';
 }
 
+function overview() {
+  const c = S.content, bs = c.books.filter((b) => !b.hidden), r = S.raf;
+  const jump = (tab, text) => `<button data-act="tab" data-t="${tab}">${text}</button>`;
+  const fri = raffleFriday(todayIso());
+  const issue = (b, k, label) => `<button class="task" data-act="edit" data-id="${esc(b.id)}" data-field="${k}">
+    <span>${esc(plain(b.title))}</span><b>${label} →</b></button>`;
+  const todo = bs.flatMap((b) => [
+    !bookLinks(b).length && issue(b, 'litnet', 'Где читать'),
+    !fragBlocks(b.frag).length && issue(b, 'frag', 'Добавить фрагмент'),
+    !b.cover && issue(b, 'cover', 'Добавить обложку'),
+  ]).filter(Boolean);
+  return `<div class="dash">
+    <div class="dash-top"><h2>Обзор сайта</h2><a href="../" target="_blank" rel="noopener">На сайт ↗</a></div>
+    <div class="metrics">${jump('books', `<b>${bs.length}</b> На сайте`)}${jump('books', `<b>${bs.filter((b) => fragBlocks(b.frag).length).length}</b> С фрагментом`)}${jump('sub', `<b>${S.subs && !S.subsErr ? S.subs.length : '—'}</b> Подписчицы`)}</div>
+    <div class="shortcuts"><button data-act="addBook">＋ Книга</button>${jump('house', 'Записка')}${jump('look','Цвета')}<button data-act="backup">Скачать копию</button></div>
+    <section><h3>Пятница · ${dmy(fri)}</h3>
+      <p>${!c.cabOn ? 'Кабинет выключен' : !c.raffleOn ? 'Розыгрыш выключен' : c.raffleLast === fri ? 'Подарок вручён' : 'Розыгрыш включён'} · ${r?.err ? 'нет доступа к запасу' : r ? `заявок ${r.entries.filter((e) => e.book).length}` : 'обновляю данные…'}</p>
+      ${r && !r.err ? rafBooks().map((b) => `<p class="stock"><span>${esc(plain(b.title))}</span><b>${r.codes[b.id]?.length || 'Нет кодов'}</b></p>`).join('') || '<p>Нужна книга с открытой ссылкой на Литнет.</p>' : ''}
+      <div class="shortcuts">${jump('raf','К розыгрышу →')}${!c.cabOn ? jump('cab','Настроить кабинет') : ''}</div>
+    </section>
+    <section><h3>Стоит проверить · ${todo.length}</h3>${todo.join('') || '<p>У всех опубликованных книг есть обложка, фрагмент и ссылка.</p>'}</section>
+    <section><h3>Площадки</h3>${PLATFORMS.map(([,n]) => `<p class="stock"><span>${n}</span><b>${bs.filter((b) => bookLinks(b).some(([name]) => name === n)).length || 'Скрыто'}</b></p>`).join('')}
+      <p>Количество книг с видимыми кнопками. Адреса и переключатели находятся в каждой книге в разделе «Где читать».</p>
+      <div class="shortcuts">${jump('books','Открыть книги →')}</div></section>
+    <details><summary>Что измерять в Метрике</summary><p>fragment_start — открыли читалку, fragment_half — дошли до середины, fragment_end — виден конец, bookmark — поставили закладку, read — ушли на площадку. Для нового цикла есть house_follow, house_calendar и house_share.</p></details>
+  </div>`;
+}
+
+const draftKey = 'lanaSite.houseDraft';
+function readDraft() {
+  try { return JSON.parse(localStorage.getItem(draftKey)) || {}; } catch { return {}; }
+}
+function houseTab() {
+  const c = S.content, d = S.draft || readDraft();
+  return `<h3 class="sub">Из жизни Высотки</h3><div class="list">
+    ${field('site', c, { k:'houseOn', type:'toggle', label:'Раздел на сайте и в библиотеке' })}
+    ${field('site', c, { k:'houseText', type:'area', label:'Описание цикла на главной' })}
+    ${field('site', c, { k:'houseDate', type:'date', label:'Объявить дату старта', hint:'Без даты обратного отсчёта нет. После старта ссылка на календарь исчезнет.' })}
+    <p class="note">Здесь автоматически появятся видимые книги из цикла «Высотка». Дату и описание сайт сохраняет сразу.</p>
+    <h3 class="sub">Записки консьержки</h3>
+    <p class="note">Черновик хранится только в этом браузере. Публикация добавит текст на сайт без отправки писем.</p>
+    <label class="f"><span>Название</span><input data-note="title" maxlength="160" value="${esc(d.title)}"></label>
+    <label class="f"><span>Текст</span><textarea rows="4" data-note="text">${esc(d.text)}</textarea></label>
+    <small id="draft-state" role="status"></small>
+    <button class="btn" data-act="publishNote" ${!c.houseOn ? 'disabled' : ''}>Опубликовать записку</button>
+    ${(c.houseNotes || []).map((n) => `<div class="stock"><a href="../?vysotka=${encodeURIComponent(n.id)}" target="_blank" rel="noopener">${esc(n.title)} ↗</a><button class="quiet" data-act="withdraw" data-id="${esc(n.id)}">Снять</button></div>`).join('')}
+  </div>`;
+}
+
+function filterBooks() {
+  const term = document.getElementById('search-books')?.value.trim().toLowerCase() || '';
+  const filter = document.getElementById('filter-books')?.value || '';
+  let total = 0;
+  document.querySelectorAll('#catalog .row').forEach((row, i) => {
+    const b = S.content.books[i];
+    row.hidden = ![plain(b.title), b.series, b.genre].join(' ').toLowerCase().includes(term) ||
+      !({ all:true, hidden:b.hidden, visible:!b.hidden, writing:b.status === 'writing',
+        missing:!bookLinks(b).length, fragment:!fragBlocks(b.frag).length }[filter]);
+    if (!row.hidden) total++;
+  });
+  const info = document.getElementById('book-count');
+  if (info) info.textContent = total ? `Показано ${total} из ${S.content.books.length}` : 'Ничего не найдено. Измените поиск или фильтр.';
+}
+function toolbar() {
+  const mode = S.mode || 'home';
+  const pages = [['home','Главная'],['book','Книга'],['reader','Читалка'],['house','Высотка'],['shelf','Библиотека']];
+  document.querySelector('.pv-bar').innerHTML = `<select id="view-page" aria-label="Страница предпросмотра">${pages.map(([k,n]) =>
+    `<option value="${k}" ${k === mode ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <div>${[['phone','Телефон'],['wide','Широко']].map(([k,n]) => `<button data-act="size" data-size="${k}" aria-pressed="${S.size === k}">${n}</button>`).join('')}</div>`;
+  document.querySelector('.pv').classList.toggle('phone', S.size === 'phone');
+}
+function choosePage(mode) {
+  if (mode === 'book' || mode === 'reader') {
+    const ok = (b) => mode === 'book' || fragBlocks(b.frag).length;
+    const b = S.tab === 'books' && S.open ? S.content.books.find((x) => x.id === S.open && ok(x)) :
+      S.content.books.find((x) => !x.hidden && ok(x));
+    if (!b) { toast('Сначала добавьте книгу и фрагмент'); toolbar(); return; }
+    S.pvBook = b.id;
+  } else S.pvBook = '';
+  S.mode = mode; toolbar(); preview();
+}
+
 function booksTab() {
   const bs = S.content.books;
-  return `<p class="note">У каждой книги — своя страница с кнопками «Читать», цитатами, отрывком и коллажем. Справа видно, как она выглядит. Новые книги — сверху, на первом экране сами встают три самые новые.</p>
-    <div class="list">${bs.map((b, i) => row({
+  return `<div class="filters"><input type="search" id="search-books" aria-label="Поиск книг" placeholder="Книга, цикл, жанр">
+    <select id="filter-books" aria-label="Фильтр книг"><option value="all">Все книги</option><option value="visible">На сайте</option><option value="hidden">Скрытые</option><option value="writing">В работе</option><option value="fragment">Без фрагмента</option><option value="missing">Без площадок</option></select></div>
+    <div class="stock"><small id="book-count"></small><button class="quiet" data-act="addBook">＋ Книга</button></div>
+    <div id="catalog" class="list">${bs.map((b, i) => row({
       id: b.id, scope: 'book', i, n: bs.length, title: plain(b.title) || 'Без названия', sum: bookSum(b), off: b.hidden, thumb: thumb(b),
       body: () => bookForm(b),
     })).join('')}</div>
@@ -268,22 +368,34 @@ const bookSum = (b) => [b.series ? `${b.series}${b.seriesNo ? ` · ${b.seriesNo}
 function bookForm(b) {
   const pageUrl = new URL(`../?kniga=${encodeURIComponent(normalize(S.content).books.find((x) => x.id === b.id)?.url || b.id)}`, location.href).href;
   const rows = { seriesNo: 'series', total: 'done', al: 'done', age: 'done' };
-  return `<a class="quiet open-page" href="${esc(pageUrl)}" target="_blank" rel="noopener">Открыть страницу книги ↗</a>` + BOOK_GROUPS.map((g) => {
+  const quick = `<div class="shortcuts"><button data-act="view" data-mode="book">Обложка</button>
+    <button data-act="view" data-mode="reader">Читалка</button>${b.hidden ? `<button data-act="hide" data-s="book" data-id="${esc(b.id)}">Показать на сайте</button>` : `<a class="quiet" href="${esc(pageUrl)}" target="_blank" rel="noopener">Открыть ↗</a>`}</div>`;
+  return quick + (b.hidden ? '<p class="note">Книга скрыта с витрины. Не храните в полях сайта закрытые рукописи.</p>' : '') + BOOK_GROUPS.map((g, index) => {
     const out = [];
     for (const f of g.fields) {
       if (rows[f.k]) continue;
+      if (PLATFORMS.some(([key]) => key === f.k)) {
+        const key = 'show_' + f.k;
+        const enabled = b[key] ?? !!b[f.k];
+        out.push(`<div class="vendor">${field('book', { ...b, [key]:enabled }, { k:key, type:'toggle', label:'Показывать · ' + f.label })}${field('book', b, { ...f, label:'Ссылка · ' + f.label })}</div>`);
+        continue;
+      }
       const mates = g.fields.filter((x) => rows[x.k] === f.k);
       out.push(mates.length ? `<div class="${mates.length > 1 ? 'four' : 'two'}">${[f, ...mates].map((x) => field('book', b, x)).join('')}</div>` : field('book', b, f));
     }
-    return `<h4 class="grp">${g.name}</h4>${out.join('')}`;
+    if (g.name === 'Страница книги') out.push(field('book', b, { k:'afterLink', type:'url', label:'После финала', hint:'Ссылка на бонус в разделе «Прочла» авторизованной читательницы' }));
+    return `<details class="group" ${index === 0 ? 'open' : ''}><summary>${g.name}</summary><div class="list">${out.join('')}</div></details>`;
   }).join('');
 }
 
 function lookTab() {
   const c = S.content;
   const cur = colors(c);
-  return `<h3 class="sub">Акценты</h3>
-    <p class="note">Два цвета туманного фона, на котором стоят обложки: светлый сверху, глубокий снизу. Всё остальное на сайте — графит и белое, цвет дают ваши обложки.</p>
+  return `<h3 class="sub">Цвет сайта</h3>
+    <p class="note">Палитра меняет кнопки, курсив и подложки. В тёмной теме акцент становится светлее. Изменения сохраняются сразу.</p>
+    <div class="tones">${TONES.map(([id,n,dark,light,soft]) => `<button data-act="tone" data-id="${id}" aria-pressed="${tone(c)[0]===id}">
+      <span style="background:${soft}"><i style="background:${dark}"></i><i style="background:${light}"></i></span>${n}</button>`).join('')}</div>
+    <h3 class="sub">Фон обложек</h3><p class="note">Для фона обложек можно оставить текущие оттенки или выбрать свои.</p>
     <div class="pal">${PALETTES.map((p) => `<button data-act="pal" data-p="${p.id}" aria-pressed="${c.palette === p.id}"><span class="sw" style="background:linear-gradient(135deg,${p.a1} 50%,${p.a2} 50%)"></span>${p.name}</button>`).join('')}</div>
     <div class="custom">
       <span class="muted">Свои цвета</span>
@@ -302,7 +414,8 @@ function lookTab() {
 // Розыгрыш по пятницам: включить, промокоды, провести одной кнопкой, участницы и история
 function rafTab() {
   const c = S.content, R = S.raf, fri = raffleFriday(todayIso());
-  const top = `<p class="note">Пятничный подарок: каждую пятницу одна читательница с кабинетом получает книгу — промокод Литнета. Читательницы сами отмечают желанную книгу (в кабинете и на странице книги). Кнопка «Выбрать, кому подарок» выбирает случайно среди тех, на чью книгу есть промокод; кто получал подарок за последние 4 недели, пропускает. Промокод сразу появляется у неё в кабинете — подарочной карточкой. Напоминание по пятницам — в Планере «Мастерской».</p>
+  const top = `<p class="note">По пятницам по московскому времени можно вручить один промокод Литнета. Выбор случайный, только среди заявок на доступные книги. После выигрыша участница пропускает четыре недели. Подарок появится у неё в кабинете.</p>
+    ${!c.cabOn ? '<button class="quiet" data-act="tab" data-t="cab">Включите вход в кабинет →</button>' : ''}
     ${field('site', c, { k: 'raffleOn', label: 'Пятничный подарок на сайте включён', type: 'toggle' })}
     <p class="note">Читательницы увидят подарок, только когда он включён и ниже вставлены промокоды. Кончились промокоды — подарок сам прячется.</p>`;
   if (!R) return top + '<p class="note">Загружаю…</p>';
@@ -311,11 +424,13 @@ function rafTab() {
   if (R.err) return top + '<p class="note">Не получилось загрузить пятничный подарок — проверьте интернет. <button class="quiet" data-act="reRaf">Ещё раз</button></p>';
   const list = rafBooks(), title = (id) => plain(S.content.books.find((b) => b.id === id)?.title || '');
   const want = R.entries.filter((e) => e.book), left = list.reduce((n, b) => n + (R.codes[b.id] || []).length, 0);
-  const done = c.raffleLast === fri, w = S.drawn;
+  const done = c.raffleLast === fri || R.wins.some((w) => w.week === fri), w = S.drawn;
   return top + `
     <h3 class="sub">Пятница ${dmy(fri)}</h3>
     <p class="note">Ждут подарка: ${want.length} · промокодов в запасе: ${left}${done ? ' · на этой неделе подарок уже вручён' : ''}</p>
-    <div class="links"><button class="btn${done ? ' line' : ''}" data-act="draw">${done ? 'Выбрать ещё раз' : 'Выбрать, кому подарок'}</button></div>
+    <div class="links"><button class="btn" data-act="draw" ${done || !c.cabOn || !c.raffleOn || fri !== todayIso() ? 'disabled' : ''}>${done ? 'Подарок вручён' : fri === todayIso() ? 'Выбрать, кому подарок' : 'Выбор доступен в пятницу'}</button>
+      <button class="quiet" data-act="reRaf">Обновить заявки</button></div>
+    ${!list.length ? '<p class="note">Для розыгрыша нужна открытая книга со ссылкой на Литнет.</p>' : ''}
     ${w ? `<div class="raf-win"><b>${esc(w.name || 'Без имени')}</b> · ${esc(w.email)}<br>«${esc(w.bookTitle)}» · промокод <b>${esc(w.code)}</b>
       <p class="note" style="margin:6px 0 0">Промокод уже в её кабинете. Можно и написать ей: <button class="quiet" data-act="copyText" data-v="${esc(w.email)}">Скопировать почту</button></p></div>` : ''}
     <h3 class="sub">Промокоды</h3>
@@ -340,9 +455,10 @@ function rafTab() {
 function cabTab() {
   const c = S.content;
   const proto = new URL('../?kabinet', location.href).href;
-  return `${field('site', c, { k: 'cabOn', label: 'Показывать личный кабинет на сайте', type: 'toggle' })}
-    <p class="note">Выключен — на сайте нет дверцы «Войти», полки на страницах книг и самого кабинета. Всё настроенное здесь сохранится и вернётся, когда включите.</p>
-    <p class="note">Личный кабинет читателя: вход — дверца в шапке сайта, <a href="${proto}" target="_blank" rel="noopener">открыть кабинет</a>. Здесь — все его тексты. *Звёздочки* — курсив. Почта каждой, кто создала кабинет, сама попадает в подписчицы (вкладка «Подписка»).</p>
+  return `${field('site', c, { k:'localShelf', label:'Библиотека без регистрации', type:'toggle' })}
+    <p class="note">Дверца в шапке открывает закладки, продолжение чтения и записки в этом браузере.</p>
+    ${field('site', c, { k:'cabOn', label:'Разрешить вход в личный кабинет', type:'toggle' })}
+    <p class="note">Аккаунт добавляет полку, бонусы и участие в розыгрыше. Письма — только по желанию. <a href="${proto}" target="_blank" rel="noopener">Открыть библиотеку ↗</a></p>
     <h3 class="sub">Окно входа</h3>
     <div class="list" style="gap:16px">
       ${field('site', c, { k: 'cabTitle', label: 'Заголовок' })}
@@ -396,7 +512,7 @@ function subTab() {
       ${c.mailUrl ? field('site', c, { k: 'subWait', label: 'Пока ждём подтверждения из письма', type: 'area' }) : ''}
     </div>
     <h3 class="sub">Окно подписки</h3>
-    <p class="note">Аккуратное окошко в углу экрана (на телефоне — внизу). Появляется не сразу, а когда читательница уже провела на сайте время; на компьютере — и когда собирается уйти. Один раз за визит; закрыла — две недели не беспокоим. Подписанным, в читалке и когда форма подписки уже на экране — не показывается.</p>
+    <p class="note">Форма появляется один раз за визит. После закрытия она скрыта две недели. В читалке и записках остаётся только подписка внизу страницы.</p>
     <div class="list" style="gap:16px">
       ${field('site', c, { k: 'popOn', label: 'Показывать окно подписки', type: 'toggle' })}
       ${field('site', c, { k: 'popDelay', label: 'Через сколько секунд на сайте', type: 'num', hint: 'Лучше 30–60. Не меньше 15' })}
@@ -505,6 +621,10 @@ app.addEventListener('input', (e) => {
   const o = target(el.dataset.s, el.dataset.id);
   if (!o) return;
   const num = el.getAttribute('inputmode') === 'numeric';
+  if (el.dataset.s === 'book' && PLATFORMS.some(([key]) => key === el.dataset.k)) {
+    const key = 'show_' + el.dataset.k;
+    if (o[key] == null) o[key] = !!o[el.dataset.k];
+  }
   o[el.dataset.k] = num ? (el.value.trim() === '' ? '' : Number(el.value.replace(/\D/g, '')) || 0) : el.value;
   if (el.type === 'color') { S.content.palette = 'custom'; const other = el.dataset.k === 'a1' ? 'a2' : 'a1'; S.content[other] ||= colors({ ...S.content, palette: 'summer' })[other]; applyColors(); }
   if (el.tagName === 'TEXTAREA') grow(el);
@@ -516,17 +636,17 @@ app.addEventListener('input', (e) => {
   changed();
 });
 
-let codesT = 0;
+// Общая очередь для быстрых правок в нескольких книгах. Запас показываем только после записи.
+const pendingCodes = new Map();
 app.addEventListener('input', (e) => {
   const el = e.target;
   if (!el.dataset.codes || !S.raf) return;
   grow(el);
   const id = el.dataset.codes, list = [...new Set(el.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
   S.raf.codes[id] = list;
+  pendingCodes.set(id, list);
   const sm = el.parentElement.querySelector('small'); if (sm) sm.textContent = sm.textContent.replace(/в запасе: \d+/, 'в запасе: ' + list.length);
-  S.save = 'busy'; status();
-  clearTimeout(codesT);
-  codesT = setTimeout(async () => { try { await S.store.setCodes(id, list); S.save = 'ok'; syncStock(); } catch { S.save = 'bad'; } status(); }, 800);
+  changed();
 });
 
 app.addEventListener('change', async (e) => {
@@ -534,7 +654,7 @@ app.addEventListener('change', async (e) => {
   if (el.type === 'checkbox' && el.dataset.toggle) {
     target(el.dataset.s, el.dataset.id)[el.dataset.k] = el.checked;
     changed();
-    if (el.dataset.k === 'cabOn') renderEditor(); // с кабинетом появляется вкладка «Подарок»
+    if (['cabOn','houseOn','raffleOn'].includes(el.dataset.k)) renderEditor(); // с кабинетом появляется вкладка «Подарок»
   } else if (el.type === 'checkbox' && el.dataset.book) {
     const o = target(el.dataset.s, el.dataset.id);
     const box = el.closest('.checks');
@@ -562,13 +682,52 @@ app.addEventListener('submit', async (e) => {
 });
 
 // ---------- действия ----------
+app.addEventListener('input', ({ target: el }) => {
+  if (el.id === 'search-books') { S.term = el.value; filterBooks(); }
+  if (el.dataset.note) {
+    S.draft ||= readDraft(); S.draft[el.dataset.note] = el.value;
+    if (el.tagName === 'TEXTAREA') grow(el);
+    const state = document.getElementById('draft-state');
+    try { localStorage.setItem(draftKey, JSON.stringify(S.draft)); state.textContent = 'Черновик сохранён в этом браузере'; }
+    catch { state.textContent = 'Память браузера недоступна. Скопируйте текст перед выходом.'; }
+  }
+});
+app.addEventListener('change', ({target: el}) => {
+  if (el.id === 'filter-books') { S.filter = el.value; filterBooks(); }
+  if (el.id === 'view-page') choosePage(el.value);
+});
+app.addEventListener('toggle', (e) => {
+  if (e.target.open) e.target.querySelectorAll('textarea').forEach(grow);
+}, true);
 const acts = {
-  tab: (d) => { S.tab = d.t; S.open = null; S.adding = false; S.pasting = false; if (S.pvBook) S.pvBook = ''; preview(d.t === 'sub' ? 'podpiska' : null); },
+  size: (d) => { S.size = d.size; toolbar(); return false; },
+  view: (d) => { choosePage(d.mode); if (matchMedia('(max-width:820px)').matches) { S.pv = true; return; } return false; },
+  tone: (d) => { const old = S.content.tone; S.content.tone = d.id; changed(); toast('Палитра изменена', () => { S.content.tone = old; changed(); renderEditor(); }); },
+  edit: (d) => { S.tab = 'books'; S.term = ''; S.filter = 'all'; S.open = S.pvBook = d.id; S.mode = 'book'; S.jump = d.field; preview(); },
+  publishNote: async () => {
+    const d = S.draft || readDraft();
+    if (!d.title?.trim() || !d.text?.trim()) { toast('Нужны заголовок и текст'); return false; }
+    if (!S.content.houseOn || !confirm(`Опубликовать «${d.title}» на сайте?`)) return false;
+    const saved = S.content.houseNotes || [];
+    S.content.houseNotes = [{ id:newId('n'), title:d.title.trim(), text:d.text.trim() }, ...saved];
+    if (new Blob([JSON.stringify(S.content)]).size > 1000000) { S.content.houseNotes = saved; toast('Текст не помещается. Черновик сохранён.'); return false; }
+    S.draft = {}; S.publishing = { id:S.content.houseNotes[0].id, draft:d };
+    changed();
+  },
+  withdraw: (d) => {
+    const c = S.content, before = c.houseNotes, n = before.find((x) => x.id === d.id);
+    if ((S.draft || readDraft()).text) { toast('Сначала сохраните текущий черновик отдельно и очистите поле текста.'); return false; }
+    if (!n || !confirm(`Снять с сайта «${n.title}» и вернуть в черновик?`)) return false;
+    c.houseNotes = before.filter((x) => x !== n);
+    if (!(S.draft || readDraft()).text) { S.draft = n; try { localStorage.setItem(draftKey, JSON.stringify(n)); } catch {} }
+    changed(); toast('Записка снята', () => { c.houseNotes = before; changed(); renderEditor(); });
+  },
+  tab: (d) => { S.toTop = true; S.mode = ({house:'house', cab:'shelf'})[d.t] || 'home'; S.tab = d.t; S.open = null; S.adding = false; S.pasting = false; if (S.pvBook) S.pvBook = ''; preview(d.t === 'sub' ? 'podpiska' : null); },
   pv: (d) => { S.pv = d.v === '1'; },
   open: (d) => {
     S.open = S.open === d.id ? null : d.id;
     if (S.open && S.tab === 'blocks') preview(d.id);
-    if (S.tab === 'books') { S.pvBook = S.open || ''; preview(); }
+    if (S.tab === 'books') { S.pvBook = S.open || ''; S.mode = S.open ? 'book' : 'home'; preview(); }
   },
   move: (d) => {
     const L = listOf(d.s), i = L.findIndex((x) => x.id === d.id), j = i + Number(d.d);
@@ -611,7 +770,8 @@ const acts = {
     changed(nb.id);
   },
   addBook: () => {
-    const b = { ...newBook(), title: 'Новая книга' };
+    S.tab = 'books'; S.mode = 'book'; S.term = ''; S.filter = 'all'; S.toTop = true;
+    const b = { ...newBook(), title: 'Новая книга', hidden:true };
     S.content.books.unshift(b);
     S.open = b.id; S.pvBook = b.id;
     changed();
@@ -630,7 +790,10 @@ const acts = {
   },
   copyRules: async () => { await copy(RULES, 'rules-text'); return false; },
   reSubs: () => { S.subs = null; loadSubs(); },
-  reRaf: () => { S.raf = null; loadRaf(); },
+  reRaf: () => {
+    if (S.save !== 'ok' || S.drawing) { toast('Дождитесь сохранения'); return false; }
+    S.raf = null; loadRaf();
+  },
   propOk: (d) => { const p = PROPOSALS[Number(d.i)], t = propTarget(p.at), was = t.o[t.f]; t.o[t.f] = p.to; changed(); toast('Принято: ' + p.where, () => { t.o[t.f] = was; changed(); renderEditor(); }); },
   propNo: (d) => { const p = PROPOSALS[Number(d.i)]; S.content.propSkip = [...(S.content.propSkip || []), propKey(p)]; changed(); },
   propAll: () => {
@@ -640,18 +803,26 @@ const acts = {
   },
   copyText: async (d) => { await copy(d.v); return false; },
   draw: async () => {
-    const R = S.raf, t = todayIso(), fri = raffleFriday(t);
-    const res = drawRaffle(R.entries, R.codes, R.wins, t);
-    if (res.why) { toast({ empty: 'Пока никто не отметил книгу', nocodes: 'Нет промокодов на книги, которые выбрали читательницы — вставьте их ниже', recent: 'Все, кто ждёт, уже получали подарок за последние 4 недели' }[res.why]); return false; }
-    const e = res.entry;
-    const win = { uid: e.uid, email: e.email || '', name: e.name || '', book: e.book, bookTitle: plain(S.content.books.find((b) => b.id === e.book)?.title || ''), code: res.code, week: fri, at: new Date().toISOString() };
+    const t = todayIso(), fri = raffleFriday(t);
+    if (S.drawing || t !== fri || !S.content.cabOn || !S.content.raffleOn || S.content.raffleLast === fri) return false;
+    if (S.save !== 'ok') { toast('Сначала дождитесь сохранения'); return false; }
+    if (!confirm('Выбрать победительницу и выдать один промокод в её кабинет?')) return false;
+    S.drawing = true;
+    document.querySelectorAll('[data-codes],[data-act="draw"]').forEach((el) => { el.disabled = true; });
     try {
-      const rest = (R.codes[e.book] || []).slice(1);
-      await S.store.addWin(win);
-      await S.store.setCodes(e.book, rest);
-      R.codes[e.book] = rest; R.wins.unshift(win); S.drawn = win;
-      S.content.raffleLast = fri; changed(); syncStock();
-    } catch { toast('Не получилось — проверьте интернет и попробуйте ещё раз'); return false; }
+      const [entries, wins, stock] = await Promise.all([S.store.listRaffle(), S.store.listWins(), S.store.getCodes()]);
+      if (wins.some((x) => x.week === fri)) { toast('Подарок уже вручён'); return; }
+      const used = new Set(wins.map((x) => x.code));
+      const pools = Object.fromEntries(rafBooks().map((b) => [b.id, used.has(stock[b.id]?.[0]) ? [] : stock[b.id] || []]));
+      const res = drawRaffle(entries, pools, wins, t);
+      if (res.why) { toast({ empty:'Пока нет заявок', nocodes:'Нужны новые коды на выбранные книги', recent:'Все участницы уже получали подарок за последние 4 недели' }[res.why]); return; }
+      const e = res.entry;
+      const win = { uid:e.uid, email:e.email || '', name:e.name || '', book:e.book, bookTitle:plain(S.content.books.find((b) => b.id === e.book)?.title || ''), code:res.code, week:fri, at:new Date().toISOString() };
+      stock[e.book] = await S.store.award(win);
+      S.raf = { entries, wins:[win, ...wins], codes:stock, stored:structuredClone(stock) };
+      S.drawn = win; S.content.raffleLast = fri; syncStock(); changed();
+    } catch { toast('Выдача не подтверждена. Обновите заявки и проверьте историю.'); }
+    finally { S.drawing = false; }
   },
   copySubs: async () => { await copy(S.subs.map((x) => x.email).join('\n')); return false; },
   csvSubs: () => {
@@ -698,7 +869,7 @@ app.addEventListener('click', async (e) => {
 });
 
 // порядок разделов виден на странице книги: если ни одна не открыта — первая видимая
-function bsPreview() { if (!S.pvBook) S.pvBook = (S.content.books.find((b) => !b.hidden) || S.content.books[0])?.id || ''; }
+function bsPreview() { S.mode = 'book'; if (!S.pvBook) S.pvBook = (S.content.books.find((b) => !b.hidden) || S.content.books[0])?.id || ''; }
 
 // ---------- сохранение и предпросмотр ----------
 let saveT = null, pvReady = false, pvT = null, pvGoto = null;
@@ -708,16 +879,38 @@ function changed(goto) {
   saveT = setTimeout(saveNow, 800);
   preview(goto);
 }
+let saving = false;
 async function saveNow() {
   saveT = null;
-  try { await S.store.saveContent(S.content); S.save = 'ok'; } catch { S.save = 'bad'; setTimeout(() => { if (S.save === 'bad') changed(); }, 15000); }
-  status();
+  if (saving) { saveT = setTimeout(saveNow, 400); return; }
+  saving = true;
+  try {
+    for (const [id, list] of [...pendingCodes]) {
+      await S.store.setCodes(id, list, S.raf.stored[id] || []);
+      S.raf.stored[id] = list;
+      if (pendingCodes.get(id) === list) pendingCodes.delete(id);
+    }
+    syncStock();
+    const note = S.publishing;
+    await S.store.saveContent(S.content);
+    if (note && note === S.publishing && S.content.houseNotes.some((n) => n.id === note.id)) {
+      if (JSON.stringify(readDraft()) === JSON.stringify(note.draft)) {
+        try { localStorage.removeItem(draftKey); } catch {}
+      }
+      S.publishing = null;
+    }
+    S.save = saveT || pendingCodes.size ? 'busy' : 'ok';
+  } catch (e) {
+    S.save = 'bad';
+    if (e.message === 'changed') toast('Запас изменился в другом окне. Скопируйте изменения и обновите страницу.');
+    else setTimeout(() => { if (S.save === 'bad') changed(); }, 15000);
+  } finally { saving = false; status(); }
 }
 function status() {
   const el = document.getElementById('saved');
   if (!el) return;
   el.className = 'saved' + (S.save === 'busy' ? ' busy' : S.save === 'bad' ? ' bad' : '');
-  el.innerHTML = `<i></i>${S.save === 'busy' ? 'Сохраняю…' : S.save === 'bad' ? 'Не сохранилось — повторю' : S.store?.local ? 'Пробный режим' : 'Всё сохранено'}`;
+  el.innerHTML = `<i></i>${S.save === 'busy' ? 'Сохраняю…' : S.save === 'bad' ? 'Не сохранилось' : S.store?.local ? 'Пробный режим' : 'Всё сохранено'}`;
 }
 addEventListener('beforeunload', (e) => { if (S.save !== 'ok') { e.preventDefault(); e.returnValue = ''; } });
 
@@ -728,7 +921,8 @@ function preview(goto) {
     const f = document.getElementById('pv');
     if (!f || !pvReady) return;
     const book = S.pvBook && normalize(S.content).books.find((b) => b.id === S.pvBook);
-    f.contentWindow.postMessage({ kind: 'site', content: S.content, imgs: S.imgs, goto: pvGoto, book: book ? book.url : '' }, location.origin);
+    const content = book?.hidden ? { ...S.content, books: S.content.books.map((b) => b.id === book.id ? { ...b, hidden:false } : b) } : S.content;
+    f.contentWindow.postMessage({ kind: 'site', content, reader: S.mode === 'reader', house: S.mode === 'house', shelf: S.mode === 'shelf', imgs: S.imgs, goto: pvGoto, book: book ? book.url : '' }, location.origin);
     pvGoto = null;
   }, 120);
 }
@@ -736,6 +930,9 @@ addEventListener('message', (e) => { if (e.origin === location.origin && e.data?
 
 function applyColors() {
   const c = colors(S.content);
+  const [, , day, night] = tone(S.content);
+  document.documentElement.style.setProperty('--day', day);
+  document.documentElement.style.setProperty('--night', night);
   document.documentElement.style.setProperty('--a1', c.a1);
   document.documentElement.style.setProperty('--a2', c.a2);
 }

@@ -18,7 +18,14 @@ const local = {
   async delSub(id) { const l = JSON.parse(localStorage.getItem('lanaSite.subs') || '[]'); l.splice(Number(id.slice(1)), 1); localStorage.setItem('lanaSite.subs', JSON.stringify(l)); },
   async listRaffle() { return Object.values(JSON.parse(localStorage.getItem('lanaSite.raffle') || '{}')); },
   async listWins() { return JSON.parse(localStorage.getItem('lanaSite.wins') || '[]').sort((a, b) => String(b.at).localeCompare(String(a.at))); },
-  async addWin(w) { const l = JSON.parse(localStorage.getItem('lanaSite.wins') || '[]'); l.push(w); localStorage.setItem('lanaSite.wins', JSON.stringify(l)); },
+  async award(w) {
+    const wins = await this.listWins(), codes = await this.getCodes();
+    if (wins.some((x) => x.week === w.week || x.code === w.code) || codes[w.book]?.[0] !== w.code) throw Error('changed');
+    codes[w.book].shift();
+    localStorage.setItem('lanaSite.codes', JSON.stringify(codes));
+    localStorage.setItem('lanaSite.wins', JSON.stringify([...wins, w]));
+    return codes[w.book];
+  },
   async getCodes() { return JSON.parse(localStorage.getItem('lanaSite.codes') || '{}'); },
   async setCodes(book, list) { const all = JSON.parse(localStorage.getItem('lanaSite.codes') || '{}'); all[book] = list; localStorage.setItem('lanaSite.codes', JSON.stringify(all)); },
 };
@@ -63,9 +70,23 @@ async function firebase() {
     // розыгрыш: кто какую книгу хочет, победы, промокоды (промокоды видит только владелица)
     async listRaffle() { const out = []; (await F.getDocs(F.collection(db, 'site_raffle'))).forEach((d) => out.push(d.data())); return out; },
     async listWins() { const out = []; (await F.getDocs(F.collection(db, 'site_wins'))).forEach((d) => out.push(d.data())); return out.sort((a, b) => String(b.at).localeCompare(String(a.at))); },
-    addWin: (w) => F.addDoc(F.collection(db, 'site_wins'), w),
+    // Один документ на неделю. Два окна не могут выдать один и тот же подарок.
+    award: (w) => F.runTransaction(db, async (tx) => {
+      const win = ref('site_wins', w.week), pool = ref('site_codes', w.book);
+      const prior = await tx.get(win), stock = await tx.get(pool);
+      const codes = stock.data()?.codes || [];
+      if (prior.exists() || codes[0] !== w.code) throw Error('changed');
+      const rest = codes.slice(1);
+      tx.set(win, w);
+      tx.set(pool, { codes:rest, at:w.at });
+      return rest;
+    }),
     async getCodes() { const out = {}; (await F.getDocs(F.collection(db, 'site_codes'))).forEach((d) => { out[d.id] = d.data().codes || []; }); return out; },
-    setCodes: (book, list) => F.setDoc(ref('site_codes', book), { codes: list, at: new Date().toISOString() }),
+    setCodes: (book, list, expected) => F.runTransaction(db, async (tx) => {
+      const pool = ref('site_codes', book), stock = await tx.get(pool);
+      if (JSON.stringify(stock.data()?.codes || []) !== JSON.stringify(expected)) throw Error('changed');
+      tx.set(pool, { codes:list, at:new Date().toISOString() });
+    }),
   };
 }
 

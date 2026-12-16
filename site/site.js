@@ -1,5 +1,6 @@
+import { reader, readingShelf, remember, readState } from './reading.js';
 // Сайт автора: главная или страница книги (?kniga=адрес). Сначала — сохранённое в браузере (мгновенно), потом свежее.
-import { renderSite, renderBook, renderPrivacy, renderReader, DEFAULT_CONTENT, normalize, safeUrl, esc, MSG_DONE } from './content.js';
+import { fmt, readyBooks, raffleLive, renderHouse, tone, findBook, renderSite, renderBook, renderPrivacy, renderReader, DEFAULT_CONTENT, normalize, safeUrl, esc, MSG_DONE } from './content.js';
 import { loadPublic, subscribe, sendLetter, LOCAL } from './data.js';
 
 const CACHE = 'lanaSite.cache';
@@ -9,7 +10,7 @@ const preview = new URLSearchParams(location.search).has('preview');
 let bookKey = new URLSearchParams(location.search).get('kniga') || decodeURIComponent((/^\/kniga\/([^/]+)/.exec(location.pathname) || [])[1] || '');
 const privacyPage = new URLSearchParams(location.search).has('privacy');
 const seoPage = !!document.querySelector('script[type="application/ld+json"]');
-const readKey = new URLSearchParams(location.search).get('chitat') || '';
+let readKey = new URLSearchParams(location.search).get('chitat') || '';
 // окно подписки: переменные — здесь, в самом начале (иначе show() из памяти браузера падал, и свежие тексты не загружались)
 const POP = 'lanaSite.pop', POP_T = 'lanaSite.popT', POP_DAYS = 14;
 let popT = 0, popStart = Date.now(), popEl = null, popExit = null, popIO = null;
@@ -23,7 +24,9 @@ const qs = new URLSearchParams(location.search);
 let cab = null;
 // кабинет грузится, только если он включён в админке («Кабинет» → «Показывать личный кабинет на сайте»)
 let cabLoading = false;
-const loadCab = () => { if (cab || cabLoading || preview) return; cabLoading = true; import('./cabinet.js' + ((/\?v=[^&]+/.exec(import.meta.url) || [''])[0])).then((m) => { cab = m; if (current) show(current, shownImgs); }).catch(() => {}); };
+const loadCab = () => { if (cab || cabLoading || preview) return; cabLoading = true; import('./cabinet.js' + ((/\?v=[^&]+/.exec(import.meta.url) || [''])[0])).then((m) => { cab = m; if (current) show(current, shownImgs); }).catch(() => { cabLoading = false; if (cabPage) $('top').innerHTML = '<div class="wrap sec">Не удалось открыть библиотеку. <a class="lnk" href="./?kabinet">Повторить</a></div>'; }); };
+let shelfPreview = false;
+let housePage = qs.has('vysotka');
 const cabPage = qs.has('kabinet') ? 'kabinet' : '';
 
 // Яндекс Метрика: счётчик из «Общее»; не в предпросмотре админки и не при проверке на своём компьютере
@@ -44,17 +47,28 @@ const goal = (name, params) => { if (ymId && window.ym) window.ym(Number(ymId), 
 
 function show(content, imgs) {
   current = content || DEFAULT_CONTENT;
-  metrika(current);
+  const c = normalize(current);
+  const [, , day, night, soft] = tone(c);
+  const set = (k, v) => document.documentElement.style.setProperty(k, v);
+  set('--day', day); set('--night', night); set('--soft', soft);
+  if (!cabPage) metrika(current);
   let r = readKey ? renderReader(current, imgs || {}, readKey) : bookKey ? renderBook(current, imgs || {}, bookKey) : privacyPage ? renderPrivacy(current, imgs || {}) : null;
+  if (housePage && c.houseOn) r = renderHouse(c, imgs || {}, qs.get('vysotka'));
+  if (preview && shelfPreview) {
+    r = renderSite(c, imgs);
+    r.main = `<section class="cab"><div class="wrap cab-narrow"><h1 class="cab-h">Моя библиотека</h1>
+      ${c.localShelf ? readingShelf(c, false, true) : ''}
+      ${c.cabOn ? `<h2>${fmt(c.cabIntro)}</h2><p>${esc(c.cabText)}</p><button class="btn btn-dark">${esc(c.cabBtnNew)}</button>` : ''}</div></section>`;
+  }
   if (!r && readKey) r = renderBook(current, imgs || {}, readKey); // фрагмента нет — страница книги
-  const isBook = !!r && !!bookKey;
+  const isBook = !!r && !!bookKey && !readKey;
   if (!r) r = renderSite(content || DEFAULT_CONTENT, imgs || {}); // книги нет (скрыли, сменили адрес) — главная
   shownImgs = imgs || {};
-  const cabOn = normalize(current).cabOn !== false;
-  if (cabOn) loadCab();
+  const cabOn = c.cabOn !== false || c.localShelf;
+  if (cabOn && !readKey) loadCab();
   const cp = cabOn && cab && cabPage ? cab.page(normalize(current), shownImgs, cabPage) : null;
   if (cp) r = { ...r, main: cp.main, title: cp.title };
-  else if (cabPage && cabOn) r = { ...r, main: '' }; // кабинет ещё грузится — не мелькаем главной
+  else if (cabPage && cabOn) r = { ...r, main: '<div class="wrap sec">Открываю библиотеку…</div>' }; // кабинет ещё грузится — не мелькаем главной
   document.documentElement.style.setProperty('--a1', r.colors.a1);
   document.documentElement.style.setProperty('--a2', r.colors.a2);
   document.body.classList.toggle('is-book', isBook);
@@ -62,8 +76,8 @@ function show(content, imgs) {
   $('top').innerHTML = r.main;
   $('foot').innerHTML = r.foot;
   // заголовок вкладки, собранный для поисковиков (scripts/site-seo.mjs), не перебиваем — он полнее
-  if (!(seoPage && !readKey && !privacyPage && !cabPage)) document.title = r.title;
-  canonical(isBook ? '/kniga/' + encodeURIComponent(bookKey) + '/' : readKey || privacyPage || cabPage ? '' : '/');
+  if (!(seoPage && !readKey && !privacyPage && !cabPage && !housePage)) document.title = r.title;
+  canonical(housePage && c.houseOn ? ('?vysotka=' + encodeURIComponent(qs.get('vysotka') || '')) : isBook ? '/kniga/' + encodeURIComponent(bookKey) + '/' : readKey || privacyPage || cabPage ? '' : '/');
   try { sessionStorage.removeItem('siteReload'); } catch { /* без хранилища */ }
   watchCta();
   if (cabOn) cab?.after(normalize(current), shownImgs, bookKey, () => show(current, shownImgs));
@@ -76,44 +90,62 @@ function show(content, imgs) {
     const m = f.querySelector('.sub-msg'); m.hidden = false; m.innerHTML = done === 'wait' ? waitHtml(normalize(current)) : giftHtml(normalize(current));
   }
   pismoNote(normalize(current));
-  reader();
+  reader(findBook(c, readKey), preview, goal);
+  if (!preview) enhance(c);
+  if (cabPage && cp && location.hash === '#friday') document.getElementById('friday')?.scrollIntoView();
   setTimeout(popArm, 0);
   const d = document.querySelector('meta[name="description"]');
   if (d && r.description) d.setAttribute('content', r.description);
 }
 
-// Читалка фрагмента: размер шрифта, ночь, полоска прогресса, место чтения — запоминаются в этом браузере
-const RD = 'lanaSite.rd';
-const rdGet = () => { try { return JSON.parse(localStorage.getItem(RD) || '{}'); } catch { return {}; } };
-const rdSet = (p) => { try { localStorage.setItem(RD, JSON.stringify({ ...rdGet(), ...p })); } catch { /* без памяти */ } };
-let rdScroll = null;
-function reader() {
-  const art = document.querySelector('.rd-txt');
-  document.body.classList.toggle('is-reader', !!art);
-  if (rdScroll) { removeEventListener('scroll', rdScroll); rdScroll = null; }
-  if (!art) { document.body.classList.remove('rd-night'); return; }
-  const st = rdGet();
-  const apply = () => { const s = rdGet(); if (s.fs) art.style.setProperty('--rd-fs', s.fs + 'px'); else art.style.removeProperty('--rd-fs'); document.body.classList.toggle('rd-night', !!s.night); };
-  apply();
-  const bar = document.querySelector('.rd-prog i');
-  let saveT = 0;
-  rdScroll = () => {
-    const r = art.getBoundingClientRect(), total = r.height - innerHeight * 0.6;
-    const k = Math.max(0, Math.min(1, -r.top / Math.max(1, total)));
-    if (bar) bar.style.width = (k * 100).toFixed(1) + '%';
-    clearTimeout(saveT); saveT = setTimeout(() => rdSet({ pos: { ...(rdGet().pos || {}), [readKey]: k } }), 400);
+function enhance(c) {
+  const state = readState(), latest = c.houseNotes?.[0]?.id || '';
+  const hero = document.querySelector('.hero');
+  if (hero && c.localShelf) {
+    const resume = readingShelf(c, true);
+    if (resume) hero.insertAdjacentHTML('beforebegin', `<div class="wrap home-resume">${resume}</div>`);
+  }
+  if (hero && raffleLive(c) && readyBooks(c).length) {
+    document.querySelector('.house-card, #foot')?.insertAdjacentHTML('beforebegin',
+      '<a class="friday" href="./?kabinet#friday">Пятничный подарок · Выбрать книгу →</a>');
+  }
+  const follow = document.querySelector('[data-follow]');
+  if (follow && c.localShelf) {
+    if (state.follow) remember({ latest });
+    let enabled = !!state.follow;
+    const label = () => {
+      follow.textContent = enabled ? 'Слежу за записками ✓' : 'Следить за записками';
+      follow.setAttribute('aria-pressed', enabled);
+    };
+    label();
+    follow.onclick = () => {
+      if (!remember({ follow: !enabled, latest })) { follow.textContent = 'Память браузера недоступна'; return; }
+      enabled = !enabled; label();
+      if (enabled) goal('house_follow');
+    };
+  } else if (follow) { follow.parentNode.nextElementSibling.hidden = true; follow.remove(); }
+  if (c.houseOn && state.follow && latest && latest !== state.latest && !housePage) {
+    document.querySelectorAll('a[href="./?vysotka"]').forEach((a) => a.classList.add('unread'));
+  }
+  const share = document.querySelector('.share-house');
+  if (share) share.onclick = async () => {
+    const url = location.origin + location.pathname + '?vysotka=' + encodeURIComponent(qs.get('vysotka') || '');
+    try {
+      if (navigator.share) await navigator.share({ title: document.title, url });
+      else { await navigator.clipboard.writeText(url); share.textContent = 'Ссылка скопирована'; }
+      goal('house_share');
+    } catch (e) { if (e.name !== 'AbortError') prompt('Ссылка на страницу', url); }
   };
-  addEventListener('scroll', rdScroll, { passive: true });
-  const k = st.pos?.[readKey] || 0;
-  if (k > 0.02 && k < 0.98) requestAnimationFrame(() => { const r = art.getBoundingClientRect(); scrollTo(0, scrollY + r.top + k * (r.height - innerHeight * 0.6)); });
-  rdScroll();
-  document.querySelector('.rd-tools').onclick = (e) => {
-    const b = e.target.closest('[data-rd]'); if (!b) return;
-    const s = rdGet();
-    if (b.dataset.rd === 'night') rdSet({ night: !s.night });
-    else rdSet({ fs: Math.max(15, Math.min(26, (s.fs || parseFloat(getComputedStyle(art).fontSize) || 19) + (b.dataset.rd === 'plus' ? 1 : -1))) });
-    apply();
-  };
+  const calendar = document.querySelector('[data-calendar]');
+  if (calendar) {
+    const d = calendar.dataset.calendar.replaceAll('-', '');
+    const stamp = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
+    calendar.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(['BEGIN:VCALENDAR','VERSION:2.0',
+      'PRODID:-//lanafreitag.ru//RU','BEGIN:VEVENT','UID:vysotka-' + d + '@lanafreitag.ru',
+      'DTSTAMP:' + stamp, 'DTSTART;VALUE=DATE:' + d, 'SUMMARY:Лана Фрейтаг — Высотка',
+      'URL:https://lanafreitag.ru/?vysotka','END:VEVENT','END:VCALENDAR',''].join('\r\n'));
+    calendar.onclick = () => goal('house_calendar');
+  }
 }
 
 // Кнопка «Читать» внизу экрана на телефоне — только когда главная кнопка книги ушла из виду
@@ -140,7 +172,7 @@ document.addEventListener('click', (e) => {
     const h = out.hostname || '';
     if (out.closest('.sub-msg')) goal('gift');
     else if (/t\.me|telegram/i.test(h)) goal('telegram');
-    else if (SHOPS.test(h)) goal('read', { book: bookKey || 'glavnaya', shop: h.replace(/^www\./, '') });
+    else if (SHOPS.test(h)) goal('read', { book: readKey || bookKey || out.closest('[data-title]')?.dataset.title || 'glavnaya', shop: h.replace(/^www\./, '') });
   }
   // меню на телефоне: открыть/закрыть; нажали пункт — закрылось
   const btn = e.target.closest('.menu-btn');
@@ -252,11 +284,13 @@ if (preview) {
   // Предпросмотр в админке: содержимое и что показать (главную или книгу) приходят из окна админки
   addEventListener('message', (e) => {
     if (e.origin !== location.origin || !e.data || e.data.kind !== 'site') return;
-    const was = bookKey;
+    const was = readKey + ':' + bookKey + ':' + housePage + ':' + shelfPreview;
     bookKey = e.data.book || '';
+    readKey = e.data.reader ? bookKey : '';
+    housePage = !!e.data.house; shelfPreview = !!e.data.shelf;
     const y = scrollY;
     show(e.data.content, e.data.imgs);
-    if (was === bookKey) scrollTo(0, y); else scrollTo(0, 0);
+    scrollTo({ top: was === readKey + ':' + bookKey + ':' + housePage + ':' + shelfPreview ? y : 0, behavior: 'instant' });
     if (e.data.goto && !bookKey) document.getElementById(e.data.goto)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   parent.postMessage({ kind: 'ready' }, location.origin);
@@ -266,8 +300,9 @@ if (preview) {
   if (cached) { show(cached.content, cached.imgs); toHash(); }
   // свежее с сервера; не вышло (сеть мигнула) — ещё две попытки, чтобы не застрять на старом из памяти браузера
   const fresh = (n) => loadPublic(cached?.imgs || {}).then((d) => {
-    show(d.content, d.imgs);
-    if (!cached) toHash();
+    if (!cached || JSON.stringify(cached) !== JSON.stringify(d)) show(d.content, d.imgs);
+    const hadCache = !!cached; cached = d;
+    if (!hadCache) toHash();
     if (!LOCAL) {
       try { localStorage.setItem(CACHE, JSON.stringify(d)); }
       catch { try { localStorage.setItem(CACHE, JSON.stringify({ content: d.content, imgs: {} })); } catch { /* места мало — без кэша */ } }
@@ -319,19 +354,7 @@ function popArm() {
   if (popIO) { popIO.disconnect(); popIO = null; }
   if (popExit) { document.removeEventListener('mouseout', popExit); popExit = null; }
   const c = normalize(current);
-  if (!popAllowed(c)) return;
-  // читалка: не мешаем читать — окно, когда дочитала до «Конца фрагмента» (самый тёплый момент)
-  if (readKey) {
-    const end = document.querySelector('.rd-end');
-    if (end && 'IntersectionObserver' in window) {
-      // форма подписки под фрагментом уступает место окну (не дублируем); закрыла окно — форма вернётся
-      const box = document.getElementById('podpiska'); if (box) box.hidden = true;
-      // дочитала до конца и не ушла сразу на Литнет (4 с) — тогда предлагаем подписку
-      popIO = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { popIO.disconnect(); popIO = null; popT = setTimeout(() => popOpen('read'), 4000); } }, { threshold: 0.4 });
-      popIO.observe(end);
-    }
-    return;
-  }
+  if (readKey || housePage || !popAllowed(c)) return;
   const need = Math.max(15, Number(c.popDelay) || 40) * 1000;
   popT = setTimeout(() => popOpen('time'), Math.max(1000, need - popSpent()));
   if (matchMedia('(hover:hover) and (pointer:fine)').matches) {
@@ -341,7 +364,7 @@ function popArm() {
 }
 function popOpen(why) {
   const c = normalize(current);
-  if (!popAllowed(c)) return;
+  if (readKey || housePage || !popAllowed(c)) return;
   // форма подписки уже на экране — не дублируем, попробуем чуть позже
   const inline = document.getElementById('podpiska')?.getBoundingClientRect();
   if (inline && inline.top < innerHeight && inline.bottom > 0) { if (why === 'time') popT = setTimeout(() => popOpen('time'), 20000); return; }
@@ -383,7 +406,7 @@ function canonical(path) {
   let l = document.querySelector('link[rel="canonical"]');
   if (!path) { l?.remove(); return; }
   if (!l) { l = document.createElement('link'); l.rel = 'canonical'; document.head.appendChild(l); }
-  l.href = location.origin + path;
+  l.href = location.origin + (path.startsWith('?') ? '/' : '') + path;
 }
 // На страницах /kniga/…/ стоит <base href="/">: ссылки «#раздел» иначе уводили бы на главную — прокручиваем на месте
 document.addEventListener('click', (e) => {

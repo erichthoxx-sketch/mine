@@ -24,8 +24,9 @@ export const BLOCKS = {
     { k: 'label', label: 'Строка над заголовком' },
     { k: 'title', label: 'Заголовок', type: 'area', hint: '*Слово в звёздочках* — тонким курсивом' },
     { k: 'text', label: 'Текст', type: 'area' },
-    { k: 'btn', label: 'Кнопка' },
-    { k: 'book', label: 'Кнопка ведёт на страницу книги', type: 'book', auto: true, hint: 'Эта книга — и в строке «Новинка» справа' },
+    { k: 'sample', label: 'Открывать фрагмент с первого экрана, если он есть', type: 'toggle' },
+    { k: 'btn', label: 'Кнопка без фрагмента' },
+    { k: 'book', label: 'Кнопка ведёт на страницу книги', type: 'book', auto: true, hint: 'С фрагментом появятся две кнопки — читать и о книге' },
     { k: 'art', label: 'Медведь с обложки справа', type: 'toggle', hint: '' },
     { k: 'photo', label: 'Другая картинка вместо медведя', type: 'img', hint: 'По желанию' },
   ] },
@@ -259,6 +260,12 @@ const ASKED_TO_REPLACE = { k1: { title: ['В жизни\n*все не так*\n�
 
 // Пример: книги, циклы и тексты по романам Ланы Фрейтаг (цитаты и отрывки — настоящие, из книг; без раскрытия сюжета)
 export const DEFAULT_CONTENT = {
+ "tone": "wine",
+ "localShelf": true,
+ "houseOn": true,
+ "houseText": "В Москве есть Дом, где у каждого жильца своя история любви. У консьержки — ещё и два незарегистрированных кота.",
+ "houseDate": "",
+ "houseNotes": [],
  "v": 4,
  "name": "Лана Фрейтаг",
  "headBtn": "Telegram",
@@ -639,6 +646,24 @@ export function normalize(c) {
   return out;
 }
 
+// Цвет текста на бумаге, цвет на тёмном фоне и мягкий оттенок для карточек.
+export const TONES = [
+  ['wine', 'Брусника', '#763e52', '#efb4c6', '#eee2e4'],
+  ['pine', 'Хвоя', '#265e50', '#a8d7c6', '#e0ebe5'],
+  ['blue', 'Чернила', '#355477', '#b4d2f3', '#e1e8f0'],
+  ['clay', 'Терракота', '#90442e', '#f7bc9a', '#f3e5dc'],
+  ['iris', 'Ирис', '#654978', '#d6bcea', '#ebe4ef'],
+  ['graphite', 'Графит', '#383e44', '#c4cbd2', '#e6e7e8'],
+];
+export const tone = (c) => TONES.find(([k]) => k === c?.tone) || TONES[0];
+export const moscowDate = (date = new Date()) => date.toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
+export function promoBooks(c) {
+  return c.books.filter((b) => !b.hidden && b.show_litnet !== false && safeUrl(b.litnet));
+}
+export function readyBooks(c) {
+  return promoBooks(c).filter((b) => !Array.isArray(c.rafAvailable) || c.rafAvailable.includes(b.id));
+}
+
 export function colors(c) {
   const p = PALETTES.find((x) => x.id === c.palette) || PALETTES[0];
   const hex = (v) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : '');
@@ -694,9 +719,11 @@ export function cover(b, imgs, name) {
 // Где читать: четыре площадки + любые другие сайты; первая — главная кнопка
 const ON = { Литнет: 'Литнете', Литрес: 'Литресе', Литмаркет: 'Литмаркете', Литгород: 'Литгороде' };
 export function bookLinks(b) {
-  const list = PLATFORMS.map(([k, n]) => [n, safeUrl(b[k])]);
+  const list = PLATFORMS.filter(([k]) => b[`show_${k}`] !== false).map(([k, n]) => [n, safeUrl(b[k])]);
   for (const l of lines(b.links)) { const [n, u] = pair(l); list.push([n, safeUrl(u)]); }
-  return list.filter(([n, u]) => n && u).map(([n, u]) => [n, withUtm(u, b.url)]);
+  return list.filter(([n, u]) => n && u && !PLATFORMS.some(([k, label]) =>
+    b[`show_${k}`] === false && (n.toLowerCase() === label.toLowerCase() || new RegExp(`^https?://(?:[^/]+\\.)?${k}\\.`, 'i').test(u))
+  )).map(([n, u]) => [n, withUtm(u, b.url)]);
 }
 // Метка «пришли с сайта»: в Метрике автора на Литнете видно, сколько читателей привёл сайт и какая книга
 // Общая метка — админка → «Ещё» → «Метка для ссылок на площадки» (content.utm, меняет владелица раз в месяц).
@@ -724,7 +751,8 @@ export function withUtm(u, book, tag = UTM_TAG) {
     return x.href;
   } catch { return u; }
 }
-const ctaText = (b, links) => (b.cta ? b.cta : links[0] ? (ON[links[0][0]] ? `Читать на ${ON[links[0][0]]}` : `Читать: ${links[0][0]}`) : '');
+const ctaText = (b, links) => (b.cta && !PLATFORMS.some(([key, name]) =>
+  b['show_' + key] === false && b.cta.toLowerCase().includes(name.toLowerCase())) ? b.cta : links[0] ? (ON[links[0][0]] ? `Читать на ${ON[links[0][0]]}` : `Читать: ${links[0][0]}`) : '');
 
 // Читателю — только статус и возраст (главы и авторские листы ему ни к чему)
 // жанр — тихой строкой: курсивом под названием на странице книги, мелкими заглавными в карточках
@@ -743,6 +771,7 @@ function chrome(c, blocks) {
   const tgU = (tgB && safeUrl(tgB.url)) || headU;
   const showTg = !!(tgB || tgU);
   const menu = blocks.filter((b) => b.menu && b !== tgB).map((b) => [b.menu, './#' + b.id]);
+  if (c.houseOn) menu.splice(1, 0, ['Высотка', './?vysotka']);
   const tgLink = (word) => (showTg ? `<a class="tg-ico" href="${esc(tgU || './#' + tgB.id)}"${tgU ? ext(tgU) : ''} aria-label="Telegram" title="Telegram">${PLANE}${word ? '<span>Telegram</span>' : ''}</a>` : '');
   const nav = menu.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join('');
   const headBtn = ''; // кнопку в рамке владелица не хочет: ссылка на канал — всегда самолётиком в меню
@@ -750,7 +779,7 @@ function chrome(c, blocks) {
   return {
     head: `<div class="wrap head-in"><nav class="nav" aria-label="Разделы">${nav}${tgLink(false)}</nav>
       <a class="logo" href="./">${esc(name)}</a>
-      <div class="top-r">${menu.length || showTg ? '<button class="menu-btn" type="button" aria-expanded="false" aria-controls="mnav"><span></span><span></span><em>Меню</em></button>' : ''}</div></div>
+      <div class="top-r">${menu.length || showTg ? '<button class="menu-btn" type="button" aria-label="Меню" aria-expanded="false" aria-controls="mnav"><span></span><span></span><em>Меню</em></button>' : ''}</div></div>
       <nav class="mnav" id="mnav" aria-label="Меню" hidden><div class="wrap">${nav}${tgLink(true)}${headBtn}</div></nav>`,
     foot: `${subscribeBox(c)}<div class="wrap foot-row">
       <span>© ${new Date().getFullYear()} ${esc(name)}</span>
@@ -806,7 +835,7 @@ export const writingBook = (books) => books.find((x) => x.status === 'writing' &
 function finalBand(b, label = '', id = '') {
   const links = bookLinks(b);
   if (!links[0]) return '';
-  return `<section class="bk-final"${id ? ` id="${id}"` : ''}><div class="wrap bk-final-in">
+  return `<section class="bk-final"${id ? ` id="${id}"` : ''}><div class="wrap bk-final-in" data-title="${esc(b.url)}">
       <div><div class="lbl">${esc(label || (b.status === 'writing' ? 'Пишу сейчас · читайте первыми' : 'Книга завершена'))}</div>
       <h2><a href="${bookHref(b)}">${fmt(b.title, false)}</a></h2></div>
       <div class="buy"><a class="btn btn-dark" href="${esc(links[0][1])}"${ext(links[0][1])}>${esc(ctaText(b, links))}</a>
@@ -826,18 +855,19 @@ export function renderSite(raw, imgs = {}) {
   const R = {
     hero: (k) => {
       const main = books.get(k.book) || visible.find((b) => b.status === 'writing') || visible[0];
+      const sample = main && fragBlocks(main.frag).length && k.sample !== false;
       const ph = k.photo && imgs[k.photo];
       // справа — медведь с обложки «Звериной тропы» (лес, туман) или своё фото
       const art = ph ? `<figure class="hero-mist" aria-hidden="true"><img src="${esc(ph)}" alt=""></figure>`
-        : k.art !== false ? '<figure class="hero-mist" aria-hidden="true"><img src="hero-bear.jpg" alt=""><img class="sm" src="hero-bear-round.jpg?6" alt=""></figure>' : '';
+        : k.art !== false ? '<figure class="hero-mist" aria-hidden="true"><img src="hero-freitag.jpg" alt="" width="920" height="920" fetchpriority="high"></figure>' : '';
       return `<section class="hero${art ? ' has-art' : ''}" id="${k.id}"><div class="wrap hero-in">
         <div class="hero-txt">
           ${lbl(k.label)}
           <h1>${h1lines(k.title)}</h1>
           ${k.text ? `<p class="lead">${fmt(k.text)}</p>` : ''}
           <div class="acts">
-            ${k.btn && main ? `<a class="btn btn-dark" href="${bookHref(main)}">${esc(k.btn)}</a>` : ''}
-            ${shelf ? `<a class="lnk" href="#${shelf.id}">Все книги <span class="arrow">→</span></a>` : ''}
+            ${sample ? `<a class="btn btn-dark" href="./?chitat=${esc(main.url)}">Читать фрагмент <span class="arrow">→</span></a><a class="lnk" href="${bookHref(main)}">О книге</a>` : k.btn && main ? `<a class="btn btn-dark" href="${bookHref(main)}">${esc(k.btn)}</a>` : ''}
+            ${shelf && !sample ? `<a class="lnk" href="#${shelf.id}">Все книги <span class="arrow">→</span></a>` : ''}
           </div>
         </div>
         ${art}
@@ -857,7 +887,7 @@ export function renderSite(raw, imgs = {}) {
       const b = books.get(k.book) || (k.book ? null : writingBook(visible));
       if (!b) return '';
       const links = bookLinks(b);
-      return `<section class="sec" id="${k.id}"><div class="wrap feat">
+      return `<section class="sec" id="${k.id}"><div class="wrap feat" data-title="${esc(b.url)}">
         <a class="feat-cover" href="${bookHref(b)}" aria-label="${esc(plain(b.title))}">${cv(b)}</a>
         <div class="feat-txt">
           ${(() => { // статус и возраст — в той же строке над названием («Новинка · пишу сейчас · 18+»), а не отдельной строкой у кнопок
@@ -868,7 +898,7 @@ export function renderSite(raw, imgs = {}) {
           ${genreSub(b)}
           ${b.tagline || b.short ? `<p class="ann">${fmt(b.tagline || b.short)}</p>` : ''}
           <div class="acts">
-            ${links[0] ? `<a class="btn btn-dark" href="${esc(links[0][1])}"${ext(links[0][1])}>${esc(ctaText(b, links))}</a>` : ''}
+            ${links.map(([n, u], i) => `<a class="btn ${i ? 'btn-line' : 'btn-dark'}" href="${esc(u)}"${ext(u)}>${esc(i ? n : ctaText(b, links))}</a>`).join('')}
             <a class="lnk" href="${bookHref(b)}">О книге <span class="arrow">→</span></a>
           </div>
         </div></div></section>`;
@@ -937,6 +967,11 @@ export function renderSite(raw, imgs = {}) {
   };
 
   const parts = blocks.map((k) => [k, R[k.type](k)]).filter(([, html]) => html);
+  const at = parts.findIndex(([k]) => k.type === 'about');
+  if (c.houseOn && parts.length) {
+    if (at < 0) parts[parts.length - 1][1] += houseCard(c);
+    else parts[at][1] = houseCard(c) + parts[at][1];
+  }
   return { title: name, ...chrome(c, parts.map(([k]) => k)), main: parts.map(([, html]) => html).join('\n'), colors: colors(c), shown: parts.map(([k]) => k.id) };
 }
 
@@ -1045,6 +1080,34 @@ export function rdEndText(c, b, shop) {
 // типографика читалки: тире в начале реплики не отрывается от слова, строка не начинается с тире
 const rdType = (h) => h.replace(/^([—–]) /, '$1\u00a0').replace(/ ([—–])(?= )/g, '\u00a0$1');
 // Читалка фрагмента ./?chitat=<адрес книги>: спокойная колонка текста, в конце — продолжение на площадке
+export function houseCard(c) {
+  if (!c.houseOn) return '';
+  const count = Array.isArray(c.houseNotes) ? c.houseNotes.length : 0;
+  return `<section class="house-card"><div class="wrap"><div class="lbl">Из жизни Высотки</div>
+    <h2>Записки <span class="it">консьержки</span></h2>
+    <p>${fmt(c.houseText)}</p><a class="lnk" href="./?vysotka">${count ? 'Читать записки' : 'О новом цикле'} →</a></div></section>`;
+}
+
+export function renderHouse(c, imgs, note = '') {
+  const notes = Array.isArray(c.houseNotes) ? c.houseNotes : [];
+  const selected = notes.find((n) => n.id === note);
+  const list = seriesBooks(c, 'Высотка');
+  const st = startInfo({ startDate: c.houseDate }, moscowDate());
+  const title = selected?.title || 'Высотка';
+  const base = renderSite(c, imgs);
+  const entry = (n) => `<a class="house-note" href="./?vysotka=${encodeURIComponent(n.id)}"><span>${esc(n.title)}</span><span>→</span></a>`;
+  return { ...base, title: `${title} · ${c.name}`, main: `<section class="house-page wrap">
+    <a class="lnk" href="${selected ? './?vysotka' : './'}">← ${selected ? 'Все записки' : 'Главная'}</a>
+    <div class="lbl">${selected ? 'Записки консьержки' : 'Цикл мини-романов'}</div><h1>${esc(title)}</h1>
+    ${selected ? `<article class="rd-txt">${paras(selected.text)}</article>` : `<p class="house-lead">${fmt(c.houseText)}</p>
+      ${st ? `<a class="lnk" data-calendar="${esc(st.date)}" download="vysotka.ics">Начало ${new Date(st.date + 'T12:00:00').toLocaleDateString('ru', {day:'numeric', month:'long'})} · В календарь ↓</a>` : ''}
+      ${list.map((b) => `<a class="house-note" href="${bookHref(b)}">${fmt(b.title)} →</a>`).join('')}
+      <h2>Записки <span class="it">консьержки</span></h2>
+      ${notes.length ? notes.map(entry).join('') : '<p>Здесь появятся истории о жильцах Дома, которые не вошли в книги.</p>'}`}
+    <div class="acts"><button class="btn btn-dark" data-follow type="button">Следить за записками</button><button type="button" class="lnk share-house">Поделиться</button></div>
+    <small>Новые записки будут отмечены в библиотеке в этом браузере.</small></section>` };
+}
+
 export function renderReader(raw, imgs = {}, key = '') {
   const c = normalize(raw);
   const b = findBook(c, key);
@@ -1057,13 +1120,19 @@ export function renderReader(raw, imgs = {}, key = '') {
     title: `${plain(b.title)} — фрагмент · ${c.name || 'Автор'}`,
     ...chrome(c, c.blocks.filter((x) => shown.has(x.id))),
     main: `<section class="rd"><div class="wrap rd-in">
-      <div class="rd-top"><a class="lnk rd-back" href="${bookHref(b)}"><span class="arrow">←</span> К книге</a>
-        <div class="rd-tools" role="group" aria-label="Чтение"><button data-rd="minus" aria-label="Мельче">A−</button><button data-rd="plus" aria-label="Крупнее">A+</button><button data-rd="night" aria-label="Ночной режим">Ночь</button></div></div>
-      <header class="rd-h"><div class="lbl">Ознакомительный фрагмент</div><h1>${fmt(b.title, false)}</h1><div class="rd-a">${esc(c.name || '')}</div></header>
+      <div class="rd-top"><a class="rd-back" aria-label="К книге" href="${bookHref(b)}">←</a>
+        <span>${esc(plain(b.title))}</span><button data-rd="mark" aria-label="Закладка" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5z"/></svg></button></div>
+      <header class="rd-h"><div class="lbl">Ознакомительный фрагмент${b.age ? ' · ' + esc(b.age) : ''}</div>
+        ${blocks[0].h ? '' : `<h1>${fmt(b.title, false)}</h1>`}</header>
+      <nav class="rd-dock" aria-label="Чтение"><button data-rd="contents">☰　Главы</button><output aria-label="Прочитано">0%</output>
+        <button data-rd="night" aria-label="Ночной режим">◐</button><button data-rd="type" aria-label="Оформление текста">Аа</button></nav>
+      <dialog class="rd-panel" aria-labelledby="rd-title"><div><h2 id="rd-title"></h2><button aria-label="Закрыть" data-rd="close">×</button></div><section></section></dialog>
+      <span class="rd-flash" role="status"></span>
       <article class="rd-txt">${body}</article>
       <div class="rd-end"><p class="rd-br" aria-hidden="true">* * *</p><div class="lbl">Конец фрагмента</div>
         <h2>${fmt(links.length ? c.rdTitle || DEFAULT_CONTENT.rdTitle : 'Продолжение *следует*', false)}</h2>
         ${links.length ? `<p>${fmt(rdEndText(c, b, links[0][0]), false)}</p><div class="buy">${links.map(([n, u], i) => `<a class="btn ${i ? 'btn-line' : 'btn-dark'}" href="${esc(u)}"${ext(u)}>${i ? esc(n) : esc(ctaText(b, links))}</a>`).join('')}</div>` : ''}
+        <a class="lnk" href="${bookHref(b)}">Вернуться к книге</a>
       </div>
     </div></section><div class="rd-prog" aria-hidden="true"><i></i></div>`,
     colors: colors(c),
