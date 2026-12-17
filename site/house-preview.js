@@ -1,3 +1,4 @@
+import { renderNoteBody } from './house-note-content.js';
 import { bookHref, cover, esc, fmt } from './content.js';
 
 // Only called from the editor iframe; no draft copy is bundled into the site.
@@ -44,7 +45,7 @@ export function renderHousePreview(c, imgs, placement = houseSlots(), {publicVie
       : '<button type="button" class="hp-card" data-hp-book="'+key(b)+'">'+cover(b,imgs,c.name)+'<span>'+fmt(b.title)+'</span></button>').join('');
   const notes = (c.houseNotes || []).map(n => publicView
     ? '<a class="house-note" href="./?vysotka='+encodeURIComponent(n.id)+'"><span>'+esc(n.title)+'</span><span>→</span></a>'
-    : '<article><h3>'+fmt(n.title)+'</h3>'+String(n.text || '').split(/\n\s*\n/).map(p=>'<p>'+fmt(p)+'</p>').join('')+'</article>').join('');
+    : '<article class="hn-body"><h3>'+fmt(n.title)+'</h3>'+renderNoteBody(n.text)+'</article>').join('');
   return `<section class="wrap hp"><header id="hp-roof" class="hp-top"><span class="lbl">Авторский цикл</span><h1>Высотка</h1></header>
   <div class="hp-layout"><aside class="hp-building" aria-label="Дом и окна романов">
     <div class="hp-quick">

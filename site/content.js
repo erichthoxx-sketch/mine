@@ -1,3 +1,4 @@
+import { renderNoteBody } from './house-note-content.js';
 // Сайт автора: что на нём бывает (блоки, книги, цвета) и сборка страницы из содержимого.
 // Чистые функции — их используют и сам сайт, и админка (предпросмотр), и тесты.
 
@@ -1099,7 +1100,7 @@ export function renderHouse(c, imgs, note = '') {
   return { ...base, title: `${title} · ${c.name}`, main: `<section class="house-page wrap">
     <a class="lnk" href="${selected ? './?vysotka' : './'}">← ${selected ? 'Все записки' : 'Главная'}</a>
     <div class="lbl">${selected ? 'Записки консьержки' : 'Цикл мини-романов'}</div><h1>${esc(title)}</h1>
-    ${selected ? `<article class="rd-txt">${paras(selected.text)}</article>` : `<p class="house-lead">${fmt(c.houseText)}</p>
+    ${selected ? `<article class="rd-txt hn-body">${renderNoteBody(selected.text)}</article>` : `<p class="house-lead">${fmt(c.houseText)}</p>
       ${st ? `<a class="lnk" data-calendar="${esc(st.date)}" download="vysotka.ics">Начало ${new Date(st.date + 'T12:00:00').toLocaleDateString('ru', {day:'numeric', month:'long'})} · В календарь ↓</a>` : ''}
       ${list.map((b) => `<a class="house-note" href="${bookHref(b)}">${fmt(b.title)} →</a>`).join('')}
       <h2>Записки <span class="it">консьержки</span></h2>

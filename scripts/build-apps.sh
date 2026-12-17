@@ -8,6 +8,7 @@ V="$1"; OUT="$2"
 mkdir -p "$OUT/$V" "$OUT/$V/writer" "$OUT/workshop" "$OUT/pisatel" "$OUT/$V/direct" "$OUT/direct" "$OUT/$V/ai" "$OUT/ai"
 cp -r css js "$OUT/$V/"
 cp site/house-notes.js "$OUT/$V/js/house-notes.js"
+cp site/house-note-content.js "$OUT/$V/js/house-note-content.js"
 cp -r js/vendor "$OUT/vendor"  # постоянная копия библиотек — для страниц, открытых до обновления
 cp -r writer/js "$OUT/$V/writer/"
 cp -r direct/js "$OUT/$V/direct/"

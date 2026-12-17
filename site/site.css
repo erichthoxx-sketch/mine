@@ -899,3 +899,14 @@ button.hp-card{cursor:pointer}
  .hp-full-door{display:none}
 }
 
+
+/* The note article; shared by the public page and the closed preview. */
+.hn-body{min-width:0;overflow-wrap:anywhere}
+.hn-body h2,.hn-body h3{margin:1.2em 0 .45em}
+.hn-body blockquote{margin:1em 0;padding-inline-start:1em;border-inline-start:2px solid var(--accent)}
+.hn-body ul,.hn-body ol{padding-inline-start:1.2em;margin:1em 0}
+.hn-body .hn-content-link{text-decoration:underline;text-underline-offset:.18em;color:var(--accent)}
+.hn-media{margin:1.3em 0;max-width:100%}
+.hn-photo,.hn-video-frame,.hn-video-file{display:block;width:100%;height:auto;max-width:100%;border:0;border-radius:6px}
+.hn-video-frame{aspect-ratio:16/9}
+.hn-media figcaption{font:400 13px/1.5 var(--f-body);margin-top:.5em;color:var(--ink-2)}
