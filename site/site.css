@@ -819,6 +819,22 @@ html:has(.is-reader),.is-reader{scroll-behavior:auto;scroll-padding-block:78px 9
 .local-shelf .resume .btn{justify-self:start}
 @media(max-width:640px){.local-shelf .resume .btn{justify-self:stretch}}
 
+/* Публичный сайт: книжные заголовки, читаемая аннотация и отдельная строка жанров. */
+.feat-t .it,.bk-t .it,.bk-final h2 .it,.about h2 .it,.card h3 .it{font-style:italic}
+.feat-txt,.bk-txt,.bk-final-in>div{min-width:0}
+.feat-cover{min-width:0}
+.feat .ann,.bk-hook{
+ font:400 clamp(16px,1.45vw,19px)/1.58 var(--f-body);color:var(--ink);max-width:48ch
+}
+.feat .genre,.bk-txt .genre{
+ font:500 clamp(13px,1.1vw,15px)/1.45 var(--f-body);color:var(--ink-2)
+}
+.feat-t .it,.bk-t .it,.bk-final h2 .it,.about h2 .it{white-space:normal}
+@media(max-width:640px){
+ .feat .ann,.bk-hook{font-size:15px}
+ .feat .genre{display:block;font-size:12px}
+}
+
 /* «Высотка»: стили закрытого редакторского предпросмотра. */
 .hp{padding-top:clamp(38px,7vw,86px);padding-bottom:72px}
 .hp h1,.hp h2,.hp h3{font-family:var(--f-display);font-weight:500;line-height:1.12;margin:0}
@@ -827,15 +843,15 @@ html:has(.is-reader),.is-reader{scroll-behavior:auto;scroll-padding-block:78px 9
 .hp-top{border-bottom:1px solid var(--line);padding-bottom:24px;margin-bottom:32px}
 .hp-top .lbl,.hp-notes .lbl{margin-bottom:10px}
 .hp-layout{display:grid;grid-template-columns:minmax(160px,285px) minmax(0,1fr);align-items:start;gap:clamp(30px,7vw,100px)}
-.hp-building{position:sticky;top:24px;color:var(--ink-2)}
-.hp-facade{width:100%;aspect-ratio:724/var(--h);position:relative}
+.hp-building{min-width:0;color:var(--ink-2)}
+.hp-facade{width:100%;aspect-ratio:724/var(--h);position:relative;overflow:clip}
 .hp-pencil,.hp-tail{position:absolute;inset:0 auto auto 0;width:100%;aspect-ratio:724/2070;background:url("./house-facade.png") 0 0/100% auto no-repeat;opacity:.78;pointer-events:none}
 .hp-tail{aspect-ratio:auto;background-position:50% 83%}
-.hp-window{display:grid;place-items:center;position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);width:13%;min-width:36px;min-height:44px;padding:0;border:0;background:none;color:inherit;cursor:pointer}
-.hp-window::after{content:'';display:block;width:73%;height:62%;background:#ffbf67a8;box-shadow:0 0 12px 3px #ffd17a99;border:1px solid #82583455;border-radius:4%;pointer-events:none}
+.hp-window{display:grid;place-items:center;position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);width:13%;min-width:44px;min-height:44px;padding:0;border:0;background:none;color:inherit;cursor:pointer}
+.hp-window::after{content:'';display:block;width:var(--hp-window-glow,73%);height:var(--hp-window-glow-height,62%);background:#ffbf67a8;box-shadow:0 0 12px 3px #ffd17a99;border:1px solid #82583455;border-radius:4%;pointer-events:none}
 .hp-window:hover::after,.hp-window:focus-visible::after{background:#ffcd7b;box-shadow:0 0 15px 4px #ffcd7b99}
 .hp-roof-cat{position:absolute;top:var(--cat-y);right:16%;width:17%;aspect-ratio:1;transform:translateY(-98%);background: url("./house-cat.png") center/contain no-repeat;mix-blend-mode:multiply}
-.hp-door{margin:8px auto 0;width:fit-content;font-size:15px;display:flex;align-items:center;gap:8px;min-height:44px;color:var(--ink-2)}
+.hp-door{margin:12px auto 0;width:fit-content;max-width:100%;padding-inline:10px;font-size:15px;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;color:var(--ink-2)}
 .hp-door svg,.hp-cat-mark{width:33px;height:auto}
 .hp-cat-mark{width:64px;float:right;mix-blend-mode:multiply}
 .hp-content{min-width:0;padding:13px 0}
@@ -850,9 +866,15 @@ button.hp-card{cursor:pointer}
 .hp-notes{margin-top:42px;padding-top:27px;border-top:1px solid var(--line)}
 .hp-notes article{margin-top:16px;max-width:62ch}
 .hp-back{display:block;border:0;background:none;text-decoration:underline;padding:12px 0;color:var(--ink);cursor:pointer}
-@media(max-width:640px){.hp-layout{grid-template-columns:minmax(0,1fr);gap:24px}.hp-building{position:static;width:min(210px,74vw);margin-inline:auto}.hp-top{margin-bottom:20px}.hp-books{gap:14px}.hp-notes{margin-top:30px}}
-
-/* The desktop House stays to the left without trapping lower windows below the iframe. */
-@media(min-width:641px){.hp-building{max-height:calc(100vh - 100px);overflow-y:auto;scrollbar-width:thin}}
-.hp-top{scroll-margin-top:calc(var(--head,68px) + 10px)}
+.hp [id]{scroll-margin-top:calc(var(--head,68px) + 12px)}
+@media(max-width:640px){
+ .hp{padding-top:30px;padding-bottom:48px}
+ .hp-top{margin-bottom:20px;padding-bottom:18px;text-align:center}
+ .hp-layout{grid-template-columns:minmax(0,1fr);gap:18px}
+ .hp-building{width:clamp(128px,42vw,185px);margin-inline:auto;--hp-window-glow:43%;--hp-window-glow-height:45%}
+ .hp-door{margin-top:8px}
+ .hp-content{padding-top:18px;border-top:1px solid var(--line)}
+ .hp-books{gap:14px}
+ .hp-notes{margin-top:30px}
+}
 .hp-roof-link{display:inline-block;margin-top:24px}
