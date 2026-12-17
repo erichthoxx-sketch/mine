@@ -225,6 +225,13 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (preview && housePage) {
+    const expand = e.target.closest('[data-hp-toggle]');
+    if (expand) {
+      const open = expand.closest('.hp-building').classList.toggle('hp-show-full');
+      expand.setAttribute('aria-expanded', String(open));
+      expand.textContent = open ? 'Свернуть Дом' : 'Показать весь Дом';
+      return;
+    }
     const pick = e.target.closest('[data-hp-book],[data-hp-back]');
     if (pick) {
       housePreviewBook = pick.dataset.hpBook || '';

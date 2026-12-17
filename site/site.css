@@ -878,3 +878,24 @@ button.hp-card{cursor:pointer}
  .hp-notes{margin-top:30px}
 }
 .hp-roof-link{display:inline-block;margin-top:24px}
+.hp-quick{display:none}
+@media(max-width:640px){
+ .hp{padding-top:22px}
+ .hp-top{margin-bottom:13px;padding-bottom:13px}
+ .hp-top .lbl{justify-content:center;margin-bottom:3px}
+ .hp h1{font-size:clamp(39px,12vw,52px)}
+ .hp-building{width:100%;margin:0}
+ .hp-quick{display:grid;justify-items:center;gap:8px}
+ .hp-quick-lead{margin:0;font:400 14px/1.45 var(--f-body);color:var(--ink-t);text-align:center;text-wrap:balance;max-width:29ch}
+ .hp-quick-art{position:relative;width:min(100%,246px);aspect-ratio:724/540;isolation:isolate}
+ .hp-quick-art::before{content:'';position:absolute;inset:0;background:url("./house-facade.png") 0 57.9085%/100% auto no-repeat;opacity:.78;mask-image:linear-gradient(transparent,#000 13%,#000 85%,transparent);pointer-events:none}
+ .hp-quick-art .hp-window{--hp-window-glow:43%;--hp-window-glow-height:51%}
+ .hp-actions{display:flex;justify-content:center;flex-wrap:wrap;column-gap:8px;max-width:100%}
+ .hp-actions .hp-door,.hp-toggle{margin:0;min-height:44px;padding-inline:8px;color:var(--ink-2)}
+ .hp-actions .hp-door svg{width:27px}
+ .hp-toggle{border:0;background:none;font:400 13px/1.35 var(--f-body);text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
+ .hp-full{display:none;width:clamp(128px,42vw,185px);margin:14px auto 0}
+ .hp-show-full .hp-full{display:block}
+ .hp-full-door{display:none}
+}
+
