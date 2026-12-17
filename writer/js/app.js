@@ -4,6 +4,7 @@ import { keepNavDown } from '../../js/vvfix.js';
 import { createStore, authErrorText } from '../../js/store.js';
 import { autoDirectAccess } from '../../js/aidirect.js';
 import { startAiAutoSync } from '../../js/ai-autosync.js';
+import { startBookAutoSync } from './ai-book-autosync.js';
 import { startDriveMirror } from './ai-drive-report.js';
 import { runOneoffs } from './oneoff.js';
 import { autoPiracy } from './piracyscan.js';
@@ -183,6 +184,7 @@ store.subscribe(() => { if (!renderQueued) { renderQueued = true; requestAnimati
 // фоновые проверки (конкурсы, сайт, пираты…) — не на каждое сохранение, а когда изменения затихли на 0,6 с
 const quiet = (fn, ms = 600) => { let t; return () => { clearTimeout(t); t = setTimeout(() => { try { const r = fn(); if (r && r.catch) r.catch(() => {}); } catch (e) { console.error(e); } }, ms); }; };
 startAiAutoSync(store, ['marketing', 'income']);
+startBookAutoSync(store);
 startDriveMirror(store);
 // конкурсы, разобранные старой версией: один раз разбираем условия заново (даты, объём, имя файла); название не трогаем, если оно не «Литнет» и т. п.
 const CONTEST_PV = 3;
