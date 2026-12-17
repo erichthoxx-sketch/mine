@@ -1,7 +1,7 @@
 // Окупаемость рекламы из «Доходов» для всех трёх приложений: вывод «продлевать или нет»,
 // ссылка Литнета с меткой, которая принадлежит кампании, и когда пора попросить у таргетолога отчёт о расходе.
 // Чистые функции: расчёт дохода — тот же campaignMetrics, что в «Доходах», здесь только сведение и выводы.
-import { isOwnDirect, campaignMetrics, campaignProgress, outageSet, lastSaleDate, addDays, countDays } from './calc.js';
+import { isOwnDirect, classifyIncomeCampaigns, campaignMetrics, campaignProgress, outageSet, lastSaleDate, addDays, countDays } from './calc.js';
 import { financialLedger } from './sales-integrity.js';
 import { promoChannel, linkCode } from '../writer/js/promolinks.js';
 
@@ -12,7 +12,7 @@ export function adCtx(data = {}, settings = {}, today) {
   const last = lastSaleDate(litnet.length ? litnet : sales);
   return {
     sales, legacyDays: (data.days || []).filter((x) => x.income != null), days: data.days || [],
-    reports: data.reports || [], campaigns: data.campaigns || [], outages: outageSet(data.days || []),
+    reports: data.reports || [], campaigns: classifyIncomeCampaigns(data.campaigns,settings,data.reports), outages: outageSet(data.days || []),
     dataEnd: last && last < today ? last : today, baseDays: settings.baseDays, today,
   };
 }
@@ -65,7 +65,7 @@ export function campaignVerdict(m, p) {
 export function adBoard(data = {}, settings = {}, today, { days = 30 } = {}) {
   const ctx = adCtx(data, settings, today), books = data.books || [];
   const from = addDays(today, -days);
-  return (data.campaigns || []).filter((k) => !k.oneOff && k.start && k.start <= today && (!k.end || k.end >= from))
+  return ctx.campaigns.filter((k) => !k.oneOff && k.start && k.start <= today && (!k.end || k.end >= from))
     .map((k) => {
       const m = campaignMetrics(k, ctx), p = campaignProgress(k, m.status === 'planned' ? { uplift: null, days: 0, spendTotal: 0 } : m, today);
       const { book, guessed } = campaignBook(k, books);
@@ -76,7 +76,7 @@ export function adBoard(data = {}, settings = {}, today, { days = 30 } = {}) {
 
 // Пора попросить отчёт: кампания идёт 7+ дней, а последние 7 дней не закрыты отчётом о расходе
 export function reportDue(c, reports = [], today) {
-  if (isOwnDirect(c))return false;
+  if (isOwnDirect(c,{},reports))return false;
   if (c.oneOff || !c.start || c.start > addDays(today, -7)) return false;
   const lastDay = c.end && c.end < today ? c.end : addDays(today, -1);
   if (lastDay < c.start) return false;
