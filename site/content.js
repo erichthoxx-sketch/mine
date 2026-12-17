@@ -705,10 +705,12 @@ const chunks = (s) => String(s ?? '').split(/\n\s*\n/).map((p) => p.trim()).filt
 const ext = (u) => (/^https?:/.test(u) ? ' target="_blank" rel="noopener"' : '');
 const pair = (l) => { const m = l.match(/^(.+?)\s+[—–-]\s+(.+)$/); return m ? [m[1].trim(), m[2].trim()] : [l.trim(), '']; };
 
+// Сдвигаем акцент у названия из старых сохранённых данных, не меняя запись книги.
+const bookDisplayTitle = (title) => title === 'Развод *для черной вдовы*' ? 'Развод для *черной вдовы*' : title;
 // Обложка: загруженная картинка или строгая типографская обложка из названия (как у издательской серии)
 export function cover(b, imgs, name) {
   if (b.cover && imgs[b.cover]) return `<div class="cover cover-img"><img src="${esc(imgs[b.cover])}" alt="${esc(plain(b.title))}" loading="lazy"></div>`;
-  const [t1, t2] = String(b.title || 'Без названия').split(/\*([^*]+)\*/);
+  const [t1, t2] = String(bookDisplayTitle(b.title) || 'Без названия').split(/\*([^*]+)\*/);
   const v = (String(b.id).split('').reduce((a, ch) => a + ch.charCodeAt(0), 0) % 4) + 1;
   return `<div class="cover c${v}" role="img" aria-label="${esc(plain(b.title))}">`
     + `<span class="cv-a">${esc(name)}</span>`
@@ -820,7 +822,7 @@ function card(b, imgs, name, opt = {}) {
       <div class="plinth">${cover(b, imgs, name)}</div>
       <div class="card-txt">
         ${b.mood && !opt.small ? `<span class="mood">${esc(b.mood)}</span>` : ''}
-        <h3>${fmt(b.title, false)}</h3>
+        <h3>${fmt(bookDisplayTitle(b.title), false)}</h3>
         ${genreOf(b).length && !opt.small ? `<span class="genre-s">${esc(genreOf(b)[0])}</span>` : ''}
         ${opt.small ? `<span class="lbl">${esc(b.series ? `${b.series}${b.seriesNo ? ` · ${b.seriesNo}` : ''}` : STATUS[b.status] || '')}</span>` : ''}
         ${(b.short || b.tagline) && !opt.small ? `<p>${fmt(b.short || b.tagline)}</p>` : ''}
@@ -837,7 +839,7 @@ function finalBand(b, label = '', id = '') {
   if (!links[0]) return '';
   return `<section class="bk-final"${id ? ` id="${id}"` : ''}><div class="wrap bk-final-in" data-title="${esc(b.url)}">
       <div><div class="lbl">${esc(label || (b.status === 'writing' ? 'Пишу сейчас · читайте первыми' : 'Книга завершена'))}</div>
-      <h2><a href="${bookHref(b)}">${fmt(b.title, false)}</a></h2></div>
+      <h2><a href="${bookHref(b)}">${fmt(bookDisplayTitle(b.title), false)}</a></h2></div>
       <div class="buy"><a class="btn btn-dark" href="${esc(links[0][1])}"${ext(links[0][1])}>${esc(ctaText(b, links))}</a>
       ${links.slice(1).map(([n, u]) => `<a class="btn btn-line" href="${esc(u)}"${ext(u)}>${esc(n)}</a>`).join('')}</div>
     </div></section>`;
@@ -894,7 +896,7 @@ export function renderSite(raw, imgs = {}) {
             const st = statusLine(b).map(plain).filter((x) => !String(k.label || '').toLowerCase().includes(x.toLowerCase()));
             return lbl([k.label, ...st].filter(Boolean).join(' · '));
           })()}
-          <h2 class="feat-t">${fmt(b.title, false)}</h2>
+          <h2 class="feat-t">${fmt(bookDisplayTitle(b.title), false)}</h2>
           ${genreSub(b)}
           ${b.tagline || b.short ? `<p class="ann">${fmt(b.tagline || b.short)}</p>` : ''}
           <div class="acts">
@@ -1026,7 +1028,7 @@ export function renderBook(raw, imgs = {}, key = '') {
         <div class="bk-cover">${cover(b, imgs, name)}</div>
         <div class="bk-txt">
           ${ser ? `<div class="lbl">Цикл «${esc(ser)}»${no ? ` · книга ${no}` : ''}</div>` : ''}
-          <h1 class="bk-t">${fmt(b.title, false)}</h1>
+          <h1 class="bk-t">${fmt(bookDisplayTitle(b.title), false)}</h1>
           ${genreSub(b)}
           <div class="bk-author">${esc(name)}<i>·</i>${statusLine(b).join('<i>·</i>')}</div>
           ${b.tagline ? `<p class="bk-hook">${fmt(b.tagline)}</p>` : ''}
@@ -1053,7 +1055,7 @@ export function renderBook(raw, imgs = {}, key = '') {
     </div></section>`);
   if (links[0]) P.final = finalBand(b);
   for (const k of bookOrder(c)) if (P[k] && !(c.bookHide || []).includes(k)) S.push(P[k]);
-  const sticky = links[0] ? `<div class="bk-sticky"><span>${fmt(b.title, false)}</span><a class="btn btn-dark" href="${esc(links[0][1])}"${ext(links[0][1])}>${esc(cta)}</a></div>` : '';
+  const sticky = links[0] ? `<div class="bk-sticky"><span>${fmt(bookDisplayTitle(b.title), false)}</span><a class="btn btn-dark" href="${esc(links[0][1])}"${ext(links[0][1])}>${esc(cta)}</a></div>` : '';
 
   return {
     title: `${plain(b.title)} — ${name}`,
@@ -1101,7 +1103,7 @@ export function renderHouse(c, imgs, note = '') {
     <div class="lbl">${selected ? 'Записки консьержки' : 'Цикл мини-романов'}</div><h1>${esc(title)}</h1>
     ${selected ? `<article class="rd-txt">${paras(selected.text)}</article>` : `<p class="house-lead">${fmt(c.houseText)}</p>
       ${st ? `<a class="lnk" data-calendar="${esc(st.date)}" download="vysotka.ics">Начало ${new Date(st.date + 'T12:00:00').toLocaleDateString('ru', {day:'numeric', month:'long'})} · В календарь ↓</a>` : ''}
-      ${list.map((b) => `<a class="house-note" href="${bookHref(b)}">${fmt(b.title)} →</a>`).join('')}
+      ${list.map((b) => `<a class="house-note" href="${bookHref(b)}">${fmt(bookDisplayTitle(b.title))} →</a>`).join('')}
       <h2>Записки <span class="it">консьержки</span></h2>
       ${notes.length ? notes.map(entry).join('') : '<p>Здесь появятся истории о жильцах Дома, которые не вошли в книги.</p>'}`}
     <div class="acts"><button class="btn btn-dark" data-follow type="button">Следить за записками</button><button type="button" class="lnk share-house">Поделиться</button></div>
@@ -1123,7 +1125,7 @@ export function renderReader(raw, imgs = {}, key = '') {
       <div class="rd-top"><a class="rd-back" aria-label="К книге" href="${bookHref(b)}">←</a>
         <span>${esc(plain(b.title))}</span><button data-rd="mark" aria-label="Закладка" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5z"/></svg></button></div>
       <header class="rd-h"><div class="lbl">Ознакомительный фрагмент${b.age ? ' · ' + esc(b.age) : ''}</div>
-        ${blocks[0].h ? '' : `<h1>${fmt(b.title, false)}</h1>`}</header>
+        ${blocks[0].h ? '' : `<h1>${fmt(bookDisplayTitle(b.title), false)}</h1>`}</header>
       <nav class="rd-dock" aria-label="Чтение"><button data-rd="contents">☰　Главы</button><output aria-label="Прочитано">0%</output>
         <button data-rd="night" aria-label="Ночной режим">◐</button><button data-rd="type" aria-label="Оформление текста">Аа</button></nav>
       <dialog class="rd-panel" aria-labelledby="rd-title"><div><h2 id="rd-title"></h2><button aria-label="Закрыть" data-rd="close">×</button></div><section></section></dialog>
