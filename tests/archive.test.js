@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { thinKeep, scriptCode, archiveStatus, copiesWithDiff, bookChars, INDEX_NAME } from '../writer/js/archive.js';
+import { thinKeep, scriptCode, archiveStatus, copiesWithDiff, bookChars, INDEX_NAME, SCRIPT_V } from '../writer/js/archive.js';
 
 test('архив: прореживание — 30 дней все, до полугода по неделе, дальше по месяцу', () => {
   const dates = [];
@@ -181,5 +181,34 @@ test('архив: адреса подписчиц — в «Почта/Подпи
   assert.ok(put);
   const idx = JSON.parse(Object.values(g.files).find((f) => f.name === INDEX_NAME).text);
   assert.deepEqual([idx.mail.ok, idx.mail.n, idx.mail.github], [true, 1, 'да']);
-  assert.equal(idx.sv, 5);
+  assert.equal(idx.sv, SCRIPT_V);
+});
+
+
+test('notes: only our private GitHub archive can receive standalone copies', () => {
+  const g=fakeGoogle();
+  const notes=g.books.createFolder('Записки Высотки');
+  const uuid='f1ed3e26-747e-47d0-a129-0b593c65ca53';
+  const html='<!doctype html><html lang="ru"><p>Пример</p></html>';
+  notes.createFile('Записка '+uuid+' — Пример.html',html).getMimeType=()=> 'text/html';
+  notes.createFile('Чужой.html',html).getMimeType=()=> 'text/html';
+  const original=g.ctx.UrlFetchApp.fetch;
+  let isPrivate=false;
+  g.ctx.UrlFetchApp.fetch=(url,o)=>{
+    if(url==='https://api.github.com/repos/erichthoxx-sketch/knigi-arhiv'){
+      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({private:isPrivate,default_branch:'main'})};
+    }
+    return original(url,o);
+  };
+  g.props.GITHUB_TOKEN='mock';g.props.GITHUB_REPO='erichthoxx-sketch/knigi-arhiv';
+  vm.createContext(g.ctx);vm.runInContext(scriptCode(g.books.id),g.ctx);
+  vm.runInContext('nightly()',g.ctx);
+  assert.ok(!g.fetches.some(f=>f.o.method==='post'&&f.url.endsWith('/git/trees')));
+  isPrivate=true;
+  vm.runInContext('nightly()',g.ctx);
+  const request=g.fetches.find(f=>f.o.method==='post'&&f.url.endsWith('/git/trees'));
+  const tree=JSON.parse(request.o.payload).tree;
+  assert.deepEqual(tree.filter(x=>x.path.startsWith('Записки Высотки/')).map(x=>[x.path,x.content]),[['Записки Высотки/'+uuid+'.html',html]]);
+  const idx=JSON.parse(Object.values(g.files).find(f=>f.name===INDEX_NAME).text);
+  assert.equal(idx.houseNotes.count,1);
 });

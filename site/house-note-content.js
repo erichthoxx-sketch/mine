@@ -1,6 +1,7 @@
 // A small, deliberately strict note format. Never accept author HTML or arbitrary embed code.
 const escapeHTML = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const NOTE_LIMIT=60000;
+export const NOTE_RICH_PREFIX='HN2\n';
 export function noteHttps(value) {
   try {
     const u=new URL(String(value).trim());
@@ -47,18 +48,24 @@ function inline(text) {
   }
   return out+escapeHTML(text.slice(end));
 }
-function media(line) {
+function media(line,editor) {
   const m=/^([!@])\[([^\]\n]{0,250})\]\(([^\s)]+)\)$/.exec(line);
   if(!m) return '';
-  const [,type,label,url]=m, title=escapeHTML(label||'Видео');
-  if(type==='!'){
+  const [,type,label,url]=m;
+  return renderMedia(type==='!'?'img':'video',url,label,editor);
+}
+function renderMedia(type,url,label,editor) {
+  const title=escapeHTML(label||'Видео');
+  const attrs=(src)=>editor?' contenteditable="false" data-note-media="'+type+'" data-src="'+escapeHTML(src)+'" data-label="'+escapeHTML(label)+'"':'';
+  if(type==='img'){
     const src=imageSrc(url);
     if(!src) return '';
-    return '<figure class="hn-media"><img class="hn-photo" src="'+escapeHTML(src)+'" alt="'+escapeHTML(label)+'" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
+    return '<figure class="hn-media"'+attrs(src)+'><img class="hn-photo" src="'+escapeHTML(src)+'" alt="'+escapeHTML(label)+'" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
       +(label?'<figcaption>'+escapeHTML(label)+'</figcaption>':'')+'</figure>';
   }
   const link=noteHttps(url);
   if(!link) return '';
+  if(editor)return '<figure class="hn-media hn-video-placeholder"'+attrs(link.href)+'>▶ '+title+' · '+escapeHTML(link.hostname)+'</figure>';
   const safe=noteVideoUrl(url);
   if(!safe) {
     if(/\.(mp4|webm)$/i.test(link.pathname)) {
@@ -70,7 +77,28 @@ function media(line) {
     +'" referrerpolicy="strict-origin-when-cross-origin" loading="lazy" sandbox="allow-scripts allow-same-origin allow-presentation" allow="fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe><figcaption>'
     +safeLink('Открыть видео ↗',link.href)+'</figcaption></figure>';
 }
-export function renderNoteBody(text) {
+const richTags=new Set(['p','h2','h3','blockquote','ul','ol','li','strong','em','br']);
+function renderTree(items,editor,depth=0){
+  if(!Array.isArray(items)||depth>30)return '';
+  return items.map(n=>{
+    if(typeof n==='string')return escapeHTML(n);
+    if(!Array.isArray(n))return '';
+    const [tag,value,more]=n;
+    if(tag==='img'||tag==='video')return typeof value==='string'&&typeof more==='string'?renderMedia(tag,value,more.slice(0,250),editor):'';
+    if(tag==='a'){
+      const url=typeof value==='string'?noteHttps(value):null;
+      const label=renderTree(more,editor,depth+1);
+      return url?safeLink(label,url.href):label;
+    }
+    if(tag==='br')return '<br>';
+    return richTags.has(tag)?'<'+tag+'>'+renderTree(value,editor,depth+1)+'</'+tag+'>':'';
+  }).join('');
+}
+export function renderNoteBody(text,{editor=false}={}) {
+  if(typeof text==='string'&&text.startsWith(NOTE_RICH_PREFIX)){
+    if(text.length>NOTE_LIMIT)return '';
+    try{return renderTree(JSON.parse(text.slice(NOTE_RICH_PREFIX.length)),editor);}catch{return '';}
+  }
   const rows=String(text ?? '').slice(0,NOTE_LIMIT).replace(/\r\n?/g,'\n').split('\n');
   const chunks=[];
   let group=[], groupType='';
@@ -86,7 +114,7 @@ export function renderNoteBody(text) {
   for(const raw of rows) {
     const x=raw.trim();
     if(!x){flush();continue;}
-    const rich=media(x);
+    const rich=media(x,editor);
     if(rich){flush();chunks.push(rich);continue;}
     const head=/^(#{1,3})\s+(.+)$/.exec(x);
     if(head){flush();const tag=head[1].length===1?'h2':'h3';chunks.push('<'+tag+'>'+inline(head[2])+'</'+tag+'>');continue;}

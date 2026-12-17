@@ -63,6 +63,7 @@ export function archiveCard(c) {
   return `<div class="card arc">${head()}${line}${upd}${errs}
     <div class="list">${rows || '<p class="small muted">Копий пока нет — первая появится ночью.</p>'}</div>
     ${gh}
+    ${ix.houseNotes?.count ? `<p class="small muted">Записок в GitHub: ${Number(ix.houseNotes.count)} · ${when(ix.houseNotes.at)}</p>` : ''}
     <div class="dl-row"><a class="dl" href="https://drive.google.com/drive/folders/${esc(ix.folderId || '')}" target="_blank" rel="noopener">${ic('folder')}Папка архива</a><button class="dl" data-act="arc.reload">${ic('refresh')}Обновить</button><button class="dl" data-act="arc.setup">${ic('settings')}Настроить</button></div></div>`;
 }
 

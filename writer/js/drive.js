@@ -302,6 +302,50 @@ export async function upsertMarkdown(name, markdown, existingId = '') {
   })).json();
 }
 
+export const HOUSE_ARCHIVE_FOLDER = 'Записки Высотки';
+
+async function ownerOnly(id) {
+  if (isLocalDev) return;
+  const url = DRIVE+'/'+encodeURIComponent(id)+'/permissions';
+  let page = '';
+  let owner = false;
+  do {
+    const r = await (await gfetch(url+'?supportsAllDrives=true&fields=nextPageToken,permissions(role,type,deleted)&pageSize=100'+(page?'&pageToken='+encodeURIComponent(page):''))).json();
+    for (const p of r.permissions||[]) if (!p.deleted) {
+      if (p.role !== 'owner' || p.type !== 'user') throw Error('Папка или файл на Диске доступны не только владелице. Копию не записываю.');
+      owner = true;
+    }
+    page = r.nextPageToken || '';
+  } while (page);
+  if (!owner) throw Error('Не удалось подтвердить, что копия на Диске будет закрытой.');
+}
+
+// Private one-way backup; never matches on the editable title alone.
+export async function saveHouseArchiveCopy({id,title,html,rootId}) {
+  if (!/^[\w-]+$/.test(id||'') || !/^[\w-]+$/.test(rootId||'')) throw Error('Укажите папку книг в настройках Мастерской.');
+  await ownerOnly(rootId);
+  const dir = await ensureFolder(HOUSE_ARCHIVE_FOLDER,rootId);
+  if (!dir.id) throw Error('Не удалось открыть папку для записок.');
+  await ownerOnly(dir.id);
+  const mime = 'text/html';
+  // Stable identifier also protects against duplicates after renaming or switching devices.
+  const match = "'"+q(dir.id)+"' in parents and trashed=false and appProperties has { key='houseNoteId' and value='"+q(id)+"' }";
+  const existing = await listQuery(match);
+  if (existing.length > 1) throw Error('У этой записки две копии на Диске. Не перезаписываю ни одну.');
+  const name = 'Записка '+id+' — '+String(title||'Без названия').replace(/[\\/\r\n]/g,' ').slice(0,80)+'.html';
+  const meta = {name,mimeType:mime,appProperties:{houseNoteId:id}};
+  const body = new Blob([html],{type:'text/html;charset=UTF-8'});
+  if (!existing.length) return upload({...meta,parents:[dir.id]},body,'text/html;charset=UTF-8');
+  const f=existing[0];
+  if (f.mimeType!==mime || !f.parents?.includes(dir.id)) throw Error('Копия на Диске не совпадает с этой запиской.');
+  await ownerOnly(f.id);
+  if (isLocalDev) return f;
+  const {blob,type}=multipart(meta,body,'text/html;charset=UTF-8');
+  return (await gfetch('https://www.googleapis.com/upload/drive/v3/files/'+encodeURIComponent(f.id)+'?uploadType=multipart&fields='+encodeURIComponent(FIELDS)+'&supportsAllDrives=true',{
+    method:'PATCH',headers:{'Content-Type':type},body:blob
+  })).json();
+}
+
 // Новый Google Документ (текст можно передать сразу)
 export const createDoc = (name, folderId, text = '') => upload({ name, mimeType: MIME.doc, parents: folderId ? [folderId] : [] }, text || ' ', 'text/plain; charset=UTF-8');
 export const uploadFile = (blob, name, folderId) => upload({ name, parents: folderId ? [folderId] : [] }, blob, blob.type || 'application/octet-stream');

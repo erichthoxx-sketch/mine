@@ -9,7 +9,7 @@ export const ARCHIVE_NAME = 'Архив Мастерской';
 export const INDEX_NAME = 'Архив Мастерской — оглавление.json';
 export const STALE_DAYS = 2;
 // версия программы Google: выросла — приложение попросит вставить программу заново
-export const SCRIPT_V = 5; // 3 — главы с разметкой и «Книга целиком»; 4 — архив повторяет папки Диска; 5 — копия адресов подписчиц (Почта)
+export const SCRIPT_V = 6; // 6 — отдельная закрытая копия записок
 export const LAYOUT_V = 4; // раскладка копий и GitHub — меняется реже, чем программа (смена — переотправить всё)
 
 // какие копии оставить: за 30 дней — все, до полугода — по одной в неделю, дальше — по одной в месяц (навсегда)
@@ -79,6 +79,7 @@ function runBackup() {
   var ghFresh = props.getProperty('ghv') !== String(LAYOUT_V);
   var ghState = ghFresh ? {} : JSON.parse(props.getProperty('ghstate') || '{}'); // новая версия — переотправить всё в новом виде
   if (ghFresh) props.setProperty('ghclean', '1'); // и убрать из текущей версии старое расположение файлов
+  var notesState = JSON.parse(props.getProperty('ghnotes') || '{}');
   var withGh = !!(props.getProperty('GITHUB_TOKEN') && props.getProperty('GITHUB_REPO'));
   var errors = [], files = [], gh = [], left = false;
   walk(DriveApp.getFolderById(BOOKS_FOLDER_ID), '', files, 0, archive.getId());
@@ -129,11 +130,15 @@ function runBackup() {
     b.copies.filter(function (c) { return keep.indexOf(c.date) < 0; }).forEach(trashCopy);
     b.copies = b.copies.filter(function (c) { return keep.indexOf(c.date) >= 0; }).sort(function (a, c) { return a.date < c.date ? 1 : -1; });
   });
-  if (gh.length) {
+  var notes = [];
+  try { if (withGh) notes = archiveHouseNotes(DriveApp.getFolderById(BOOKS_FOLDER_ID), notesState); }
+  catch (e) { errors.push('Записки: ' + (e && e.message || e)); }
+  if (gh.length || notes.length) {
     try {
       var clean = !left && props.getProperty('ghclean') === '1';
-      var msg = pushGithub(gh, stamp, props, clean ? files.map(ghDir) : null);
-      if (clean) props.deleteProperty('ghclean');
+      var msg = pushGithub(gh, stamp, props, clean && gh.length ? files.map(ghDir) : null, notes);
+      if (clean && gh.length) props.deleteProperty('ghclean');
+      if (notes.length) { notes.forEach(function (n) { notesState[n.id] = n.upd; }); props.setProperty('ghnotes', JSON.stringify(notesState)); index.houseNotes = { at: new Date().toISOString(), count: Object.keys(notesState).length }; }
       gh.forEach(function (x) { ghState[x.id] = x.upd; });
       props.setProperty('ghstate', JSON.stringify(ghState)); props.setProperty('ghv', String(LAYOUT_V));
       index.github = { repo: props.getProperty('GITHUB_REPO'), at: new Date().toISOString(), ok: true, msg: msg };
@@ -223,7 +228,22 @@ function trashCopy(c) {
   [c.docId, c.docxId].forEach(function (id) { if (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { /* уже нет */ } } });
 }
 // копия вне Google: тексты вкладок → закрытое хранилище GitHub, одной правкой за ночь (история — в самом GitHub)
-function pushGithub(items, stamp, props, keepDirs) {
+function archiveHouseNotes(source, state) {
+  var folders = source.getFoldersByName('Записки Высотки'), out = [];
+  if (!folders.hasNext()) return out;
+  var folder = folders.next();
+  if (folders.hasNext()) throw new Error('Найдено несколько папок «Записки Высотки».');
+  var files = folder.getFiles();
+  while (files.hasNext() && out.length < 24) {
+    var file = files.next(), match = /^Записка ([\w-]{1,100}) — .+\.html$/i.exec(file.getName());
+    if (!match || file.getMimeType() !== 'text/html' || state[match[1]] >= file.getLastUpdated().getTime()) continue;
+    var html = file.getBlob().getDataAsString();
+    if (html.length > 500000 || html.indexOf('<!doctype html><html lang="ru">') !== 0) continue;
+    out.push({id:match[1],upd:file.getLastUpdated().getTime(),html:html});
+  }
+  return out;
+}
+function pushGithub(items, stamp, props, keepDirs, notes) {
   var token = String(props.getProperty('GITHUB_TOKEN') || '').trim();
   var repo = String(props.getProperty('GITHUB_REPO') || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
   if (!token || !repo) return '';
@@ -234,7 +254,10 @@ function pushGithub(items, stamp, props, keepDirs) {
     if (code >= 300) throw new Error('GitHub ' + code + ': ' + r.getContentText().slice(0, 200));
     return JSON.parse(r.getContentText() || '{}');
   };
-  var branch = api('').default_branch || 'main', parent;
+  var info = api(''), branch = info.default_branch || 'main', parent;
+  if (notes && notes.length && (info.private !== true || repo.toLowerCase() !== 'erichthoxx-sketch/knigi-arhiv')) {
+    throw new Error('Записки копируются только в закрытый книжный архив.');
+  }
   try { parent = api('/git/ref/heads/' + branch).object.sha; } catch (e) {
     // хранилище создано без README — кладём первый файл, чтобы появилась ветка
     api('/contents/README.md', 'put', { message: 'Архив книг', content: Utilities.base64Encode('# Архив книг\n', Utilities.Charset.UTF_8), branch: branch });
@@ -264,11 +287,14 @@ function pushGithub(items, stamp, props, keepDirs) {
   if (keepDirs) {
     var mine = {};
     tree.forEach(function (t) { mine[t.path] = 1; });
-    old.forEach(function (o) { if (o.type === 'blob' && o.path !== 'README.md' && !mine[o.path] && !keepDirs.some(function (d) { return o.path.indexOf(d) === 0; })) tree.push({ path: o.path, mode: '100644', type: 'blob', sha: null }); });
+    old.forEach(function (o) { if (o.type === 'blob' && o.path !== 'README.md' && o.path.indexOf('Записки Высотки/') !== 0 && !mine[o.path] && !keepDirs.some(function (d) { return o.path.indexOf(d) === 0; })) tree.push({ path: o.path, mode: '100644', type: 'blob', sha: null }); });
   }
+  (notes || []).forEach(function (n) {
+    tree.push({ path: 'Записки Высотки/' + n.id + '.html', mode: '100644', type: 'blob', content: n.html });
+  });
   var nt = api('/git/trees', 'post', { base_tree: base, tree: tree });
   if (nt.sha === base) return 'без изменений';
-  var cm = api('/git/commits', 'post', { message: 'Копия ' + stamp + ': ' + items.map(function (x) { return x.name; }).join(', ').slice(0, 300), tree: nt.sha, parents: [parent] });
+  var cm = api('/git/commits', 'post', { message: 'Копия ' + stamp + ': ' + (items.map(function (x) { return x.name; }).concat(notes && notes.length ? ['Записки Высотки'] : [])).join(', ').slice(0, 300), tree: nt.sha, parents: [parent] });
   api('/git/refs/heads/' + branch, 'patch', { sha: cm.sha });
   return 'сохранено';
 }
@@ -309,7 +335,7 @@ function backupMail(archive, stamp, props, index) {
 
 // текст программы для вставки в Google Apps Script (папка с книгами уже подставлена)
 export function scriptCode(folderId, mailUrl = '') {
-  const fns = [setup, nightly, more, runBackup, walk, docTabs, archiveDir, ghDir, folderIn, readIndex, writeIndex, trashCopy, pushGithub, mailCsv, backupMail, thinKeep, safeName, bookTabs, bookChars, paraMd];
+  const fns = [setup, nightly, more, runBackup, walk, docTabs, archiveDir, ghDir, folderIn, readIndex, writeIndex, trashCopy, archiveHouseNotes, pushGithub, mailCsv, backupMail, thinKeep, safeName, bookTabs, bookChars, paraMd];
   return [
     '// Архив Мастерской — ночная копия книг. Сделано для приложения «Мастерская».',
     '// Первый запуск: выберите вверху функцию setup и нажмите «Выполнить» (Google попросит разрешение один раз).',

@@ -8,6 +8,7 @@ import { moscowDate, promoBooks, tone, TONES, PLATFORMS, bookLinks, fragBlocks, 
 import { openStore, authError } from './store.js';
 import { RULES } from './rules.js';
 import { PROPOSALS } from '../proposals.js';
+import { renderNoteBody, NOTE_RICH_PREFIX } from '../house-note-content.js';
 
 const app = document.getElementById('app');
 const S = { store: null, user: null, phase: 'boot', content: null, imgs: {}, tab: initialView, mode: initialView, size: 'phone', open: null, adding: false, pasting: false, pv: initialView === 'house', save: 'ok', pvBook: '', subs: null, subsErr: '', raf: null, drawn: null };
@@ -326,6 +327,7 @@ function houseTab() {
   const h = S.house, d = h.note || emptyHouseNote(), books = houseOrder();
   const disabled = h.busy || h.loading ? ' disabled' : '';
   const visible = h.settings?.visible === true;
+  const rich = d.text.startsWith(NOTE_RICH_PREFIX);
   const legacy = !trial && !d.id && (readHouseDraft().title || readHouseDraft().text);
   const stateLabel = n => n.status === 'published' || (n.status === 'scheduled' && Date.parse(n.publishAt) <= Date.now()) ? 'Опубликована' : n.status === 'scheduled' ? 'Запланирована' : 'Черновик';
   const bookRows = books.map((b,i) => `<li><strong>${esc(plain(b.title))}</strong>${b.hidden ? '<small>Скрыта</small>' : ''}<div class="house-rail-actions">
@@ -353,9 +355,9 @@ function houseTab() {
       <p class="note">Черновики общие с Мастерской. Публикация, таймер и рассылка настраиваются там.</p>
       <div class="house-rail-actions"><label class="f"><span>Открыть записку</span><select data-house-select${disabled}><option value=""${!d.id?' selected':''}>Новый черновик</option>${h.notes.map(n=>`<option value="${esc(n.id)}"${d.id===n.id?' selected':''}>${esc(n.title || 'Без названия')} · ${stateLabel(n)}</option>`).join('')}</select></label></div>
       ${legacy?'<p class="note">Подставила прежний черновик из браузера. Сохраните, чтобы он появился в Мастерской.</p>':''}
-      <label class="f"><span>Название</span><input data-note="title" maxlength="160" value="${esc(d.title)}"${disabled || (d.status!=='draft'?' disabled':'')}></label>
+      ${rich?`<div class="hn-body"><h4>${esc(d.title || 'Без названия')}</h4>${renderNoteBody(d.text,{editor:true})}</div><p class="note">Править оформление, картинки и видео: Мастерская → Сайт → Записки.</p><a class="btn line" href="https://erichthoxx-sketch.github.io/mine/workshop/" target="_blank" rel="noopener">Открыть Мастерскую ↗</a>`: `      <label class="f"><span>Название</span><input data-note="title" maxlength="160" value="${esc(d.title)}"${disabled || (d.status!=='draft'?' disabled':'')}></label>
       <label class="f"><span>Текст</span><textarea data-note="text" rows="5" maxlength="50000"${disabled || (d.status!=='draft'?' disabled':'')}>${esc(d.text)}</textarea></label>
-      <div class="links"><button type="button" class="btn line" data-act="houseDraftSave"${disabled || (!h.ready || d.status!=='draft'?' disabled':'')}>Сохранить черновик</button><button type="button" class="quiet" data-act="houseRefresh"${disabled}>Обновить из Мастерской</button></div>
+      <div class="links"><button type="button" class="btn line" data-act="houseDraftSave"${disabled || (!h.ready || d.status!=='draft'?' disabled':'')}>Сохранить черновик</button><button type="button" class="quiet" data-act="houseRefresh"${disabled}>Обновить из Мастерской</button></div>`}
     </fieldset>
     <small id="draft-state" role="status">${esc(h.feedback || (h.noteDirty || h.settingsDirty ? 'Есть несохранённые изменения' : ''))}</small>
   </div>`;
@@ -378,7 +380,7 @@ async function saveHouseSettings(openToggle) {
 }
 async function saveHouseDraft() {
   const h = S.house, d = h.note || emptyHouseNote();
-  if (!h.ready || h.busy || h.loading || d.status !== 'draft') return false;
+  if (!h.ready || h.busy || h.loading || d.status !== 'draft' || d.text.startsWith(NOTE_RICH_PREFIX)) return false;
   if (!d.title.trim() && !d.text.trim()) { h.feedback = 'Впишите название или текст записки.'; renderEditor(); return false; }
   h.busy = true; h.feedback = ''; renderEditor();
   try {
