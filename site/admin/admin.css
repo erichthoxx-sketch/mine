@@ -241,3 +241,14 @@ h3.sub{margin:28px 0 16px}
 .trial-bar button{padding:6px 12px;border:1px solid #fff9;border-radius:6px;background:none;color:white}
 .adm.trial{padding-top:44px}
 @media(max-width:620px){.trial-bar{justify-content:space-between}.trial-bar span{display:none}}
+
+/* Управление «Высоткой»: явные состояния, зона записи и удобный порядок книг. */
+.house-manage fieldset{min-width:0;margin:0 0 18px;padding:14px;border:1px solid var(--line);border-radius:10px}
+.house-manage legend{padding:0 6px;font-weight:600}
+.house-manage small[role=status]{display:block;min-height:1.5em}
+.house-rail{display:grid;gap:10px;padding-left:1.4rem}
+.house-rail li{padding-block:5px}
+.house-rail li small{margin-inline-start:.6rem}
+.house-rail-actions{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap}
+.house-rail-actions button{min-height:42px}
+.house-rail-actions label{min-width:0;flex:1 1 180px}

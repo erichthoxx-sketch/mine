@@ -2,6 +2,7 @@
 // читать может любой посетитель, менять — только владелица (firestore.rules).
 // На localhost — пробный режим: всё в этом браузере.
 import { firebaseConfig } from '../js/firebase-config.js';
+import { loadHousePublic } from './house-notes.js';
 
 export const LOCAL = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 export const LS = 'lanaSite.v1';
@@ -14,10 +15,14 @@ export function loadLocal() {
 // Для посетителей — без библиотек Firebase, обычными запросами
 export async function loadPublic(prevImgs = {}) {
   if (LOCAL) return loadLocal();
+  const house = Promise.race([
+    loadHousePublic(BASE,firebaseConfig.apiKey).catch(() => null),
+    new Promise(resolve => setTimeout(() => resolve(null),3500)),
+  ]);
   // тексты — отдельно и первыми: картинки (почти мегабайт) не должны мешать свежим текстам показаться
   // (раньше сбой загрузки картинок оставлял на экране старые тексты из памяти браузера)
   const r = await fetch(`${BASE}/site/main?key=${firebaseConfig.apiKey}&_=${Date.now()}`, { cache: 'no-store' });
-  if (r.status === 404) return { content: null, imgs: {} };
+  if (r.status === 404) return { content: null, imgs: {}, houseV1:await house };
   if (!r.ok) throw new Error('site ' + r.status);
   const doc = await r.json();
   const content = JSON.parse(doc.fields?.json?.stringValue || 'null');
@@ -32,7 +37,7 @@ export async function loadPublic(prevImgs = {}) {
       token = j.nextPageToken || '';
     } while (token);
   } catch { imgs = { ...prevImgs, ...imgs }; } // картинки не загрузились — берём сохранённые, тексты всё равно свежие
-  return { content, imgs };
+  return { content, imgs, houseV1:await house };
 }
 
 // Подписка: посетитель оставляет почту (на localhost — в этом браузере)
@@ -80,4 +85,30 @@ export async function sendLetter(c, { name, email, text, hp, src }) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'mail ' + r.status);
   return j;
+}
+
+function houseMailURL(raw, action) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return null;
+    u.searchParams.set('a',action);
+    return u.href;
+  } catch { return null; }
+}
+export async function checkHouseMail(raw, signal) {
+  const url = houseMailURL(raw,'capabilities');
+  if (!url) return false;
+  try {
+    const r = await fetch(url,{cache:'no-store',signal});
+    return r.ok && (await r.json()).houseNotes === true;
+  } catch { return false; }
+}
+export async function subscribeHouse(raw, {email,site}) {
+  const url = houseMailURL(raw,'house-sub');
+  if (!url) throw Error('mail-not-configured');
+  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email,ok:true,site:site || ''})});
+  const status = await r.json().catch(()=>({}));
+  if (!r.ok || !status.ok) throw Error('house-subscription');
+  return status;
 }

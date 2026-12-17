@@ -3,7 +3,7 @@ import { reader, readingShelf, remember, readState } from './reading.js';
 // Сайт автора: главная или страница книги (?kniga=адрес). Сначала — сохранённое в браузере (мгновенно), потом свежее.
 import { publicContent } from './public.js';
 import { fmt, readyBooks, raffleLive, renderHouse, tone, findBook, renderSite, renderBook, renderPrivacy, renderReader, DEFAULT_CONTENT, normalize, safeUrl, esc, MSG_DONE } from './content.js';
-import { loadPublic, subscribe, sendLetter, LOCAL } from './data.js';
+import { loadPublic, subscribe, sendLetter, checkHouseMail, subscribeHouse, LOCAL } from './data.js';
 
 const CACHE = 'lanaSite.cache';
 const $ = (id) => document.getElementById(id);
@@ -31,12 +31,10 @@ let shelfPreview = false;
 let housePage = false;
 let housePreviewHome = false;
 let housePreviewBook = '';
-const housePreviewSlots = preview ? houseSlots() : [];
-if (!preview && qs.has('vysotka')) {
-  const clean = new URL(location.href);
-  clean.searchParams.delete('vysotka');
-  history.replaceState(null, '', clean.pathname + clean.search);
-}
+const housePreviewSlots = houseSlots();
+let trustedHouse = null;
+let currentPublicBase = null;
+// Older or offline snapshots deliberately never grant access to the House.
 const cabPage = qs.has('kabinet') ? 'kabinet' : '';
 
 // Яндекс Метрика: счётчик из «Общее»; не в предпросмотре админки и не при проверке на своём компьютере
@@ -56,7 +54,10 @@ function metrika(c) {
 const goal = (name, params) => { if (ymId && window.ym) window.ym(Number(ymId), 'reachGoal', name, params); };
 
 function show(content, imgs) {
-  if (!preview) content = publicContent(content);
+  if (!preview) {
+    content = publicContent(content, trustedHouse);
+    housePage = content.houseOn && qs.has('vysotka') && !bookKey && !readKey && !privacyPage && !cabPage;
+  }
   current = content || DEFAULT_CONTENT;
   const c = normalize(current);
   const [, , day, night, soft] = tone(c);
@@ -71,6 +72,8 @@ function show(content, imgs) {
       const book = chosen && renderBook({ ...c, books:c.books.map(b => b.id === chosen.id ? { ...b, hidden:false } : b) }, imgs || {}, housePreviewBook);
       if (book) r = { ...book, main:'<div class="wrap"><button class="hp-back" type="button" data-hp-back>← К Высотке</button></div>' + book.main };
       else r.main = renderHousePreview(c, imgs || {}, housePreviewSlots);
+    } else if (!c.houseNotes.some(n=>n.id===qs.get('vysotka'))) {
+      r.main = renderHousePreview(c, imgs || {}, housePreviewSlots, {publicView:true});
     }
   }
   if (preview && shelfPreview) {
@@ -123,7 +126,7 @@ function show(content, imgs) {
   }
   pismoNote(normalize(current));
   reader(findBook(c, readKey), preview, goal);
-  if (!preview) enhance(c);
+  if (!preview) { enhance(c); if (housePage && c.houseOn) showHouseNewsletter(c); }
   if (cabPage && cp && location.hash === '#friday') document.getElementById('friday')?.scrollIntoView();
   setTimeout(popArm, 0);
   const d = document.querySelector('meta[name="description"]');
@@ -224,7 +227,7 @@ document.addEventListener('click', (e) => {
     show(current, shownImgs); scrollTo(0,0);
     return;
   }
-  if (preview && housePage) {
+  if (housePage) {
     const expand = e.target.closest('[data-hp-toggle]');
     if (expand) {
       const open = expand.closest('.hp-building').classList.toggle('hp-show-full');
@@ -232,6 +235,8 @@ document.addEventListener('click', (e) => {
       expand.textContent = open ? 'Свернуть Дом' : 'Показать весь Дом';
       return;
     }
+  }
+  if (preview && housePage) {
     const pick = e.target.closest('[data-hp-book],[data-hp-back]');
     if (pick) {
       housePreviewBook = pick.dataset.hpBook || '';
@@ -253,6 +258,36 @@ document.addEventListener('click', (e) => {
 });
 
 // Подписка: почта → база; сразу показываем подарок. Уже подписанным — тоже подарок, без повторной формы
+function showHouseNewsletter(c) {
+  const target = $('top');
+  const generation = target.firstElementChild;
+  if (!c.mailUrl || !generation) return;
+  checkHouseMail(c.mailUrl, AbortSignal.timeout(4000)).then(enabled => {
+    if (!enabled || !housePage || trustedHouse?.visible !== true || target.firstElementChild !== generation) return;
+    target.insertAdjacentHTML('beforeend', `<section class="wrap sec hp-news"><h2>Новые записки на почту</h2>
+      <form class="sub-f" data-house-sub>
+        <div class="sub-row"><input type="email" name="email" required autocomplete="email" placeholder="Ваша почта" aria-label="Ваша почта"><button class="btn btn-dark" type="submit">Подписаться на записки</button></div>
+        <input type="text" name="site" hidden tabindex="-1" autocomplete="off">
+        <label class="consent"><input type="checkbox" name="ok" required> <span>Хочу получать только новые записки этой рассылки${c.privacy ? ' · <a href="./?privacy">Конфиденциальность</a>' : ''}</span></label>
+        <p class="sub-msg" role="status" hidden></p>
+      </form></section>`);
+  });
+}
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest?.('[data-house-sub]');
+  if (!form || preview) return;
+  e.preventDefault();
+  if (!housePage || trustedHouse?.visible !== true || !form.reportValidity()) return;
+  const btn = form.querySelector('button[type="submit"]'), message = form.querySelector('[role="status"]');
+  const v = new FormData(form);
+  btn.disabled = true; message.hidden = false; message.textContent = 'Сохраняем подписку…';
+  try {
+    const result = await subscribeHouse(current?.mailUrl, {email:String(v.get('email') || '').trim(),site:String(v.get('site') || '')});
+    message.textContent = result.already ? 'Этот адрес уже подписан на записки.' : 'Всё готово: вы подписаны только на записки.';
+    form.reset();
+  } catch { message.textContent = 'Не удалось подписаться. Попробуйте ещё раз.'; }
+  finally { btn.disabled = false; }
+});
 const SUBD = 'lanaSite.subscribed';
 // свой сервис писем: сначала письмо «Подтвердите подписку»
 const waitHtml = (c) => esc(c.subWait || 'Проверьте почту: в письме — кнопка «Подтвердить».');
@@ -354,16 +389,30 @@ if (preview) {
   let cached = null;
   if (!LOCAL) try { cached = JSON.parse(localStorage.getItem(CACHE) || 'null'); } catch { /* нет кэша */ }
   if (cached) { show(cached.content, cached.imgs); toHash(); }
-  // свежее с сервера; не вышло (сеть мигнула) — ещё две попытки, чтобы не застрять на старом из памяти браузера
-  const fresh = (n) => loadPublic(cached?.imgs || {}).then((d) => {
-    if (!cached || JSON.stringify(cached) !== JSON.stringify(d)) show(d.content, d.imgs);
-    const hadCache = !!cached; cached = d;
-    if (!hadCache) toHash();
-    if (!LOCAL) {
-      try { localStorage.setItem(CACHE, JSON.stringify(d)); }
-      catch { try { localStorage.setItem(CACHE, JSON.stringify({ content: d.content, imgs: {} })); } catch { /* места мало — без кэша */ } }
+  const savePublicSnapshot = (d) => {
+    if (LOCAL) return;
+    const content = publicContent(d.content); // never cache authenticated note contents or visibility
+    try { localStorage.setItem(CACHE, JSON.stringify({content,imgs:d.imgs})); }
+    catch { try { localStorage.setItem(CACHE, JSON.stringify({content,imgs:{}})); } catch { /* нет места */ } }
+  };
+  const applyPublic = d => {
+    trustedHouse = d.houseV1 || null;
+    currentPublicBase = d.content;
+    const visibleContent = publicContent(d.content, trustedHouse);
+    if (!current || JSON.stringify(visibleContent) !== JSON.stringify(current) || JSON.stringify(d.imgs) !== JSON.stringify(shownImgs)) {
+      show(d.content,d.imgs);
     }
-  }).catch(() => { if (n < 2) setTimeout(() => fresh(n + 1), 2500 * (n + 1)); else if (!cached) { show(null, {}); toHash(); } });
+    savePublicSnapshot(d);
+  };
+  // Свежий публичный запрос; повторяем после короткого сетевого сбоя.
+  const fresh = n => loadPublic(cached?.imgs || {}).then(d => {
+    applyPublic(d);
+    if (!cached) toHash();
+    cached = {imgs:d.imgs};
+  }).catch(() => {
+    if (n < 2) setTimeout(() => fresh(n + 1), 2500 * (n + 1));
+    else if (!cached) { show(null, {}); toHash(); }
+  });
   fresh(0);
   // вернулась во вкладку сайта (например, после правки в админке) — подтягиваем свежее; страница не прыгает
   let freshAt = Date.now();
@@ -382,12 +431,13 @@ if (preview) {
     if (document.visibilityState !== 'visible' || Date.now() - freshAt < 5000) return;
     freshAt = Date.now();
     if (await checkVersion()) return;
-    loadPublic(shownImgs).then((d) => {
-      if (JSON.stringify(publicContent(d.content)) === JSON.stringify(current)) return;
+    loadPublic(shownImgs).then(d => {
       const y = scrollY;
-      show(d.content, d.imgs); scrollTo(0, y);
-      if (!LOCAL) try { localStorage.setItem(CACHE, JSON.stringify(d)); } catch { /* места мало — без кэша */ }
-    }).catch(() => {});
+      applyPublic(d); scrollTo(0,y);
+    }).catch(() => {
+      if (!trustedHouse?.visible) return;
+      trustedHouse = null; show(currentPublicBase,shownImgs);
+    });
   });
 }
 

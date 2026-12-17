@@ -58,11 +58,11 @@ const link = (a, t) => `${ENV.SELF}?a=${a}&t=${t}`;
 const fill = (s, p) => String(s).replace(/\{unsub\}/g, link('unsub', p.token)).replace(/\{name\}/g, esc(p.name || ''));
 
 // письмо «подтвердите подписку» — короткое, в стиле сайта; тексты владелица меняет в Мастерской → Сайт → Почта (op: texts → d.texts)
-const FN_V = 11; // 11 — поиск в Яндексе отложенными запросами (дёшево, потолок на месяц), прежний способ был платным; 9 — поиск пиратов напрямую в поисковике (читалка из России отвечает 451), «Это не пират» — по странице; 8 — 8 — письмо «Разбор недели» по понедельникам и письма от приложений (op: note); 7 — сторож Директа (op: watch, таймер); 6 — круглосуточный поиск пиратских копий (op: piracy, таймер); 5 — претензии пиратам из Мастерской (op: claim); 4 — письмо с сайта выглядит как обычное письмо от читательницы; 3 — «Письмо автору» с сайта (?a=msg), адрес для ответов из Мастерской (op: reply) // версия программы: Почта видит, что программу пора обновить
+const FN_V = 12; // 11 — поиск в Яндексе отложенными запросами (дёшево, потолок на месяц), прежний способ был платным; 9 — поиск пиратов напрямую в поисковике (читалка из России отвечает 451), «Это не пират» — по странице; 8 — 8 — письмо «Разбор недели» по понедельникам и письма от приложений (op: note); 7 — сторож Директа (op: watch, таймер); 6 — круглосуточный поиск пиратских копий (op: piracy, таймер); 5 — претензии пиратам из Мастерской (op: claim); 4 — письмо с сайта выглядит как обычное письмо от читательницы; 3 — «Письмо автору» с сайта (?a=msg), адрес для ответов из Мастерской (op: reply) // версия программы: Почта видит, что программу пора обновить
 const TEXTS_DEF = { subj: 'Подтвердите подписку', head: 'Подтвердите подписку', text: 'Одно нажатие — и я напишу вам, когда выйдет мой новый роман. Только тогда.', btn: 'Подтвердить' };
 const textsOf = (d) => ({ ...TEXTS_DEF, ...Object.fromEntries(Object.entries(d?.texts || {}).filter(([k, v]) => k in TEXTS_DEF && String(v || '').trim())) });
 function confirmMail(p, t = TEXTS_DEF) {
-  const url = link('confirm', p.token), site = ENV.SITE || '';
+  const url = link(p.topic === 'house-notes' ? 'house-confirm' : 'confirm', p.token), site = ENV.SITE || '';
   const html = `<!doctype html><html><body style="margin:0;background:#f6f6f4;font-family:Georgia,'Times New Roman',serif;color:#141517">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f6f4"><tr><td align="center" style="padding:40px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #e4e4e0">
@@ -372,6 +372,47 @@ module.exports.handler = async function (event, context) {
   let body = {};
   if (event.body) { try { body = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body); } catch { /* не JSON */ } }
   try {
+    if (q.a === 'capabilities' && event.httpMethod === 'GET') return json({ houseNotes:true }, 200, C);
+    // Отдельный список: согласие на письма о записках не добавляет в рассылку о романах.
+    if (q.a === 'house-sub' && event.httpMethod === 'POST') {
+      if (!C['Access-Control-Allow-Origin']) return json({ error:'origin' }, 403, C);
+      if (body.site) return json({ ok:true }, 200, C);
+      const email = String(body.email || '').trim().toLowerCase();
+      if (body.ok !== true || email.length > 199 || !isMail(email)) return json({ error:'email' }, 400, C);
+      const d = await getObj('house-subs.json', { list:[] });
+      let p = d.list.find(x => x.email === email);
+      if (p?.status === 'ok') return json({ ok:true, already:true }, 200, C);
+      if (p?.asked && Date.now()-Date.parse(p.asked)<10*60e3) return json({ ok:true }, 200, C);
+      if (d.list.filter(x => Date.now()-Date.parse(x.asked)<60*60e3).length >= 50) return json({ error:'often' }, 429, C);
+      if (!p) { p = { email, at:new Date().toISOString(), topic:'house-notes' }; d.list.push(p); }
+      p.asked = new Date().toISOString(); p.token = rnd(); p.status = 'pending';
+      await putObj('house-subs.json', JSON.stringify(d));
+      const msg = confirmMail(p, {
+        subj:'Подтвердите подписку на записки из «Высотки»',
+        head:'Записки из «Высотки»',
+        text:'Подтвердите, что хотите получать письма о новых записках. Это отдельная подписка.',
+        btn:'Подтвердить подписку',
+      });
+      await send(email, msg.subject, msg.html, msg.text);
+      return json({ ok:true }, 200, C);
+    }
+    if ((q.a === 'house-confirm' && event.httpMethod === 'GET')
+      || (q.a === 'house-unsub' && ['GET','POST'].includes(event.httpMethod))) {
+      const d = await getObj('house-subs.json', { list:[] });
+      const p = d.list.find(x => x.token === q.t && typeof q.t === 'string' && q.t.length===36);
+      const active = q.a === 'house-confirm';
+      if (!p || (active && (p.status !== 'pending' || Date.now()-Date.parse(p.asked)>7*24*60*60e3))) {
+        return json({ error:'Ссылка недействительна' }, 404);
+      }
+      p.status = active ? 'ok' : 'unsub';
+      p[active?'okAt':'unsubAt'] = new Date().toISOString();
+      await putObj('house-subs.json', JSON.stringify(d));
+      if (event.httpMethod === 'POST') return json({ ok:true });
+      return { statusCode:200, headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'},
+        body:'<!doctype html><html lang="ru"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Лана Фрейтаг</title><p>'
+        + (active ? 'Подписка на записки из «Высотки» подтверждена.' : 'Вы отписались от записок из «Высотки». Другие подписки не изменились.')
+        + '</p><a href="'+esc(ENV.SITE || 'https://lanafreitag.ru/')+'">На сайт</a></html>' };
+    }
     // подписка с сайта → письмо «подтвердите»
     if (q.a === 'sub') {
       const email = String(body.email || '').trim().toLowerCase();
@@ -422,6 +463,11 @@ module.exports.handler = async function (event, context) {
     // админка сайта: только с паролем ADMIN_KEY
     if (q.a === 'admin') {
       if (!ENV.ADMIN_KEY || body.key !== ENV.ADMIN_KEY) return json({ error: 'key' }, 403, C);
+      if (body.op === 'houseStatus') {
+        const d = await getObj('house-subs.json', { list:[] });
+        return json({ active:d.list.filter(p => p.status === 'ok').length,
+          pending:d.list.filter(p => p.status === 'pending').length, sent:0, deliveryReady:false }, 200, C);
+      }
       const d = await loadList();
       if (body.op === 'list') return json({ list: d.list.map(({ token, ...x }) => x), sent: d.sent || [], queue: (d.queue || []).map(clean), tick: d.backupDay || '', from: ENV.FROM, replyTo: replyTo(), texts: textsOf(d), msgs: (d.msgs || []).slice(-50), v: FN_V }, 200, C);
       if (body.op === 'reply') { // адрес для ответов читательниц (его видят в письмах) — из Мастерской

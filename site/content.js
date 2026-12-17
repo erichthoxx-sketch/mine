@@ -967,10 +967,10 @@ export function renderSite(raw, imgs = {}) {
   };
 
   const parts = blocks.map((k) => [k, R[k.type](k)]).filter(([, html]) => html);
-  const at = parts.findIndex(([k]) => k.type === 'about');
   if (c.houseOn && parts.length) {
-    if (at < 0) parts[parts.length - 1][1] += houseCard(c);
-    else parts[at][1] = houseCard(c) + parts[at][1];
+    const feature = parts.findIndex(([k]) => k.type === 'book');
+    const at = feature < 0 ? 0 : feature;
+    parts[at][1] += houseCard(c);
   }
   return { title: name, ...chrome(c, parts.map(([k]) => k)), main: parts.map(([, html]) => html).join('\n'), colors: colors(c), shown: parts.map(([k]) => k.id) };
 }

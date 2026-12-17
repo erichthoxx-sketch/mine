@@ -48,7 +48,7 @@ async function refresh(quiet) {
 }
 // Адрес для ответов, который видят читательницы в письмах (10.11.2026, владелица: «заменить во всех письмах на lanafreitag8@gmail.com»):
 // с программой сервиса версии 3 ставится один раз сам; дальше меняется кнопкой «Изменить» в «Адресах»
-export const FN_LATEST = 11; // = FN_V в mail/mail-function.cjs (тест следит)
+export const FN_LATEST = 12; // = FN_V в mail/mail-function.cjs (тест следит)
 export const REPLY_DEFAULT = 'lanafreitag8@gmail.com';
 async function autoReply() {
   const s = app().ctx().settings.site || {};
@@ -117,8 +117,8 @@ export function checkMailQueue() {
 // ---------- вкладки раздела «Сайт» ----------
 export function siteTabs(sub) {
   return `<div class="row between links-title" style="margin-bottom:6px"><h2 style="margin:0">Сайт</h2>
-    <button class="icon-btn" data-act="${sub === 'mail' || sub === 'letter' ? 'mail.reload' : 'site.reload'}" title="Обновить" aria-label="Обновить">${ic('refresh')}</button></div>
-  <div class="lg-tabs mk-tabs">${[['site', 'Обзор', '/site'], ['mail', 'Почта', '/site/mail']].map(([k, t, to]) => `<button class="${sub === k || (k === 'mail' && sub === 'letter') ? 'on' : ''}" data-act="go" data-to="${to}">${t}</button>`).join('')}</div>`;
+    <button class="icon-btn" data-act="${sub === 'notes' ? 'notes.reload' : sub === 'mail' || sub === 'letter' ? 'mail.reload' : 'site.reload'}" title="Обновить" aria-label="Обновить">${ic('refresh')}</button></div>
+  <div class="lg-tabs mk-tabs">${[['site', 'Обзор', '/site'], ['notes', 'Записки', '/site/notes'], ['mail', 'Почта', '/site/mail']].map(([k, t, to]) => `<button class="${sub === k || (k === 'mail' && sub === 'letter') ? 'on' : ''}" data-act="go" data-to="${to}">${t}</button>`).join('')}</div>`;
 }
 // цифра для «Обзора»: подписчицы из сервиса писем
 // Сервис писем для других разделов (претензии пиратам): готов ли, версия программы, вызов

@@ -30,7 +30,7 @@ const TYPE_NOTE = {
 // Вышла новая версия админки — открытая вкладка обновится сама, когда всё сохранено и ничего не печатается
 const MY_V = (/[?&]v=([^&]+)/.exec(import.meta.url) || [])[1] || '';
 async function checkVersion() {
-  if (S.save !== 'ok' || document.activeElement?.matches?.('input,textarea')) return;
+  if (S.save !== 'ok' || S.house?.noteDirty || S.house?.settingsDirty || S.house?.busy || document.activeElement?.matches?.('input,textarea')) return;
   try {
     const t = await (await fetch(location.pathname + '?vc=' + Date.now(), { cache: 'no-store' })).text();
     const v = (/admin\.js\?v=([^"'&]+)/.exec(t) || [])[1];
@@ -41,6 +41,7 @@ if (!trial && MY_V && MY_V !== '__V__') { setInterval(checkVersion, 120000); add
 // «Мастерская» могла обновить книги сайта (аннотация, фрагмент) — при возвращении во вкладку берём свежее, если здесь ничего не правится
 addEventListener('focus', async () => {
   if (trial || S.phase !== 'ready' || S.save !== 'ok' || document.activeElement?.matches?.('input,textarea')) return;
+  if (S.tab === 'house') refreshHouse();
   try {
     const d = await S.store.load();
     if (d.owner !== 'me' || !d.content || S.save !== 'ok') return;
@@ -52,7 +53,7 @@ addEventListener('focus', async () => {
 // ---------- запуск ----------
 (async () => {
   try { const source = await openStore(); S.store = trial ? trialStore(source) : source; } catch { app.innerHTML = '<div class="boot">Нет интернета — обновите страницу.</div>'; return; }
-  S.store.onUser((u) => { S.user = u; if (!u) { S.phase = 'login'; render(); } else loadAll(); });
+  S.store.onUser((u) => { S.user = u; if (!u) { S.house = freshHouse(); S.phase = 'login'; render(); } else loadAll(); });
 })();
 
 async function loadAll() {
@@ -63,6 +64,7 @@ async function loadAll() {
     S.content = normalize(d.content);
     S.imgs = d.imgs || {};
     S.phase = 'ready'; render();
+    if (S.tab === 'house') refreshHouse();
     if (!trial) cleanImgs();
     loadSubs();
     loadRaf();
@@ -288,18 +290,106 @@ function overview() {
 
 const cabTeaser = 'В Москве есть Дом, где у каждого жильца своя история любви. У консьержки — ещё и два незарегистрированных кота.';
 const draftKey = 'lanaSite.houseDraft';
-function readDraft() {
+const emptyHouseNote = () => ({id:'',title:'',text:'',status:'draft',publishAt:null,updatedAt:null});
+const emptyHouseSettings = () => ({visible:false,announcement:'',updatedAt:null});
+const freshHouse = () => ({note:null,notes:[],settings:null,announcement:'',settingsDirty:false,noteDirty:false,loading:false,ready:false,busy:false,feedback:''});
+S.house = freshHouse();
+function readHouseDraft() {
   if (trial) return {};
-  try { return JSON.parse(localStorage.getItem(draftKey)) || {}; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(draftKey) || '{}'); } catch { return {}; }
 }
+function houseMessage(error) {
+  if (/permission-denied/.test(error?.code || '')) return 'Не удалось получить доступ к запискам. Проверьте правила Firebase или повторите вход.';
+  if (/conflict|changed|stale/.test(error?.code || error?.message || '')) return 'Эту запись изменили на другом устройстве. Ваш текст остался в полях. Скопируйте его, затем загрузите свежую версию.';
+  return 'Не получилось сохранить или загрузить данные. Проверьте связь и попробуйте ещё раз.';
+}
+async function refreshHouse(force = false) {
+  const h = S.house;
+  if (h.loading || h.busy || (!force && (h.noteDirty || h.settingsDirty))) return;
+  h.loading = true;
+  if (S.tab === 'house' && S.phase === 'ready') renderEditor();
+  try {
+    const [settings,notes] = S.store.house ? await Promise.all([S.store.house.getSettings(),S.store.house.listNotes()]) : [h.settings || emptyHouseSettings(),h.notes];
+    if (S.house !== h) return;
+    h.settings = settings; h.announcement = settings.announcement; h.notes = notes; h.ready = true;
+    const prior = h.note?.id && notes.find(n => n.id === h.note.id);
+    const local = readHouseDraft();
+    h.note = prior ? {...prior} : h.note?.id ? emptyHouseNote() : h.note || {...emptyHouseNote(),title:local.title || '',text:local.text || ''};
+    h.noteDirty = false; h.settingsDirty = false; h.feedback = '';
+  } catch (e) { if (S.house === h) h.feedback = houseMessage(e); }
+  finally { if (S.house === h) { h.loading = false; if (S.tab === 'house' && S.phase === 'ready') { renderEditor(); preview(); } } }
+}
+const houseBelongs = b => String(b.series || '').trim().toLowerCase() === 'высотка';
+const houseOrder = () => S.content.books.filter(houseBelongs).sort((a,b) => (Number(a.seriesNo) || 999)-(Number(b.seriesNo) || 999));
+const assignHouseOrder = books => books.forEach((b,i) => { b.seriesNo = String(i+1); });
 function houseTab() {
-  const c = S.content, d = S.draft || readDraft();
-  return `<h3 class="sub">Из жизни Высотки</h3><div class="list">
-    <p class="note">Справа можно посмотреть «Высотку» на телефоне и компьютере. Раздел скрыт от читательниц. Черновик записки остаётся в этом браузере и не публикуется.</p>
-    <label class="f"><span>Название</span><input data-note="title" maxlength="160" value="${esc(d.title)}"></label>
-    <label class="f"><span>Текст</span><textarea rows="4" data-note="text">${esc(d.text)}</textarea></label>
-    <small id="draft-state" role="status"></small>
+  const h = S.house, d = h.note || emptyHouseNote(), books = houseOrder();
+  const disabled = h.busy || h.loading ? ' disabled' : '';
+  const visible = h.settings?.visible === true;
+  const legacy = !trial && !d.id && (readHouseDraft().title || readHouseDraft().text);
+  const stateLabel = n => n.status === 'published' || (n.status === 'scheduled' && Date.parse(n.publishAt) <= Date.now()) ? 'Опубликована' : n.status === 'scheduled' ? 'Запланирована' : 'Черновик';
+  const bookRows = books.map((b,i) => `<li><strong>${esc(plain(b.title))}</strong>${b.hidden ? '<small>Скрыта</small>' : ''}<div class="house-rail-actions">
+    <button type="button" class="quiet" data-act="houseBookMove" data-id="${esc(b.id)}" data-step="-1" aria-label="Выше: ${esc(plain(b.title))}"${i===0?' disabled':''}>↑</button>
+    <button type="button" class="quiet" data-act="houseBookMove" data-id="${esc(b.id)}" data-step="1" aria-label="Ниже: ${esc(plain(b.title))}"${i===books.length-1?' disabled':''}>↓</button>
+    <button type="button" class="quiet" data-act="edit" data-id="${esc(b.id)}" data-field="cover">Книга и обложка</button>
+    <button type="button" class="quiet" data-act="houseBookRemove" data-id="${esc(b.id)}">Убрать из цикла</button></div></li>`).join('');
+  const choices = S.content.books.filter(b=>!houseBelongs(b)).map(b=>`<option value="${esc(b.id)}">${esc(plain(b.title))}</option>`).join('');
+  return `<h3 class="sub">Управление «Высоткой»</h3>
+  <div class="list house-manage">
+    <fieldset><legend>Видимость</legend>
+      <p class="note">${!h.ready ? (h.loading ? 'Проверяем видимость…' : 'Видимость не удалось проверить.') : visible ? 'Раздел открыт для читательниц.' : 'Раздел скрыт от читательниц. Предпросмотр доступен справа.'}</p>
+      <div class="links"><button type="button" class="btn ${visible?'line':''}" data-act="houseVisibility"${disabled || (!h.ready?' disabled':'')}>${visible?'Скрыть раздел':'Открыть раздел'}</button></div>
+    </fieldset>
+    <fieldset><legend>Анонс</legend>
+      <label class="f"><span>Текст на главной и в «Высотке»</span><textarea data-house-ann rows="3" maxlength="1600"${disabled}>${esc(h.announcement)}</textarea></label>
+      <p class="note">Пустое поле оставляет исходный текст. Пока раздел скрыт, сохранённый анонс виден только вам.</p>
+      <button type="button" class="btn line" data-act="houseAnnouncement"${disabled || (!h.ready?' disabled':'')}>Сохранить анонс</button>
+    </fieldset>
+    <fieldset><legend>Книги и порядок окон</legend>
+      ${bookRows?`<ol class="house-rail">${bookRows}</ol>`:'<p class="note">В цикле пока нет книг. Справа показаны демонстрационные окна.</p>'}
+      <div class="house-rail-actions"><label class="f"><span>Добавить из каталога</span><select id="house-book-choice"><option value="">Выберите книгу</option>${choices}</select></label><button type="button" class="btn line" data-act="houseBookAdd"${choices?'':' disabled'}>Добавить</button></div>
+    </fieldset>
+    <fieldset><legend>Записки</legend>
+      <p class="note">Черновики общие с Мастерской. Публикация, таймер и рассылка настраиваются там.</p>
+      <div class="house-rail-actions"><label class="f"><span>Открыть записку</span><select data-house-select${disabled}><option value=""${!d.id?' selected':''}>Новый черновик</option>${h.notes.map(n=>`<option value="${esc(n.id)}"${d.id===n.id?' selected':''}>${esc(n.title || 'Без названия')} · ${stateLabel(n)}</option>`).join('')}</select></label></div>
+      ${legacy?'<p class="note">Подставила прежний черновик из браузера. Сохраните, чтобы он появился в Мастерской.</p>':''}
+      <label class="f"><span>Название</span><input data-note="title" maxlength="160" value="${esc(d.title)}"${disabled || (d.status!=='draft'?' disabled':'')}></label>
+      <label class="f"><span>Текст</span><textarea data-note="text" rows="5" maxlength="50000"${disabled || (d.status!=='draft'?' disabled':'')}>${esc(d.text)}</textarea></label>
+      <div class="links"><button type="button" class="btn line" data-act="houseDraftSave"${disabled || (!h.ready || d.status!=='draft'?' disabled':'')}>Сохранить черновик</button><button type="button" class="quiet" data-act="houseRefresh"${disabled}>Обновить из Мастерской</button></div>
+    </fieldset>
+    <small id="draft-state" role="status">${esc(h.feedback || (h.noteDirty || h.settingsDirty ? 'Есть несохранённые изменения' : ''))}</small>
   </div>`;
+}
+async function saveHouseSettings(openToggle) {
+  const h = S.house;
+  if (!h.ready || h.busy || h.loading) return false;
+  const visible = openToggle ? h.settings.visible !== true : h.settings.visible === true;
+  if (openToggle && !confirm(visible ? 'Открыть «Высотку» читательницам? Станут видны анонс, открытые книги цикла и опубликованные записки. Черновики останутся закрытыми.' : 'Скрыть «Высотку» от читательниц? Книги и записки останутся в админке.')) return false;
+  h.busy = true; h.feedback = ''; renderEditor();
+  try {
+    const input = {visible,announcement:openToggle ? h.settings.announcement : h.announcement.trim()};
+    h.settings = S.store.house ? await S.store.house.saveSettings(input,{expectedUpdatedAt:h.settings.updatedAt}) : {...input,updatedAt:null};
+    if (!openToggle || !h.settingsDirty) h.announcement = h.settings.announcement;
+    if (!openToggle) h.settingsDirty = false;
+    h.feedback = trial ? 'Изменено только в пробном режиме' : openToggle ? (visible?'Раздел открыт':'Раздел скрыт') : 'Анонс сохранён';
+  } catch (e) { h.feedback = houseMessage(e); }
+  finally { h.busy = false; if (S.house===h && S.tab==='house') { renderEditor(); preview(); } }
+  return false;
+}
+async function saveHouseDraft() {
+  const h = S.house, d = h.note || emptyHouseNote();
+  if (!h.ready || h.busy || h.loading || d.status !== 'draft') return false;
+  if (!d.title.trim() && !d.text.trim()) { h.feedback = 'Впишите название или текст записки.'; renderEditor(); return false; }
+  h.busy = true; h.feedback = ''; renderEditor();
+  try {
+    const input = {...d,id:d.id || newId('note'),title:d.title.trim(),status:'draft',publishAt:null};
+    const saved = S.store.house ? await S.store.house.saveNote(input,{expectedUpdatedAt:d.updatedAt}) : input;
+    h.note = {...saved}; h.notes = [saved,...h.notes.filter(n=>n.id!==saved.id)]; h.noteDirty = false;
+    if (!trial && !d.id && S.store.house && !S.store.local) try { localStorage.removeItem(draftKey); } catch {}
+    h.feedback = trial ? 'Сохранено только в пробной вкладке' : S.store.local?'Сохранено в пробном режиме':'Черновик сохранён в Мастерской и админке';
+  } catch (e) { h.feedback = houseMessage(e); }
+  finally { h.busy = false; if (S.house===h && S.tab==='house') { renderEditor(); preview(); } }
+  return false;
 }
 
 function filterBooks() {
@@ -687,18 +777,29 @@ app.addEventListener('submit', async (e) => {
 // ---------- действия ----------
 app.addEventListener('input', ({ target: el }) => {
   if (el.id === 'search-books') { S.term = el.value; filterBooks(); }
-  if (el.dataset.note) {
-    S.draft ||= readDraft(); S.draft[el.dataset.note] = el.value; preview();
+  if (el.dataset.note || el.hasAttribute('data-house-ann')) {
+    const h = S.house;
+    if (el.dataset.note) {
+      h.note ||= emptyHouseNote();
+      h.note[el.dataset.note] = el.value;
+      h.noteDirty = true;
+    } else { h.announcement = el.value; h.settingsDirty = true; }
     if (el.tagName === 'TEXTAREA') grow(el);
     const state = document.getElementById('draft-state');
-    if (trial) { state.textContent = 'Черновик только в этой пробной вкладке'; return; }
-    try { localStorage.setItem(draftKey, JSON.stringify(S.draft)); state.textContent = 'Черновик сохранён в этом браузере'; }
-    catch { state.textContent = 'Память браузера недоступна. Скопируйте текст перед выходом.'; }
+    if (state) state.textContent = 'Есть несохранённые изменения';
+    preview();
   }
 });
 app.addEventListener('change', ({target: el}) => {
   if (el.id === 'filter-books') { S.filter = el.value; filterBooks(); }
   if (el.id === 'view-page') choosePage(el.value);
+  if (el.hasAttribute('data-house-select')) {
+    const h = S.house;
+    if (h.noteDirty && !confirm('Открыть другую записку без сохранения правок?')) { el.value = h.note?.id || ''; return; }
+    const selected = h.notes.find(n=>n.id===el.value);
+    h.note = selected ? {...selected} : emptyHouseNote();
+    h.noteDirty = false; h.feedback = ''; renderEditor(); preview();
+  }
 });
 app.addEventListener('toggle', (e) => {
   if (e.target.open) e.target.querySelectorAll('textarea').forEach(grow);
@@ -709,8 +810,33 @@ const acts = {
   view: (d) => { choosePage(d.mode); if (matchMedia('(max-width:820px)').matches) { S.pv = true; return; } return false; },
   tone: (d) => { const old = S.content.tone; S.content.tone = d.id; changed(); toast('Палитра изменена', () => { S.content.tone = old; changed(); renderEditor(); }); },
   edit: (d) => { S.tab = 'books'; S.term = ''; S.filter = 'all'; S.open = S.pvBook = d.id; S.mode = 'book'; S.jump = d.field; preview(); },
-  tab: (d) => { S.toTop = true; S.mode = ({house:'house', cab:'shelf'})[d.t] || 'home'; S.tab = d.t; S.open = null; S.adding = false; S.pasting = false; if (S.pvBook) S.pvBook = ''; preview(d.t === 'sub' ? 'podpiska' : null); },
+  tab: (d) => { S.toTop = true; S.mode = ({house:'house', cab:'shelf'})[d.t] || 'home'; S.tab = d.t; S.open = null; S.adding = false; S.pasting = false; if (S.pvBook) S.pvBook = ''; if (d.t === 'house') refreshHouse(); preview(d.t === 'sub' ? 'podpiska' : null); },
   pv: (d) => { S.pv = d.v === '1'; },
+  houseVisibility: () => saveHouseSettings(true),
+  houseAnnouncement: () => saveHouseSettings(false),
+  houseDraftSave: () => saveHouseDraft(),
+  houseRefresh: () => {
+    if (!(S.house.noteDirty || S.house.settingsDirty) || confirm('Загрузить сохранённую версию? Несохранённые изменения будут потеряны.')) refreshHouse(true);
+    return false;
+  },
+  houseBookAdd: () => {
+    const id = document.getElementById('house-book-choice').value;
+    const b = S.content.books.find(x=>x.id===id);
+    if (!b || houseBelongs(b)) return false;
+    const was = b.series && 'Книга выйдет из цикла «'+b.series+'». ';
+    if ((was || !b.hidden) && !confirm((was || '')+'Добавить книгу в «Высотку»?')) return false;
+    const list = houseOrder(); b.series = 'Высотка'; assignHouseOrder([...list,b]); changed(); return true;
+  },
+  houseBookRemove: (d) => {
+    const b = S.content.books.find(x=>x.id===d.id);
+    if (!b || !houseBelongs(b) || !confirm('Убрать книгу из «Высотки»? Она останется в каталоге, скрытая от читательниц.')) return false;
+    b.series = ''; b.seriesNo = ''; b.hidden = true; assignHouseOrder(houseOrder()); changed(); return true;
+  },
+  houseBookMove: (d) => {
+    const books = houseOrder(), i = books.findIndex(b=>b.id===d.id), j = i+Number(d.step);
+    if (i<0 || j<0 || j>=books.length) return false;
+    [books[i],books[j]]=[books[j],books[i]]; assignHouseOrder(books); changed(); return true;
+  },
   open: (d) => {
     S.open = S.open === d.id ? null : d.id;
     if (S.open && S.tab === 'blocks') preview(d.id);
@@ -893,7 +1019,7 @@ function status() {
   el.className = 'saved' + (S.save === 'busy' ? ' busy' : S.save === 'bad' ? ' bad' : '');
   el.innerHTML = `<i></i>${S.save === 'busy' ? 'Сохраняю…' : S.save === 'bad' ? 'Не сохранилось' : trial ? 'Только здесь' : S.store?.local ? 'Пробный режим' : 'Всё сохранено'}`;
 }
-addEventListener('beforeunload', (e) => { if (S.save !== 'ok') { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', (e) => { if (S.save !== 'ok' || S.house?.noteDirty || S.house?.settingsDirty || S.house?.busy) { e.preventDefault(); e.returnValue = ''; } });
 
 function preview(goto) {
   if (goto) pvGoto = goto;
@@ -904,9 +1030,9 @@ function preview(goto) {
     const book = S.pvBook && normalize(S.content).books.find((b) => b.id === S.pvBook);
     let content = book?.hidden ? { ...S.content, books: S.content.books.map((b) => b.id === book.id ? { ...b, hidden:false } : b) } : S.content;
     if (S.mode === 'house' || S.mode === 'house-home') {
-      const d = S.draft || readDraft();
-      const notes = d.text ? [{ id:'draft', title:d.title || 'Черновик', text:d.text }] : [];
-      content = { ...content, houseOn:true, houseNotes:notes, houseText:cabTeaser };
+      const h = S.house, d = h.note;
+      const notes = d?.text ? [{ id:d.id || 'draft', title:d.title || 'Черновик', text:d.text }] : [];
+      content = { ...content, houseOn:true, houseNotes:notes, houseText:h.announcement.trim() || cabTeaser };
     } else content = { ...content, houseOn:false };
     f.contentWindow.postMessage({ kind: 'site', content, reader: S.mode === 'reader', house: S.mode === 'house', houseHome: S.mode === 'house-home', shelf: S.mode === 'shelf', imgs: S.imgs, goto: pvGoto, book: book ? book.url : '' }, location.origin);
     pvGoto = null;

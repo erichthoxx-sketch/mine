@@ -18,6 +18,71 @@ service cloud.firestore {
         || (doc != 'owner' && siteOwner());
       allow update, delete: if doc != 'owner' && siteOwner();
     }
+    // Drafts, future notes and editorial settings are owner-only. The public copy is readable only after its timestamp.
+    function houseOpen() {
+      return exists(/databases/$(database)/documents/site_house_settings/main)
+        && get(/databases/$(database)/documents/site_house_settings/main).data.visible == true;
+    }
+    match /site_house_owner/{doc} {
+      allow read: if doc == 'main' && siteOwner();
+      allow create, update: if doc == 'main' && siteOwner()
+        && request.resource.data.keys().hasOnly(['visible', 'announcement', 'updatedAt'])
+        && request.resource.data.visible is bool
+        && request.resource.data.announcement is string
+        && request.resource.data.announcement.size() <= 3000
+        && request.resource.data.updatedAt == request.time;
+    }
+    match /site_house_settings/{doc} {
+      allow get: if doc == 'main';
+      allow create, update: if doc == 'main' && siteOwner()
+        && request.resource.data.keys().hasOnly(['visible', 'announcement'])
+        && request.resource.data.visible is bool
+        && request.resource.data.visible == getAfter(/databases/$(database)/documents/site_house_owner/main).data.visible
+        && request.resource.data.announcement is string
+        && request.resource.data.announcement == (request.resource.data.visible
+            ? getAfter(/databases/$(database)/documents/site_house_owner/main).data.announcement : '');
+    }
+    match /site_house_notes/{id} {
+      function publicationPath() {
+        return /databases/$(database)/documents/site_house_public_notes/$(id);
+      }
+      function hasCurrentProjection() {
+        let projection = getAfter(publicationPath()).data;
+        return projection.title == request.resource.data.title
+          && projection.text == request.resource.data.text
+          && projection.publishAt == request.resource.data.publishAt;
+      }
+      allow read: if siteOwner();
+      allow delete: if siteOwner() && !existsAfter(publicationPath());
+      allow create, update: if siteOwner()
+        && request.resource.data.keys().hasOnly(['title', 'text', 'status', 'publishAt', 'updatedAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() <= 160
+        && request.resource.data.text is string && request.resource.data.text.size() <= 60000
+        && request.resource.data.updatedAt == request.time
+        && ((request.resource.data.status == 'draft' && request.resource.data.publishAt == null && !existsAfter(publicationPath()))
+          || (request.resource.data.status in ['scheduled', 'published']
+            && request.resource.data.title.size() > 0 && request.resource.data.text.size() > 0
+            && request.resource.data.publishAt is timestamp && hasCurrentProjection()
+            && (request.resource.data.status != 'published' || request.resource.data.publishAt <= request.time)));
+    }
+    match /site_house_public_notes/{id} {
+      function projected() {
+        let draft = getAfter(/databases/$(database)/documents/site_house_notes/$(id)).data;
+        return draft.status in ['scheduled', 'published']
+          && request.resource.data.title == draft.title
+          && request.resource.data.text == draft.text
+          && request.resource.data.publishAt == draft.publishAt;
+      }
+      function isDue() {
+        return houseOpen() && resource.data.publishAt <= request.time;
+      }
+      allow get: if siteOwner() || isDue();
+      allow list: if siteOwner() || (request.query.limit <= 100 && isDue());
+      allow delete: if siteOwner();
+      allow create, update: if siteOwner()
+        && request.resource.data.keys().hasOnly(['title', 'text', 'publishAt'])
+        && request.resource.data.publishAt is timestamp && projected();
+    }
     match /site_img/{id} {
       allow read: if true;
       allow write: if siteOwner();
