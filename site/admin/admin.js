@@ -1,5 +1,7 @@
 import { trialStore } from './trial.js';
-const trial = new URLSearchParams(location.search).has('demo');
+const params = new URLSearchParams(location.search);
+const trial = params.has('demo');
+const initialView = params.get('view') === 'house' ? 'house' : 'home';
 // Админка сайта: блоки (порядок, скрыть, удалить, добавить), книги, цвета, общее.
 // Всё сохраняется само через секунду после правки; справа — живой сайт.
 import { moscowDate, promoBooks, tone, TONES, PLATFORMS, bookLinks, fragBlocks, BLOCKS, BOOK_GROUPS, PALETTES, STATUS, DEFAULT_CONTENT, normalize, newBlock, newBook, newId, colors, esc, seriesList, slugify, raffleFriday, drawRaffle, BOOK_SECTIONS, bookOrder, writingBook, withUtm } from '../content.js';
@@ -8,7 +10,7 @@ import { RULES } from './rules.js';
 import { PROPOSALS } from '../proposals.js';
 
 const app = document.getElementById('app');
-const S = { store: null, user: null, phase: 'boot', content: null, imgs: {}, tab: 'home', mode: 'home', size: 'phone', open: null, adding: false, pasting: false, pv: false, save: 'ok', pvBook: '', subs: null, subsErr: '', raf: null, drawn: null };
+const S = { store: null, user: null, phase: 'boot', content: null, imgs: {}, tab: initialView, mode: initialView, size: 'phone', open: null, adding: false, pasting: false, pv: initialView === 'house', save: 'ok', pvBook: '', subs: null, subsErr: '', raf: null, drawn: null };
 
 const ICON = {
   up: '<path d="M6 15l6-6 6 6"/>',
@@ -293,7 +295,7 @@ function readDraft() {
 function houseTab() {
   const c = S.content, d = S.draft || readDraft();
   return `<h3 class="sub">Из жизни Высотки</h3><div class="list">
-    <p class="note">Раздел скрыт от читательниц. Черновик виден только в этом браузере. В публикацию он не попадает.</p>
+    <p class="note">Справа можно посмотреть «Высотку» на телефоне и компьютере. Раздел скрыт от читательниц. Черновик записки остаётся в этом браузере и не публикуется.</p>
     <label class="f"><span>Название</span><input data-note="title" maxlength="160" value="${esc(d.title)}"></label>
     <label class="f"><span>Текст</span><textarea rows="4" data-note="text">${esc(d.text)}</textarea></label>
     <small id="draft-state" role="status"></small>
@@ -316,7 +318,7 @@ function filterBooks() {
 }
 function toolbar() {
   const mode = S.mode || 'home';
-  const pages = [['home','Главная'],['book','Книга'],['reader','Читалка'],['house','Высотка'],['shelf','Кабинет']];
+  const pages = [['home','Главная'],['house-home','Главная с анонсом «Высотки»'],['book','Книга'],['reader','Читалка'],['house','Высотка'],['shelf','Кабинет']];
   document.querySelector('.pv-bar').innerHTML = `<select id="view-page" aria-label="Страница предпросмотра">${pages.map(([k,n]) =>
     `<option value="${k}" ${k === mode ? 'selected' : ''}>${n}</option>`).join('')}</select>
     <div>${[['phone','Телефон'],['wide','Широко']].map(([k,n]) => `<button data-act="size" data-size="${k}" aria-pressed="${S.size === k}">${n}</button>`).join('')}</div>`;
@@ -901,12 +903,12 @@ function preview(goto) {
     if (!f || !pvReady) return;
     const book = S.pvBook && normalize(S.content).books.find((b) => b.id === S.pvBook);
     let content = book?.hidden ? { ...S.content, books: S.content.books.map((b) => b.id === book.id ? { ...b, hidden:false } : b) } : S.content;
-    if (S.mode === 'house') {
+    if (S.mode === 'house' || S.mode === 'house-home') {
       const d = S.draft || readDraft();
       const notes = d.text ? [{ id:'draft', title:d.title || 'Черновик', text:d.text }] : [];
       content = { ...content, houseOn:true, houseNotes:notes, houseText:cabTeaser };
     } else content = { ...content, houseOn:false };
-    f.contentWindow.postMessage({ kind: 'site', content, reader: S.mode === 'reader', house: S.mode === 'house', shelf: S.mode === 'shelf', imgs: S.imgs, goto: pvGoto, book: book ? book.url : '' }, location.origin);
+    f.contentWindow.postMessage({ kind: 'site', content, reader: S.mode === 'reader', house: S.mode === 'house', houseHome: S.mode === 'house-home', shelf: S.mode === 'shelf', imgs: S.imgs, goto: pvGoto, book: book ? book.url : '' }, location.origin);
     pvGoto = null;
   }, 120);
 }
