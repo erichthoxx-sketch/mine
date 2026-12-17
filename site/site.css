@@ -110,7 +110,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .hero h1 .ln{display:block}
 .hero h1 .it{white-space:nowrap}
 .lead{margin:0;max-width:30em;font-size:17px;line-height:1.6;color:var(--ink-2)}
-.hero.has-art .hero-in{grid-template-columns:minmax(0,540px) minmax(0,500px);justify-content:center;align-items:center;column-gap:0}
+.hero.has-art .hero-in{grid-template-columns:minmax(0,520px) minmax(0,446px);justify-content:center;align-items:center;column-gap:0}
 .hero.has-art .hero-mist{margin-left:-48px}
 .hero.has-art .hero-txt{margin-left:clamp(0px,3vw,48px)}  /* у медведя справа туман — сдвиг текста уравновешивает композицию по центру */  /* левый край картинки — туман: медведь чуть заходит под текст, без провала между ними */
 .hero-mist{position:relative;width:100%;aspect-ratio:1/1;margin:0;pointer-events:none;mix-blend-mode:var(--mist-blend);opacity:var(--mist-o)}
@@ -688,8 +688,10 @@ h1 .it,h2 .it,.hero .lbl,.house-card .lbl,.rd-h .lbl,.lnk,.cab-link,.nav a:hover
 .bk-final .btn,.bk-final .btn-line{border-color:#fff8;color:white}
 .bk-final .btn-dark{background:white;color:var(--day)}
 .bk-final .btn-dark:hover{color:white;background:transparent}
-.hero-txt{gap:20px}
-.hero h1{font-size:clamp(40px,4.7vw,65px);line-height:1.12;max-width:15ch}
+.hero-txt{gap:20px;min-width:0}
+/* Вместе помещаются «Любовь с риском», следующая строка — «для жизни».
+   При смене текста в редакторе сохраняем обычный перенос слов. */
+.hero h1{font-size:clamp(31px,4.7vw,48px);line-height:1.16;max-width:min(100%,8.6em);text-wrap:wrap}
 .hero.has-art .hero-mist{margin:0;max-width:446px;justify-self:end}
 .hero-mist img{object-fit:contain;object-position:center}
 .hero .lead{font:400 17px/1.6 var(--f-body);color:var(--ink-2);max-width:31em}
@@ -738,7 +740,7 @@ h1 .it,h2 .it,.hero .lbl,.house-card .lbl,.rd-h .lbl,.lnk,.cab-link,.nav a:hover
  .hero.has-art .hero-mist{width:min(46vw,185px);margin:0;mask-image:none;border-radius:0}
  .hero-mist img{display:block}
  .hero-txt{justify-items:center;text-align:center;gap:12px;max-width:100%;margin-inline:auto}
- .hero h1{font-size:clamp(31px,9vw,42px);max-width:14ch;line-height:1.18}
+ .hero h1{font-size:clamp(27px,9.5vw,42px);line-height:1.18}
  .hero .lead{font-size:14px;line-height:1.5;margin:0}
  .hero .lbl{font-size:9px;letter-spacing:.15em}
  .hero .acts{justify-content:center;gap:10px 20px}
