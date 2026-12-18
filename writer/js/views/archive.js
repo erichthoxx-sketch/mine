@@ -59,7 +59,7 @@ export function archiveCard(c) {
     return `<a class="item row between" href="#" data-act="arc.book" data-id="${esc(b.id)}"><span><b class="arc-name">${esc(b.name)}</b><span class="sub">${[b.path ? esc(b.path) : '', `${cs.length} ${plural(cs.length, ['копия', 'копии', 'копий'])}`, last?.chars != null ? `${grp(last.chars)} зн.` : b.kind === 'docx' ? 'Word' : ''].filter(Boolean).join(' · ')}</span></span><span class="small muted">${last ? fmtDate(last.date).slice(0, 5) : ''}</span></a>`;
   }).join('');
   // программа у владелицы старее, чем в приложении — попросить заменить текст
-  const upd = (ix.sv || 1) < SCRIPT_V ? `<div class="arc-st warn arc-upd"><span>Есть новая версия программы архива. Скопируйте её и замените текст на script.google.com (Ctrl+A, Ctrl+V, Ctrl+S), затем нажмите Run.</span><button class="small-btn" data-act="arc.copy">${ic('copy')} Скопировать программу</button></div>` : '';
+  const upd = (ix.sv || 1) < SCRIPT_V ? `<div class="arc-st warn arc-upd"><span>Чтобы архивировать и «Записки», обновите уже существующий проект «Архив Мастерской». Скопируйте новый код кнопкой ниже. В <a class="link" href="https://script.google.com/home" target="_blank" rel="noopener">Apps Script</a> откройте файл с <code>function nightly()</code>, щёлкните в коде и нажмите Ctrl+A → Ctrl+V → Ctrl+S. Сверху выберите <code>nightly</code> и нажмите «Выполнить». Новый проект и ключи не нужны.</span><button class="small-btn" data-act="arc.copy">${ic('copy')} Скопировать обновление</button></div>` : '';
   return `<div class="card arc">${head()}${line}${upd}${errs}
     <div class="list">${rows || '<p class="small muted">Копий пока нет — первая появится ночью.</p>'}</div>
     ${gh}

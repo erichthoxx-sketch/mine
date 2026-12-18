@@ -20,7 +20,7 @@ const errorText=e=>e?.code==='permission-denied'?'Нет доступа к за�
 const choose=(m,n=blank())=>{m.note={...n};m.stamp=due(n)?datetime(n.publishAt):'';m.dirty=false;m.conflict=false;m.preview=false;m.imagePick=null;m.range=null;};
 const driveBadge=m=>{
   const snap=m.drive?.[m.note.id];
-  if(!snap)return 'Резервная копия на Google Диске создаётся по кнопке.';
+  if(!snap||snap.empty)return 'Первую копию на Google Диске можно создать по кнопке.';
   if(snap.busy)return 'Сохраняю копию на Google Диск…';
   if(snap.error)return snap.error;
   return snap.updatedAt===m.note.updatedAt&&!m.dirty?'Копия на Google Диске сохранена.':'На Диске предыдущая версия.';
@@ -173,7 +173,7 @@ forms['notes.save']=async(d,f,e)=>{
   m.saving=true;draw(true);
   try{
     const item=await m.api.saveNote({id:n.id||crypto.randomUUID(),title:n.title,text:n.text,status,publishAt},{expectedUpdatedAt:n.updatedAt});
-    if(m===s){m.rows=[item,...m.rows.filter(x=>x.id!==item.id)];choose(m,item);m.err='';if(m.drive?.[item.id]?.updatedAt)void driveCopy(m,item,app().ctx().settings.wBooksFolder);toast(action==='schedule'?'Публикация запланирована':action==='cancel'?'Записка снова в черновиках':'Записка сохранена');}
+    if(m===s){m.rows=[item,...m.rows.filter(x=>x.id!==item.id)];choose(m,item);m.err='';if(app().ctx().settings.wBooksFolder)void driveCopy(m,item,app().ctx().settings.wBooksFolder);toast(action==='schedule'?'Публикация запланирована':action==='cancel'?'Записка снова в черновиках':'Записка сохранена');}
   }catch(err){m.err=errorText(err);toast(m.err);}
   finally{m.saving=false;if(m===s)draw(true);}
 };
@@ -185,13 +185,17 @@ async function driveCopy(m,n,rootId,withPrompt=false){
   ledger[n.id]={...prev,busy:true,error:''};draw();
   try{
     if(withPrompt)await drive.ensureToken();
-    else if(!drive.hasFreshToken())throw Error('Нажмите «Сохранить копию на Диск», чтобы обновить доступ Google.');
-    const f=await drive.saveHouseArchiveCopy({id:n.id,title:n.title,html:noteArchiveHTML(n),rootId});
+    else if(!drive.hasFreshToken()){
+      ledger[n.id]={...prev,busy:false,error:'Текст сохранён. Чтобы проверить и обновить копию, нажмите «Сохранить копию на Диск».'};
+      return;
+    }
+    const f=await drive.saveHouseArchiveCopy({id:n.id,title:n.title,html:noteArchiveHTML(n),rootId,noteRevision:n.updatedAt,updateOnly:!withPrompt});
+    if(f===null&&!withPrompt){ledger[n.id]={empty:true};return;}
     if(!f?.id)throw Error('Диск не подтвердил сохранение.');
     ledger[n.id]={updatedAt:n.updatedAt,url:'https://drive.google.com/open?id='+encodeURIComponent(f.id)};
     if(withPrompt)toast('Копия на Диске сохранена');
   }catch(e){
-    ledger[n.id]={...prev,busy:false,error:'Копия на Диске не обновилась. '+(e?.message||'Диск недоступен.')};
+    ledger[n.id]={...prev,busy:false,error:'Записка сохранена в Мастерской. Копия на Диске не обновлена. '+(e?.message||'Диск недоступен.')};
     if(withPrompt)toast(ledger[n.id].error);
   }finally{if(s===m)draw();}
 }

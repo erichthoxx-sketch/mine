@@ -114,12 +114,12 @@ const SHORTCUT = 'application/vnd.google-apps.shortcut';
 const isDoc = (m) => m === MIME.doc || m === MIME.docx;
 const q = (s) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
-async function listQuery(query) {
+async function listQuery(query, fields = FIELDS) {
   if (isLocalDev) return mock.query(query);
   const out = [];
   let page = '';
   do {
-    const u = `${DRIVE}?q=${encodeURIComponent(query)}&fields=nextPageToken,files(${FIELDS})&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${page ? '&pageToken=' + page : ''}`;
+    const u = `${DRIVE}?q=${encodeURIComponent(query)}&fields=nextPageToken,files(${fields})&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${page ? '&pageToken=' + page : ''}`;
     const j = await (await gfetch(u)).json();
     out.push(...j.files); page = j.nextPageToken || '';
   } while (page);
@@ -321,24 +321,31 @@ async function ownerOnly(id) {
 }
 
 // Private one-way backup; never matches on the editable title alone.
-export async function saveHouseArchiveCopy({id,title,html,rootId}) {
+export async function saveHouseArchiveCopy({id,title,html,rootId,noteRevision, updateOnly=false}) {
   if (!/^[\w-]+$/.test(id||'') || !/^[\w-]+$/.test(rootId||'')) throw Error('Укажите папку книг в настройках Мастерской.');
   await ownerOnly(rootId);
-  const dir = await ensureFolder(HOUSE_ARCHIVE_FOLDER,rootId);
+  const dirs = await listQuery(`mimeType='${MIME.folder}' and name='${q(HOUSE_ARCHIVE_FOLDER)}' and '${q(rootId)}' in parents and trashed=false`);
+  if (dirs.length>1) throw Error('На Диске несколько папок «Записки Высотки». Копию не меняю.');
+  if (updateOnly && !dirs.length) return null;
+  const dir = dirs[0] || await ensureFolder(HOUSE_ARCHIVE_FOLDER,rootId);
   if (!dir.id) throw Error('Не удалось открыть папку для записок.');
   await ownerOnly(dir.id);
   const mime = 'text/html';
   // Stable identifier also protects against duplicates after renaming or switching devices.
   const match = "'"+q(dir.id)+"' in parents and trashed=false and appProperties has { key='houseNoteId' and value='"+q(id)+"' }";
-  const existing = await listQuery(match);
+  const existing = await listQuery(match,FIELDS+',appProperties');
   if (existing.length > 1) throw Error('У этой записки две копии на Диске. Не перезаписываю ни одну.');
   const name = 'Записка '+id+' — '+String(title||'Без названия').replace(/[\\/\r\n]/g,' ').slice(0,80)+'.html';
-  const meta = {name,mimeType:mime,appProperties:{houseNoteId:id}};
+  if (updateOnly && !existing.length) return null;
+  const rev = typeof noteRevision==='string' && Number.isFinite(Date.parse(noteRevision)) ? new Date(noteRevision).toISOString() : '';
+  const meta = {name,mimeType:mime,appProperties:{houseNoteId:id,...(rev?{houseNoteRevision:rev}:{})}};
   const body = new Blob([html],{type:'text/html;charset=UTF-8'});
   if (!existing.length) return upload({...meta,parents:[dir.id]},body,'text/html;charset=UTF-8');
   const f=existing[0];
   if (f.mimeType!==mime || !f.parents?.includes(dir.id)) throw Error('Копия на Диске не совпадает с этой запиской.');
   await ownerOnly(f.id);
+  const oldRev=Date.parse(f.appProperties?.houseNoteRevision);
+  if (rev && Number.isFinite(oldRev) && oldRev>Date.parse(rev)) throw Error('На Диске уже более свежая копия. Не перезаписываю её.');
   if (isLocalDev) return f;
   const {blob,type}=multipart(meta,body,'text/html;charset=UTF-8');
   return (await gfetch('https://www.googleapis.com/upload/drive/v3/files/'+encodeURIComponent(f.id)+'?uploadType=multipart&fields='+encodeURIComponent(FIELDS)+'&supportsAllDrives=true',{
