@@ -4,8 +4,9 @@ import { ic } from '../../../js/icons.js';
 import { esc, acts, changes, toast, openSheet, fold, copyRich, ask } from '../../../js/ui.js';
 import { fmtDate, plural } from '../../../js/format.js';
 import { searchQueries, ENGINES, LEGIT, PIRATE_HINT, PIRATE_WORDS, nextStep, letterSite, letterHost, letterFormal, mailto, SEARCH_FORMS, CF_FORM, findId, hostOf, plainTitle, isLegit, WAIT_SITE, litnetFormUrl, authorIdOf, knownLitnetAuthorId, LANA_LITNET_PROFILE, hostContactRoute } from '../piracy.js';
-import { scan, scanState, findContacts } from '../piracyscan.js';
+import { scan, scanState, findContacts, recheckFromSearch } from '../piracyscan.js';
 import { mailSvc } from './mail.js';
+import { activeCue, makeCueConfig } from '../piracy-public-cue.js';
 import { publicEvidenceUrl, exactEvidenceKey, makeEvidence, claimAllowed, groupEvidence, evidencePriority, evidenceLabel, mergeObservation } from '../piracy-evidence.js';
 
 const app = () => window.__app;
@@ -130,6 +131,7 @@ export function piracyView(a) {
   return `<div class="card" style="margin-top:14px">
     <div class="row between"><h2 style="margin:0">Пиратские копии</h2><button class="small-btn" data-act="pr.scan"${scanState.busy ? ' disabled' : ''}>${scanState.busy ? 'Ищу…' : 'Проверить сейчас'}</button></div>
     <p class="small muted" style="margin:6px 0 12px" id="pr-state">${state}</p>
+    ${cuePanel(c,cfg)}
     <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><div class="k">Новые</div><div class="v">${groupEvidence(fresh).length}</div><div class="s">${ask0.length ? `из них проверить: ${ask0.length}` : 'нужно письмо'}</div></div>
       <div><div class="k">В работе</div><div class="v">${groupEvidence(work).length}</div><div class="s">ждём ответа</div></div>
       <div><div class="k">Удалено</div><div class="v">${groupEvidence(gone).length}</div><div class="s">за всё время</div></div></div>
@@ -387,3 +389,70 @@ acts['pr.mine']=(d)=>{
   return false;
 };
 
+
+function cuePanel(c,cfg){
+  const pilot=activeCue(cfg.publicCue);
+  const title=(c.wbooks||[]).find(x=>x.id===pilot?.bookId)?.title||'Книга';
+  const all=c.data.w_piracy||[];
+  const hits=pilot?all.filter(f=>f.bookId===pilot.bookId&&f.cueSignal?.revision===pilot.revision&&f.cueSignal.review==='needs-review').sort((x,y)=>(y.cueSignal.at||'').localeCompare(x.cueSignal.at||'')):[];
+  const previous=pilot?all.filter(f=>f.bookId===pilot.bookId&&f.cueAttemptAt).sort((x,y)=>y.cueAttemptAt.localeCompare(x.cueAttemptAt))[0]:null;
+  const last=previous?.cueAttemptAt?`Последняя попытка: ${esc(when(previous.cueAttemptAt))}. `:'';
+  const rows=hits.slice(0,6).map(f=>`<div class="item"><b>${esc(f.host||'Адрес')}</b><div class="small muted">В заголовке выдачи есть заданная фраза. Это не доказательство копии. ${esc(when(f.cueSignal.at))}${f.status==='gone'?' · ранее отмечено удаленным':f.status==='skip'?' · было скрыто':''}</div>
+    <div class="row small" style="gap:12px;flex-wrap:wrap"><button class="link" data-act="pr.evidence" data-id="${esc(f.id)}">Доказательства</button>
+    ${['gone','skip'].includes(f.status)?`<button class="link" data-act="pr.cueReturn" data-id="${esc(f.id)}">Вернуть на проверку</button>`:''}
+    <button class="link" data-act="pr.cueSeen" data-id="${esc(f.id)}">Посмотрела</button></div></div>`).join('');
+  return `<section style="margin:12px 0"><div class="row between" style="gap:8px;flex-wrap:wrap"><b>Пилот · сигнал по одной книге</b><button class="small-btn" data-act="pr.cueSetup">${pilot?'Настроить':'Включить'}</button></div>
+    ${pilot?`<p class="small muted">${esc(title)} · проверяю только заголовки поиска на уже найденных адресах, без загрузки файлов. ${last}${cfg.off?'Автопоиск сейчас выключен.':''}</p><p class="small row" style="gap:12px;flex-wrap:wrap"><button class="small-btn" data-act="pr.cueCheck">Проверить сигнал</button><button class="link" data-act="pr.cueOff">Выключить пилот</button></p>${rows?`<div class="list">${rows}</div>`:''}`:'<p class="small muted">Пока выключен. Можно задать публичную фразу и проверять, появилась ли она на уже найденной странице в выдаче. Подозрительные страницы не открываются, файлы не скачиваются.</p>'}
+  </section>`;
+}
+acts['pr.cueSetup']=()=>{
+  const a=app(), c=a.ctx(), cfg=c.settings.piracy||{}, pilot=activeCue(cfg.publicCue);
+  const books=(c.wbooks||[]).filter(b=>b.title&&b.status!=='idea'&&!b.archived);
+  if(!books.length){toast('Сначала добавьте книгу в Мастерскую.');return false;}
+  openSheet('Публичный сигнал · пилот',`<p>Пилот использует один из обычных запросов проверки, когда открыта Мастерская и включен автопоиск. Текст отправляется поисковику. Не указывайте рукопись, закрытый фрагмент или текст платной главы.</p>
+    <label for="pr-cue-book">Книга</label><select id="pr-cue-book" name="book" required>${books.map(b=>`<option value="${esc(b.id)}"${b.id===pilot?.bookId?' selected':''}>${esc(b.title)}</option>`).join('')}</select>
+    <label for="pr-cue-page">Официальная открытая страница, где видна фраза</label><input id="pr-cue-page" name="page" type="url" required placeholder="https://" value="${esc(pilot?.publicPage||'')}">
+    <label for="pr-cue-phrase">Название главы или короткая фраза из открытого отрывка (от трех слов)</label><input id="pr-cue-phrase" name="cue" maxlength="100" required value="${esc(pilot?.cue||'')}">
+    <label><input type="checkbox" name="consent" required> Я проверила, что фраза уже видна всем без входа и оплаты. Разрешаю использовать ее в поисковом запросе.</label>
+    <p class="small muted">Совпадение будет только сигналом для ручной проверки. Писем и жалоб пилот не отправляет.</p>`,async fd=>{
+    const bookId=String(fd.get('book')||'');
+    if(!a.ctx().wbooks.some(b=>b.id===bookId&&b.title&&b.status!=='idea'&&!b.archived)){toast('Эта книга больше недоступна.');return false;}
+    const next=makeCueConfig({bookId,publicPage:fd.get('page'),cue:fd.get('cue'),consent:fd.get('consent')==='on'});
+    if(!next){toast('Нужны публичный HTTPS-адрес, фраза от трех слов без кавычек и ваше подтверждение.');return false;}
+    await a.store.saveSettings({piracy:{...(a.ctx().settings.piracy||{}),publicCue:next}});
+    toast('Пилот включен. Проверит уже найденные адреса в обычном цикле.');a.rerender();
+  },{submitText:'Включить пилот'});
+  return false;
+};
+let cueCheckBusy=false;
+acts['pr.cueCheck']=async()=>{
+  if(cueCheckBusy||scanState.busy){toast('Поиск уже идет.');return false;}
+  const a=app();
+  if(!activeCue(a.ctx().settings.piracy?.publicCue))return false;
+  cueCheckBusy=true;
+  toast('Проверяю один адрес в поисковой выдаче…');
+  try{
+    const checked=await recheckFromSearch(a,{signalOnly:true});
+    toast(checked?'Проверка выдачи завершена.':'Нет адресов этой книги, которые пора перепроверить.');
+  }catch{toast('Не получилось проверить выдачу.');}
+  finally{cueCheckBusy=false;a.rerender();}
+  return false;
+};
+acts['pr.cueOff']=async()=>{
+  const a=app(), cfg=a.ctx().settings.piracy||{};
+  await a.store.saveSettings({piracy:{...cfg,publicCue:null}});
+  toast('Пилот выключен. Новых запросов с фразой не будет.');
+};
+acts['pr.cueSeen']=async(d)=>{
+  const f=get(d.id),pilot=activeCue(app().ctx().settings.piracy?.publicCue);
+  if(!pilot||f?.cueSignal?.revision!==pilot.revision)return false;
+  await patch(f,{cueSignal:{...f.cueSignal,review:'seen'}});
+};
+acts['pr.cueReturn']=async(d)=>{
+  const f=get(d.id),pilot=activeCue(app().ctx().settings.piracy?.publicCue);
+  if(!pilot||f?.cueSignal?.revision!==pilot.revision||!['gone','skip'].includes(f.status))return false;
+  if(!await ask('Вернуть адрес в очередь на проверку? Письмо не отправится.', 'Вернуть'))return false;
+  const current=get(d.id);
+  if(!current||current.cueSignal?.revision!==pilot.revision||!['gone','skip'].includes(current.status))return false;
+  await patch(current,{status:'new',sure:false,ownerEvidence:null,priorOwnerEvidence:current.ownerEvidence||current.priorOwnerEvidence||null,goneMaybe:false,cueSignal:{...current.cueSignal,review:'seen'},why:'Владелица вернула адрес на проверку после сигнала из выдачи.'});
+};

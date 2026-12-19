@@ -1,7 +1,8 @@
 // «Защита от пиратов»: работа с сетью. Всё бесплатно и без ключей: выдачу поисковиков и страницы читает общедоступная
 // «читалка» r.jina.ai (браузер сам чужой сайт открыть не может), почту хостинга дают открытые сведения RDAP и dns.google.
 // Раз в сутки при открытой Мастерской (autoPiracy) или по кнопке. Найденное — коллекция w_piracy, служебное — settings.piracy.
-import { searchQueries, ENGINES, parseResults, judge, findId, hostOf, rdapInfo, isCloudflare, isProxyNetwork, plainTitle } from './piracy.js';
+import { searchQueries, ENGINES, parseResults, judge, findId, hostOf, rdapInfo, isCloudflare, isProxyNetwork, isLegit, plainTitle } from './piracy.js';
+import { activeCue, cueQuery, cueMatch } from './piracy-public-cue.js';
 import { exactEvidenceKey, publicEvidenceUrl, makeEvidence, mergeObservation } from './piracy-evidence.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -29,14 +30,14 @@ async function read(url, { timeout = 30000 } = {}) {
   } finally { clearTimeout(t); }
 }
 // один запрос → результаты. Startpage (выдача Google) и DuckDuckGo находят разное — берём оба; Brave — если оба молчат
-async function search(q) {
+async function search(q,{allowSparse=false}={}) {
   const res = [], names = [];
   let last;
   for (const [name, mk] of ENGINES) {
     if (name === 'Brave' && names.length) break;
     try {
       const r = parseResults(await read(mk(q)));
-      if (r.length >= 3) { res.push(...r); names.push(name); }
+      if (r.length >= 3 || (allowSparse && r.length > 0)) { res.push(...r); names.push(name); }
     } catch (e) { last = e; if (e.limit) throw e; }
     await sleep(GAP);
   }
@@ -91,7 +92,7 @@ export async function scan(app, { onStep } = {}) {
       if(seen.has(`${f.bookId}|${exactEvidenceKey(f.url)}`))continue;
       if(Date.now()-Date.parse(f.checkAttemptAt||0)<3*864e5)continue;
       const latest=(app.ctx().data.w_piracy||[]).find(x=>x.id===f.id)||f;
-      await app.store.patch('w_piracy',latest.id,{checkAttemptAt,checkState:'not-observed'});
+      await app.store.patch('w_piracy',latest.id,{checkAttemptAt:attemptAt,checkState:'not-observed'});
     }
   } catch (e) { scanState.err = e.limit || /failed to fetch|load failed|networkerror|страница не открылась \((401|403)\)/i.test(e.message) ? 'Поиск попросил паузу — продолжу при следующей проверке' : (e.name === 'AbortError' ? 'Поиск не ответил' : e.message); } // 401/403 и обрыв без ответа — читалка устала от запросов (16.11.2026 после 5 запросов на книгу), это не ошибка владелицы
   scanState.busy = false; say('');
@@ -138,14 +139,42 @@ export async function findContacts(f) {
   return out;
 }
 
-// Even with the cloud search enabled, recheck a few old URLs using only a site-scoped query.
-export async function recheckFromSearch(app,{lookup=search,now=()=>Date.now()}={}){
-  const c=app.ctx(), rows=(c.data.w_piracy||[]).filter(f=>['skip','sent','host','search'].includes(f.status)&&publicEvidenceUrl(f.url));
-  const eligible=rows.filter(f=>now()-(Date.parse(f.checkAttemptAt||f.skipCheckAt||f.checkedAt)||0)>=3*864e5)
-    .sort((a,b)=>(Date.parse(a.checkAttemptAt||a.skipCheckAt||a.checkedAt)||0)-(Date.parse(b.checkAttemptAt||b.skipCheckAt||b.checkedAt)||0)).slice(0,2);
-  for(const f of eligible){
+// A public cue uses one of the same two recheck slots, never an extra search or a visit to a candidate.
+export async function recheckFromSearch(app,{lookup=search,now=()=>Date.now(),signalOnly=false}={}){
+  const c=app.ctx(), all=(c.data.w_piracy||[]).filter(f=>publicEvidenceUrl(f.url));
+  const pilot=activeCue(c.settings?.piracy?.publicCue);
+  const oldEnough=(stamp)=>now()-(Date.parse(stamp)||0)>=3*864e5;
+  const age=(stamp)=>Date.parse(stamp)||0;
+  const checkDate=f=>f.checkAttemptAt||f.skipCheckAt||f.checkedAt;
+  const cueRow=pilot&&all.filter(f=>f.bookId===pilot.bookId&&!isLegit(hostOf(f.url))&&['new','skip','gone','sent','host','search'].includes(f.status||'new')&&oldEnough(f.cueAttemptAt))
+    .sort((a,b)=>age(a.cueAttemptAt)-age(b.cueAttemptAt)||(b.foundAt||'').localeCompare(a.foundAt||''))[0];
+  const ordinary=signalOnly?[]:all.filter(f=>f.id!==cueRow?.id&&['skip','sent','host','search'].includes(f.status)&&oldEnough(checkDate(f)))
+    .sort((a,b)=>age(checkDate(a))-age(checkDate(b))).slice(0,cueRow?1:2);
+  if(cueRow)ordinary.unshift(cueRow);
+  for(const f of ordinary){
     const safe=publicEvidenceUrl(f.url), hostname=hostOf(safe);
     const at=new Date(now()).toISOString();
+    if(f.id===cueRow?.id){
+      const live=activeCue(app.ctx().settings?.piracy?.publicCue);
+      if(!live||live.revision!==pilot.revision)continue;
+      await app.store.patch('w_piracy',f.id,{cueAttemptAt:at,cueCheckState:'not-observed'});
+      try{
+        const answer=await lookup(cueQuery(safe,pilot),{allowSparse:true});
+        const match=(answer.res||[]).find(r=>cueMatch(r,safe,pilot));
+        const latest=(app.ctx().data.w_piracy||[]).find(x=>x.id===f.id);
+        const live=activeCue(app.ctx().settings?.piracy?.publicCue);
+        if(!match||!latest||!live||live.revision!==pilot.revision||exactEvidenceKey(latest.url)!==exactEvidenceKey(safe))continue;
+        const prior=latest.cueSignal?.revision===pilot.revision?latest.cueSignal:null;
+        await app.store.patch('w_piracy',f.id,{cueCheckState:'title-match',cueSignal:{
+          revision:pilot.revision,at,firstSeenAt:prior?.firstSeenAt||at,url:exactEvidenceKey(safe),publicPage:pilot.publicPage,source:String(answer.name||'Поиск').slice(0,100),
+          review:prior?.review||'needs-review',
+        }});
+      }catch(error){
+        await app.store.patch('w_piracy',f.id,{cueCheckState:'uncheckable'});
+        if(error?.limit)break;
+      }
+      continue;
+    }
     await app.store.patch('w_piracy',f.id,{checkAttemptAt:at,checkState:'not-observed'});
     try{
       const answer=await lookup('site:'+hostname+' "'+plainTitle(f.title).replace(/["\r\n]/g,' ').slice(0,140)+'"');
@@ -162,7 +191,7 @@ export async function recheckFromSearch(app,{lookup=search,now=()=>Date.now()}={
       if(error?.limit)break;
     }
   }
-  return eligible.length;
+  return ordinary.length;
 }
 // Раз в сутки сама (не на localhost и только когда книги пришли с сервера)
 let armed = false;
@@ -179,4 +208,5 @@ export function autoPiracy(app, after) {
   setTimeout(() => { if (Date.now() - (Date.parse(app.ctx().settings.piracy?.at || 0) || 0) < 22 * 3600e3) return; scan(app).then(() => after?.(app)).catch((e) => console.warn('Поиск пиратских копий:', e)); }, 30000);
 }
 export { hostOf };
+
 
