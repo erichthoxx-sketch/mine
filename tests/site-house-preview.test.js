@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_CONTENT, normalize, houseCard, houseHomeCard, renderSite } from '../site/content.js';
+import { DEFAULT_CONTENT, normalize } from '../site/content.js';
 import { publicContent } from '../site/public.js';
 import { renderHousePreview, houseSlots } from '../site/house-preview.js';
 
@@ -33,19 +33,4 @@ test('two first windows are in different halves and columns; no duplicate slots'
     assert.notEqual(slots[0]%3,slots[1]%3);
   }
   assert.notDeepEqual(houseSlots(()=>0),houseSlots(()=>.99));
-});
-
-test('the travelling cat is one clickable entrance in the launch preview; normal rendering stays gated', () => {
-  const c = sample();
-  const hidden = publicContent(c);
-  assert.doesNotMatch(renderSite(hidden).main, /hp-home-entry|house-entry-cat/);
-  const preview = houseHomeCard(hidden, { preview:true });
-  assert.match(preview, /<button class="lnk hp-home-entry" type="button" data-hp-open><img[^>]*house-entry-cat\.jpg[^>]*alt=""[^>]*><span>/);
-  assert.match(preview, /В Высотку/);
-  const publicView = renderSite(publicContent(c, {visible:true})).main;
-  assert.equal((publicView.match(/house-entry-cat\.jpg/g) || []).length, 1);
-  assert.match(publicView, /<a class="lnk hp-home-entry" href="\.\/\?vysotka"><img/);
-  assert.doesNotMatch(publicView, /data-hp-open/);
-  assert.doesNotMatch(renderHousePreview(c,{}), /house-entry-cat/);
-  assert.doesNotMatch(houseCard(c), /house-entry-cat/);
 });

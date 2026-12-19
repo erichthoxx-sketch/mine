@@ -986,7 +986,7 @@ export function renderSite(raw, imgs = {}) {
   if (c.houseOn && parts.length) {
     const feature = parts.findIndex(([k]) => k.type === 'book');
     const at = feature < 0 ? 0 : feature;
-    parts[at][1] += houseHomeCard(c);
+    parts[at][1] += houseCard(c);
   }
   return { title: name, ...chrome(c, parts.map(([k]) => k)), main: parts.map(([, html]) => html).join('\n'), colors: colors(c), shown: parts.map(([k]) => k.id) };
 }
@@ -1109,19 +1109,6 @@ export function houseCard(c) {
   return `<section class="house-card"><div class="wrap"><div class="lbl">Из жизни Высотки</div>
     <h2>Записки <span class="it">консьержки</span></h2>
     <p>${fmt(c.houseText)}</p><a class="lnk" href="./?vysotka">${count ? 'Читать записки' : 'О новом цикле'} →</a></div></section>`;
-}
-
-export function houseHomeCard(c, { preview = false } = {}) {
-  if (!preview && !c.houseOn) return '';
-  const cat = '<img src="./house-entry-cat.jpg" width="270" height="365" alt="" decoding="async">';
-  const entry = cat + '<span>В Высотку <span aria-hidden="true">→</span></span>';
-  const action = preview
-    ? '<button class="lnk hp-home-entry" type="button" data-hp-open>' + entry + '</button>'
-    : '<a class="lnk hp-home-entry" href="./?vysotka">' + entry + '</a>';
-  return `<section class="house-card hp-home-promo"><div class="wrap">
-    <div class="lbl">${preview ? 'Цикл мини-романов · предпросмотр' : 'Из жизни Высотки'}</div>
-    ${preview ? '<h2>Высотка</h2>' : '<h2>Записки <span class="it">консьержки</span></h2>'}
-    <p>${fmt(c.houseText)}</p>${action}</div></section>`;
 }
 
 export function renderHouse(c, imgs, note = '') {

@@ -923,9 +923,3 @@ button.hp-card{cursor:pointer}
   .bk-album-grid,.bk-album-grid:has(> :last-child:nth-child(2)){display:grid;grid-auto-flow:column;grid-auto-columns:min(75vw,325px);grid-template-columns:none;max-width:none;gap:12px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;padding:5px 3px 13px;margin:0 -3px;scroll-padding-inline:3px}
   .bk-album-card{scroll-snap-align:start}
 }
-
-/* Иллюстрация только у входа с главной; кот в Коморке не меняется. */
-.hp-home-entry{display:inline-flex;align-items:center;gap:clamp(10px,2vw,18px);min-height:44px;max-width:100%;padding:4px 2px;border:0;background:none;font:inherit;text-align:left;vertical-align:middle;cursor:pointer}
-.hp-home-entry img{display:block;width:clamp(43px,5.5vw,67px);height:auto;flex:none;filter:brightness(1.08);mix-blend-mode:multiply}
-.hp-home-entry:hover>span,.hp-home-entry:focus-visible>span{text-decoration:underline;text-underline-offset:.22em}
-.hp-home-entry:focus-visible{outline:2px solid var(--accent);outline-offset:4px}

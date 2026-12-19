@@ -1,8 +1,7 @@
 import { trialStore } from './trial.js';
 const params = new URLSearchParams(location.search);
 const trial = params.has('demo');
-const launchPreview = params.get('view') === 'house-home';
-const initialView = launchPreview || params.get('view') === 'house' ? 'house' : 'home';
+const initialView = params.get('view') === 'house' ? 'house' : 'home';
 // Админка сайта: блоки (порядок, скрыть, удалить, добавить), книги, цвета, общее.
 // Всё сохраняется само через секунду после правки; справа — живой сайт.
 import { moscowDate, promoBooks, tone, TONES, PLATFORMS, bookLinks, fragBlocks, BLOCKS, BOOK_GROUPS, PALETTES, STATUS, DEFAULT_CONTENT, normalize, newBlock, newBook, newId, colors, esc, seriesList, slugify, raffleFriday, drawRaffle, BOOK_SECTIONS, bookOrder, writingBook, withUtm } from '../content.js';
@@ -12,7 +11,7 @@ import { PROPOSALS } from '../proposals.js';
 import { renderNoteBody, NOTE_RICH_PREFIX } from '../house-note-content.js';
 
 const app = document.getElementById('app');
-const S = { store: null, user: null, phase: 'boot', content: null, imgs: {}, tab: initialView, mode: launchPreview ? 'house-home' : initialView, size: 'phone', open: null, adding: false, pasting: false, pv: initialView === 'house', save: 'ok', pvBook: '', subs: null, subsErr: '', raf: null, drawn: null };
+const S = { store: null, user: null, phase: 'boot', content: null, imgs: {}, tab: initialView, mode: initialView, size: 'phone', open: null, adding: false, pasting: false, pv: initialView === 'house', save: 'ok', pvBook: '', subs: null, subsErr: '', raf: null, drawn: null };
 
 const ICON = {
   up: '<path d="M6 15l6-6 6 6"/>',
