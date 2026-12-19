@@ -15,7 +15,8 @@ test('book album is immediately after visible excerpt, and only on requested boo
     const h=renderBook(data,{},slug).main;
     assert.match(h,/<h2 class="bk-h">Отрывок<\/h2>[\s\S]*?<\/section>\n<section class="bk-sec bk-album"/);
     const section=h.split('data-book-album="'+id+'"')[1].split('</section>')[0];
-    assert.equal((section.match(/data-album-open/g)||[]).length,count);
+    assert.equal((section.match(/<figure class="bk-album-photo">/g)||[]).length,count);
+    assert.doesNotMatch(section,/<(?:a|button|dialog)\b|data-album-open|\bdownload\b/i);
     assert.ok(section.includes(required));
     assert.match(section,new RegExp('book-album-'+prefix+'-1\\.jpg'));
     assert.doesNotMatch(section,/[Ёё]/);
