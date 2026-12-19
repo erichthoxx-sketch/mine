@@ -612,6 +612,11 @@ const swapObj = (o) => (o && typeof o === 'object' ? Object.fromEntries(Object.e
 function personal(c) {
   return { ...swapObj(c), ...(Array.isArray(c.blocks) ? { blocks: c.blocks.map(swapObj) } : {}), ...(Array.isArray(c.books) ? { books: c.books.map(swapObj) } : {}) };
 }
+const isTropa = (b) => b.id === 'b3' && (b.url || b.slug) === 'zverinaya-tropa-dlya-dvoih';
+// У совместного романа два псевдонима. Имя в шапке сайта остается общим.
+export function bookAuthors(b, name) {
+  return isTropa(b) && !/разиайке/i.test(name) ? [name, 'РАЗИАЙКЕ'] : [name];
+}
 export function normalize(c) {
   const d = DEFAULT_CONTENT;
   if (!c || typeof c !== 'object') return structuredClone(d);
@@ -645,7 +650,7 @@ export function normalize(c) {
     taken.add(s);
     b.url = s;
     // Seed this book's missing link for saved catalogues; the normal editor can replace or remove it.
-    if (b.id === 'b3' && s === 'zverinaya-tropa-dlya-dvoih' && !b.litnet && !b.litnetCleared)
+    if (isTropa(b) && !b.litnet && !b.litnetCleared)
       b.litnet = 'https://litnet.com/ru/book/zverinaya-tropa-dlya-dvoih-b627091';
   }
   return out;
@@ -716,7 +721,7 @@ export function cover(b, imgs, name) {
   const [t1, t2] = String(b.title || 'Без названия').split(/\*([^*]+)\*/);
   const v = (String(b.id).split('').reduce((a, ch) => a + ch.charCodeAt(0), 0) % 4) + 1;
   return `<div class="cover c${v}" role="img" aria-label="${esc(plain(b.title))}">`
-    + `<span class="cv-a">${esc(name)}</span>`
+    + `<span class="cv-a">${esc(bookAuthors(b, name).join(' + '))}</span>`
     + `<span class="cv-t">${esc(t1.trim())}${t2 ? `<i>${esc(t2)}</i>` : ''}</span>`
     + '<span class="cv-s">роман</span></div>';
 }
@@ -1005,6 +1010,8 @@ export function renderBook(raw, imgs = {}, key = '') {
   const b = findBook(c, key);
   if (!b) return null;
   const name = c.name || 'Автор';
+  const authors = bookAuthors(b, name), byline = authors.join(' + ');
+  const status = statusLine(b).map(s => `<i>·</i>${s}`).join('');
   const shown = new Set(renderSite(c, imgs).shown);
   const blocks = c.blocks.filter((x) => shown.has(x.id));
   const links = bookLinks(b);
@@ -1044,7 +1051,7 @@ export function renderBook(raw, imgs = {}, key = '') {
           ${ser ? `<div class="lbl">Цикл «${esc(ser)}»${no ? ` · книга ${no}` : ''}</div>` : ''}
           <h1 class="bk-t">${fmt(b.title, false)}</h1>
           ${genreSub(b)}
-          <div class="bk-author">${esc(name)}<i>·</i>${statusLine(b).join('<i>·</i>')}</div>
+          <div class="bk-author">${esc(byline)}${authors.length > 1 && status ? `<span class="bk-joint-status">${status}</span>` : status}</div>
           ${b.tagline ? `<p class="bk-hook">${fmt(b.tagline)}</p>` : ''}
           ${shops(true)}
           ${frag.length ? `<a class="lnk bk-frag" href="./?chitat=${esc(b.url)}">Читать фрагмент здесь <span class="arrow">→</span></a>` : ''}
@@ -1079,7 +1086,7 @@ export function renderBook(raw, imgs = {}, key = '') {
   const sticky = links[0] ? `<div class="bk-sticky"><span>${fmt(b.title, false)}</span><a class="btn btn-dark" href="${esc(links[0][1])}"${ext(links[0][1])}>${esc(cta)}</a></div>` : '';
 
   return {
-    title: `${plain(b.title)} — ${name}`,
+    title: `${plain(b.title)} — ${byline}`,
     description: plain(b.tagline || b.short || ''),
     ...chrome(c, blocks),
     main: `<article class="bk">${S.join('\n')}</article>${sticky}`,
@@ -1149,17 +1156,18 @@ export function renderReader(raw, imgs = {}, key = '') {
   const b = findBook(c, key);
   const blocks = b ? fragBlocks(b.frag) : [];
   if (!blocks.length) return null;
+  const authors = bookAuthors(b, c.name || 'Автор');
   const shown = new Set(renderSite(c, imgs).shown);
   const links = bookLinks(b);
   const body = blocks.map((x) => (x.br ? '<p class="rd-br" aria-hidden="true">* * *</p>' : x.h ? `<h2>${esc(x.h)}</h2>` : `<p>${rdType(fmt(x.p, false))}</p>`)).join('');
   return {
-    title: `${plain(b.title)} — фрагмент · ${c.name || 'Автор'}`,
+    title: `${plain(b.title)} — фрагмент · ${authors.join(' + ')}`,
     ...chrome(c, c.blocks.filter((x) => shown.has(x.id))),
     main: `<section class="rd"><div class="wrap rd-in">
       <div class="rd-top"><a class="rd-back" aria-label="К книге" href="${bookHref(b)}">←</a>
         <span>${esc(plain(b.title))}</span><button data-rd="mark" aria-label="Закладка" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5z"/></svg></button></div>
       <header class="rd-h"><div class="lbl">Ознакомительный фрагмент${b.age ? ' · ' + esc(b.age) : ''}</div>
-        ${blocks[0].h ? '' : `<h1>${fmt(b.title, false)}</h1>`}</header>
+        ${blocks[0].h ? '' : `<h1>${fmt(b.title, false)}</h1>`}${authors.length > 1 ? `<div class="lbl">${esc(authors.join(' + '))}</div>` : ''}</header>
       <nav class="rd-dock" aria-label="Чтение"><button data-rd="contents">☰　Главы</button><output aria-label="Прочитано">0%</output>
         <button data-rd="night" aria-label="Ночной режим">◐</button><button data-rd="type" aria-label="Оформление текста">Аа</button></nav>
       <dialog class="rd-panel" aria-labelledby="rd-title"><div><h2 id="rd-title"></h2><button aria-label="Закрыть" data-rd="close">×</button></div><section></section></dialog>

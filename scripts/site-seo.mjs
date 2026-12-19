@@ -7,7 +7,7 @@
 // Браузер потом рисует страницу как обычно (site.js), внешне ничего не меняется. Ссылки ./?kniga= продолжают работать.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { publicContent } from '../site/public.js';
-import { renderSite, renderBook, renderPrivacy, findBook, esc, genreOf, bookLinks, safeUrl } from '../site/content.js';
+import { renderSite, renderBook, renderPrivacy, findBook, esc, genreOf, bookLinks, bookAuthors, safeUrl } from '../site/content.js';
 
 const OUT = process.argv[2] || 'out';
 const ORIGIN = 'https://lanafreitag.ru';
@@ -64,11 +64,13 @@ export function buildSeo(raw, shell, { origin = ORIGIN, today = new Date().toISO
     const r = renderBook(c, {}, b.url || b.id);
     if (!r) continue;
     const g = genreOf(b), litnet = bookLinks(b).map((x) => safeUrl(x.url)).filter(Boolean);
-    const desc = cut(b.tagline ? `${b.tagline} ${plain(b.ann)}` : plain(b.ann) || `${T(b)} — ${g.join(', ').toLowerCase() || 'любовный роман'}. Автор — ${name}.`);
+    const authors = bookAuthors(b, name), byline = authors.join(' + ');
+    const author = authors.length === 1 ? person : [person, ...authors.slice(1).map(n => ({ '@type': 'Person', name: n }))];
+    const desc = cut(b.tagline ? `${b.tagline} ${plain(b.ann)}` : plain(b.ann) || `${T(b)} — ${g.join(', ').toLowerCase() || 'любовный роман'}. ${authors.length > 1 ? 'Авторы' : 'Автор'} — ${byline}.`);
     const path = bookPath(b);
     files[path.slice(1) + 'index.html'] = pageHtml(bookShell, {
-      title: `${T(b)} — ${name}${g[0] ? `, ${g[0].toLowerCase()}` : ''}, читать онлайн`, description: desc, canonical: origin + path, isBook: true, r,
-      jsonld: { '@context': 'https://schema.org', '@type': 'Book', name: T(b), url: origin + path, inLanguage: 'ru', author: person,
+      title: `${T(b)} — ${byline}${g[0] ? `, ${g[0].toLowerCase()}` : ''}, читать онлайн`, description: desc, canonical: origin + path, isBook: true, r,
+      jsonld: { '@context': 'https://schema.org', '@type': 'Book', name: T(b), url: origin + path, inLanguage: 'ru', author,
         ...(g.length ? { genre: g } : {}), ...(plain(b.ann) ? { description: cut(b.ann, 500) } : {}), ...(litnet.length ? { sameAs: litnet } : {}),
         ...(b.series ? { isPartOf: { '@type': 'BookSeries', name: b.series } } : {}), ...(b.age ? { typicalAgeRange: String(b.age).replace(/\D/g, '') + '-' } : {}) },
     });

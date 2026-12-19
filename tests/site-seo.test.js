@@ -2,7 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildSeo, seoLinks } from '../scripts/site-seo.mjs';
-import { DEFAULT_CONTENT } from '../site/content.js';
+import { DEFAULT_CONTENT, renderBook, renderReader } from '../site/content.js';
+
+test('две подписи у «Звериной тропы» в карточке, фрагменте и поиске, остальные романы с одной подписью', () => {
+  const raw = structuredClone(DEFAULT_CONTENT);
+  const slug = 'zverinaya-tropa-dlya-dvoih', byline = 'Лана Фрейтаг + РАЗИАЙКЕ';
+  const book = raw.books.find(b => b.slug === slug);
+  Object.assign(book, { frag: 'Глава 1\n\nПроверка фрагмента.', litnet: '' });
+  const files = buildSeo(raw, readFileSync(new URL('../site/index.html', import.meta.url), 'utf8'));
+  for (const b of raw.books) {
+    const page = files[`kniga/${b.slug}/index.html`];
+    const schema = JSON.parse(page.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)[1]);
+    const both = b === book;
+    assert.deepEqual([schema.author].flat().map(a => a.name), both ? [raw.name, 'РАЗИАЙКЕ'] : [raw.name]);
+    assert.ok(page.includes(`class="bk-author">${both ? byline : raw.name}<`));
+    assert.equal(page.match(/<title>[^<]+/)[0].includes(byline), both);
+  }
+  const reader = renderReader(raw, {}, slug), card = renderBook(raw, {}, slug);
+  for (const x of [reader, card]) {
+    assert.ok(x.title.includes(byline));
+    assert.ok(x.main.includes(byline));
+    assert.match(x.main, /litnet.com\/ru\/reader\/zverinaya-tropa-dlya-dvoih-b627091/);
+  }
+  assert.equal(raw.name, 'Лана Фрейтаг');
+  assert.match(files['index.html'], /<title>Лана Фрейтаг — любовные романы/);
+  book.slug = 'drugaya-kniga';
+  assert.doesNotMatch(renderBook(raw, {}, book.id).title, /РАЗИАЙКЕ/);
+});
 
 test('страницы для поисковиков: главная и книги с текстом, заголовком, описанием, разметкой; sitemap и robots', () => {
   const shell = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
