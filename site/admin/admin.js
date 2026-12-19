@@ -721,6 +721,7 @@ app.addEventListener('input', (e) => {
     if (o[key] == null) o[key] = !!o[el.dataset.k];
   }
   o[el.dataset.k] = num ? (el.value.trim() === '' ? '' : Number(el.value.replace(/\D/g, '')) || 0) : el.value;
+  if(el.dataset.s==='book' && o.id==='b3' && el.dataset.k==='litnet') o.litnetCleared=!el.value.trim();
   if (el.type === 'color') { S.content.palette = 'custom'; const other = el.dataset.k === 'a1' ? 'a2' : 'a1'; S.content[other] ||= colors({ ...S.content, palette: 'summer' })[other]; applyColors(); }
   if (el.tagName === 'TEXTAREA') grow(el);
   const lab = document.querySelector(`[data-lab="${el.dataset.id}"]`);

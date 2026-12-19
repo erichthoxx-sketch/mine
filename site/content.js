@@ -417,7 +417,7 @@ export const DEFAULT_CONTENT = {
    "excerpt": "— А если звоночков совсем бы не было? — сказала я. — За тринадцать лет ни одного зонта.\nНадя выпрямилась. Она смотрела на меня уже совсем иначе, всю свадебную веселость будто смыли с ее лица.\n— Софа, подожди, давай сейчас серьезно. Что он сделал?\nВо дворе Артем поднялся с бокалом, и мужчины застучали по столу, требуя тишины. Он стоял в свете лампочек, в белой рубашке с закатанными рукавами, красивый, теплый, живой, мой.\nЯ смотрела на Артема и только через несколько секунд поняла, что Надя что-то говорит. Ее голос будто пробился ко мне сквозь шум двора:\n— Софа! Софа, не молчи. Тебе с ним страшно?",
    "heroes": "Софа — ведёт бухгалтерию четырёх компаний и знает мужа наизусть. Так ей кажется.\nАртём — за полчаса становится своим в любой компании. С ним ей никогда не было страшно.",
    "reviews": "",
-   "litnet": "",
+   "litnet": "https://litnet.com/ru/book/zverinaya-tropa-dlya-dvoih-b627091",
    "litres": "",
    "litmarket": "",
    "litgorod": "",
@@ -643,6 +643,9 @@ export function normalize(c) {
     if (taken.has(s)) s += '-' + b.id.slice(-4);
     taken.add(s);
     b.url = s;
+    // Seed this book's missing link for saved catalogues; the normal editor can replace or remove it.
+    if (b.id === 'b3' && s === 'zverinaya-tropa-dlya-dvoih' && !b.litnet && !b.litnetCleared)
+      b.litnet = 'https://litnet.com/ru/book/zverinaya-tropa-dlya-dvoih-b627091';
   }
   return out;
 }
@@ -719,12 +722,23 @@ export function cover(b, imgs, name) {
 
 // Где читать: четыре площадки + любые другие сайты; первая — главная кнопка
 const ON = { Литнет: 'Литнете', Литрес: 'Литресе', Литмаркет: 'Литмаркете', Литгород: 'Литгороде' };
+export function litnetReaderLink(raw) {
+  try {
+    const url = new URL(raw);
+    if (['litnet.com','www.litnet.com'].includes(url.hostname) &&
+        /^\/[a-z]{2}\/book\/[a-z0-9-]+-b\d+\/?$/i.test(url.pathname)) {
+      url.pathname = url.pathname.replace(/\/book\//i, '/reader/');
+      return url.href;
+    }
+  } catch { /* leave other URLs unchanged */ }
+  return raw;
+}
 export function bookLinks(b) {
   const list = PLATFORMS.filter(([k]) => b[`show_${k}`] !== false).map(([k, n]) => [n, safeUrl(b[k])]);
   for (const l of lines(b.links)) { const [n, u] = pair(l); list.push([n, safeUrl(u)]); }
   return list.filter(([n, u]) => n && u && !PLATFORMS.some(([k, label]) =>
     b[`show_${k}`] === false && (n.toLowerCase() === label.toLowerCase() || new RegExp(`^https?://(?:[^/]+\\.)?${k}\\.`, 'i').test(u))
-  )).map(([n, u]) => [n, withUtm(u, b.url)]);
+  )).map(([n, u]) => [n, withUtm(litnetReaderLink(u), b.url)]);
 }
 // Метка «пришли с сайта»: в Метрике автора на Литнете видно, сколько читателей привёл сайт и какая книга
 // Общая метка — админка → «Ещё» → «Метка для ссылок на площадки» (content.utm, меняет владелица раз в месяц).

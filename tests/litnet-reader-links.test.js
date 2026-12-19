@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {bookLinks, DEFAULT_CONTENT, litnetReaderLink, normalize, renderBook, renderReader} from '../site/content.js';
+const source='https://litnet.com/ru/book/zverinaya-tropa-dlya-dvoih-b627091';
+const reader=source.replace('/book/','/reader/');
+test('standard links go to the Litnet reader, preserving attribution and other platforms',()=>{
+  assert.equal(litnetReaderLink(source+'?utm_source=mine#reading'),reader+'?utm_source=mine#reading');
+  assert.equal(litnetReaderLink(reader+'?c=8518357'),reader+'?c=8518357');
+  assert.equal(litnetReaderLink('https://litnet.com/ru/lana-freitag-u11343252'),'https://litnet.com/ru/lana-freitag-u11343252');
+  assert.equal(litnetReaderLink('https://example.org/ru/book/foo-b1'),'https://example.org/ru/book/foo-b1');
+});
+test('existing catalogue gets the normal Trope button and local sample is unchanged',()=>{
+  const legacy={id:'b3',title:'Звериная тропа *для двоих*',slug:'zverinaya-tropa-dlya-dvoih',frag:'Проверочный текст.',litnet:'',age:'18+'};
+  const override={id:'x',title:'Другая книга',slug:'other',litnet:'https://litnet.com/ru/book/other-b123'};
+  const c=normalize({...DEFAULT_CONTENT,utm:'utm_source=site&utm_litref=local-fixture',books:[legacy,override]});
+  assert.equal(c.books[0].litnet,source);
+  const links=bookLinks(c.books[0]);
+  assert.equal(links[0][0],'Литнет');
+  const u=new URL(links[0][1]);
+  assert.equal(u.pathname,new URL(reader).pathname);
+  assert.equal(u.searchParams.get('utm_litref'),'local-fixture');
+  assert.equal(u.searchParams.get('utm_campaign'),'zverinaya-tropa-dlya-dvoih');
+  assert.match(renderBook(c,{},legacy.slug).main,/Читать на Литнете/);
+  const live=renderReader(c,{},legacy.slug);
+  assert.match(live.main,/<div class="rd-end">[\s\S]+\/ru\/reader\/zverinaya-tropa-dlya-dvoih-b627091/);
+  const off=normalize({...c,books:[{...legacy,litnetCleared:true},override]});
+  assert.deepEqual(bookLinks(off.books[0]),[]);
+  const before=renderReader(off,{},legacy.slug);
+  const excerpt=s=>/<article class="rd-txt">[\s\S]*?<\/article>/.exec(s.main)?.[0];
+  assert.ok(excerpt(live));assert.equal(excerpt(live),excerpt(before));
+  assert.deepEqual(bookLinks({...c.books[0],show_litnet:false}),[]);
+});
