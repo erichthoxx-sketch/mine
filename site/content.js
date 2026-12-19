@@ -1,4 +1,5 @@
 import { renderNoteBody } from './house-note-content.js';
+import { renderBookAlbum } from './book-album.js';
 // Сайт автора: что на нём бывает (блоки, книги, цвета) и сборка страницы из содержимого.
 // Чистые функции — их используют и сам сайт, и админка (предпросмотр), и тесты.
 
@@ -1067,7 +1068,14 @@ export function renderBook(raw, imgs = {}, key = '') {
         <span class="mini-t">${fmt(x.title, false)}</span></a>`).join('')}</div>
     </div></section>`);
   if (links[0]) P.final = finalBand(b);
-  for (const k of bookOrder(c)) if (P[k] && !(c.bookHide || []).includes(k)) S.push(P[k]);
+  for (const k of bookOrder(c)) {
+    if (!P[k] || (c.bookHide || []).includes(k)) continue;
+    S.push(P[k]);
+    if (k === 'excerpt') {
+      const album = renderBookAlbum(b);
+      if (album) S.push(album);
+    }
+  }
   const sticky = links[0] ? `<div class="bk-sticky"><span>${fmt(b.title, false)}</span><a class="btn btn-dark" href="${esc(links[0][1])}"${ext(links[0][1])}>${esc(cta)}</a></div>` : '';
 
   return {

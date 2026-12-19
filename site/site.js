@@ -4,6 +4,7 @@ import { reader, readingShelf, remember, readState } from './reading.js';
 import { publicContent } from './public.js';
 import { fmt, readyBooks, raffleLive, renderHouse, tone, findBook, renderSite, renderBook, renderPrivacy, renderReader, DEFAULT_CONTENT, normalize, safeUrl, esc, MSG_DONE } from './content.js';
 import { loadPublic, subscribe, sendLetter, checkHouseMail, subscribeHouse, LOCAL } from './data.js';
+import { bindBookAlbum } from './book-album.js';
 
 const CACHE = 'lanaSite.cache';
 const $ = (id) => document.getElementById(id);
@@ -200,6 +201,7 @@ function toHash() {
   document.getElementById(location.hash.slice(1))?.scrollIntoView();
 }
 
+bindBookAlbum();
 const SHOPS = /litnet|litres|litmarket|litgorod|author\.today|bookmate|ozon|wildberries/i;
 document.addEventListener('click', (e) => {
   const out = e.target.closest('a[href^="http"]');
