@@ -14,11 +14,13 @@ const alt = {
   'widow-1':'Белая калла в руке в черной перчатке на заднем сиденье',
   'widow-2':'Мужчина в пальто в отражении дверного стекла',
 };
+// Keep unapproved photo sets out of the public markup until reviewed.
+const visibleAlbums = new Set(['b3']);
 const asset = key => './book-album-' + key + '.jpg';
 
 // All strings are the fixed editorial captions above, not saved user input.
 export function renderBookAlbum(book) {
-  const photos = !book?.hidden && Object.hasOwn(rolls, book?.id) && rolls[book.id];
+  const photos = !book?.hidden && visibleAlbums.has(book?.id) && Object.hasOwn(rolls, book?.id) && rolls[book.id];
   if (!photos) return '';
   return '<section class="bk-sec bk-album" data-book-album="' + book.id +
     '" aria-label="На карте памяти"><div class="wrap bk-two"><h2 class="bk-h bk-album-title">На карте памяти</h2>' +
