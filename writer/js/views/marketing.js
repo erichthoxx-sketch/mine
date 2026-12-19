@@ -156,11 +156,42 @@ function textsBlock(c, b) {
   ${driveNote(c)}`;
 }
 
+const AD_DECISIONS = { keep: 'Оставить', pause: 'Приостановить', retest: 'Проверить заново' };
+const AD_CHANGE = { creative: 'Креатив', discount: 'Скидка', campaign: 'Настройки кампании', other: 'Другое' };
+function decisionJournal(c, b) {
+  const camp = (c.data.campaigns || []).filter(x => c.incomeIdOf?.(b) && x.bookId === c.incomeIdOf(b));
+  const names = new Map(camp.map(x => [String(x.id),x.name]));
+  const rows = (Array.isArray(b.adDecisions) ? b.adDecisions : []).slice(0, 10);
+  return `<div class="card"><div class="row between"><h2 style="margin:0">Решения по рекламе</h2><button class="small-btn" data-act="mk.decision" data-id="${esc(b.id)}">+ Решение</button></div>
+    <p class="small muted">Запись для себя: не меняет кампанию и не тратит деньги.</p>${rows.length ? `<div class="list">${rows.map(x => `<div class="item"><b>${esc(AD_DECISIONS[x.action] || 'Решение')}</b> · <span class="small">${esc(fmtDate(x.date))}</span><div class="small">${esc((names.get(x.campaignId) || x.campaignName || 'По книге в целом') + ' · ' + (AD_CHANGE[x.change] || 'Другое'))}</div><div style="overflow-wrap:anywhere">${esc(x.reason)}</div></div>`).join('')}</div>` : '<p class="small muted">Пока записей нет.</p>'}</div>`;
+}
+acts['mk.decision'] = ({id}) => {
+  const a = app(), c = a.ctx(), b = c.wbooksById[id];
+  if (!b) return false;
+  const camp = (c.data.campaigns || []).filter(x => c.incomeIdOf?.(b) && x.bookId === c.incomeIdOf(b));
+  const choices = opts => Object.entries(opts).map(([v,n]) => `<option value="${v}">${n}</option>`).join('');
+  openSheet('Решение по рекламе', `<label>Когда</label><input type="date" required name="date" value="${esc(c.today)}">
+    <label>Кампания</label><select name="campaign"><option value="">По книге в целом</option>${camp.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select>
+    <label>Решение</label><select name="decision">${choices(AD_DECISIONS)}</select>
+    <label>Что проверяли или меняли</label><select name="change">${choices(AD_CHANGE)}</select>
+    <label>Почему</label><textarea name="reason" maxlength="700" rows="3" required></textarea>`, async fd => {
+    const current = a.ctx().wbooksById[id];
+    const date=String(fd.get('date')||''), action=String(fd.get('decision')||''), change=String(fd.get('change')||''), reason=String(fd.get('reason')||'').trim();
+    if (!current || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Object.hasOwn(AD_DECISIONS,action) || !Object.hasOwn(AD_CHANGE,change) || !reason || reason.length>700) return false;
+    const campaign = camp.find(x => String(x.id) === fd.get('campaign'));
+    const record = { date, action, change, reason, campaignId: String(campaign?.id || ''), campaignName: String(campaign?.name || '') };
+    try { await a.store.patch('w_books', id, { adDecisions: [record, ...(Array.isArray(current.adDecisions) ? current.adDecisions : [])].slice(0, 50) }); }
+    catch (e) { toast(e.message || 'Решение не сохранилось'); return false; }
+    toast('Решение записано');
+  }, {submitText:'Записать решение'});
+  return false;
+};
+
 // Для таргета: креативы и тексты объявлений для Яндекс Директа, пакет для таргетолога одной кнопкой
 function targetBlock(c, b) {
   const dr = directOf(b), cr = mediaOf(c, b, ['target']);
   const len = (s, max) => `<span class="${(s || '').length > max ? 'down' : 'muted'}">${(s || '').length}/${max}</span>`;
-  return `<div class="card"><div class="row between"><h2 style="margin:0">Креативы</h2>${upBtn(b, 'target', '+ Загрузить')}</div>
+  return `${decisionJournal(c,b)}<div class="card"><div class="row between"><h2 style="margin:0">Креативы</h2>${upBtn(b, 'target', '+ Загрузить')}</div>
     ${gallery(cr) || '<p class="small muted" style="margin:8px 0 0">Загрузите баннеры для рекламы — квадрат 1:1, горизонтальный 16:9 и вертикальный 9:16 подходят для Яндекс Директа.</p>'}</div>
   <div class="card"><div class="row between"><h2 style="margin:0">Объявления для Яндекс Директа</h2><button data-act="mk.ad" data-id="${b.id}">+ Объявление</button></div>
     ${dr.ads.length ? `<div class="list">${dr.ads.map((x, i) => `<div class="item"><div class="row between"><b>${esc(x.h1 || 'Без заголовка')}</b><button class="link" style="padding:0" data-act="mk.ad" data-id="${b.id}" data-i="${i}">изменить</button></div>

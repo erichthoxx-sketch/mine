@@ -1,7 +1,8 @@
 // «Защита от пиратов»: работа с сетью. Всё бесплатно и без ключей: выдачу поисковиков и страницы читает общедоступная
 // «читалка» r.jina.ai (браузер сам чужой сайт открыть не может), почту хостинга дают открытые сведения RDAP и dns.google.
 // Раз в сутки при открытой Мастерской (autoPiracy) или по кнопке. Найденное — коллекция w_piracy, служебное — settings.piracy.
-import { searchQueries, ENGINES, parseResults, judge, findId, hostOf, emailsIn, rdapInfo, isCloudflare, isProxyNetwork, CONTACT_PATHS, norm, plainTitle, fullTextBack, skipToRecheck } from './piracy.js';
+import { searchQueries, ENGINES, parseResults, judge, findId, hostOf, rdapInfo, isCloudflare, isProxyNetwork, plainTitle } from './piracy.js';
+import { exactEvidenceKey, publicEvidenceUrl, makeEvidence, mergeObservation } from './piracy-evidence.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GAP = 3500; // читалка без ключа пускает ~20 запросов в минуту
@@ -16,10 +17,15 @@ export const scanState = { busy: false, step: '', err: '' };
 async function read(url, { timeout = 30000 } = {}) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout);
   try {
-    const r = await fetch('https://r.jina.ai/' + url, { signal: ctl.signal });
+    const r = await fetch('https://r.jina.ai/' + url, { signal: ctl.signal, credentials:'omit', redirect:'error' });
     if (r.status === 429) { const e = new Error('слишком часто'); e.limit = true; throw e; }
     if (!r.ok) throw new Error('страница не открылась (' + r.status + ')');
-    return await r.text();
+    const reader=r.body?.getReader();
+    if(!reader)return ''; // no unbounded fallback
+    const decoder=new TextDecoder();let size=0,text='';
+    while(size<2000000){const {done,value}=await reader.read();if(done)break;const room=2000000-size;size+=value.length;text+=decoder.decode(value.subarray(0,room),{stream:true});}
+    if(size>=2000000)void reader.cancel().catch(()=>{});
+    return text+decoder.decode();
   } finally { clearTimeout(t); }
 }
 // один запрос → результаты. Startpage (выдача Google) и DuckDuckGo находят разное — берём оба; Brave — если оба молчат
@@ -46,6 +52,8 @@ export async function scan(app, { onStep } = {}) {
   const c = app.ctx(), s = c.settings, cfg = s.piracy || {}, author = s.pseudonym || '';
   const books = (c.wbooks || c.data.w_books || []).filter((b) => b.title && b.status !== 'idea');
   const known = new Map((c.data.w_piracy || []).map((f) => [f.id, f]));
+  const identities=new Map([...known.values()].map(f=>[`${f.bookId}|${exactEvidenceKey(f.url)}`,f]));
+  const seen=new Set();
   const ignore = []; // прежний список «не пиратов» по сайтам больше не используется — прячутся отдельные страницы (status: 'skip')
   let added = 0, engine = '', done = 0;
   try {
@@ -57,56 +65,39 @@ export async function scan(app, { onStep } = {}) {
         for (const r of res) {
           const hit = judge(r, b.title, author, ignore);
           if (!hit) continue;
-          const id = findId(hit.url);
-          // тот же сайт с той же книгой — одна находка (читалка и «скачать» рядом — одно письмо)
-          if (known.has(id) || [...known.values()].some((f) => f.status !== 'skip' && f.host === hit.host && f.bookId === b.id)) continue;
-          const f = { id, url: hit.url, host: hit.host, bookId: b.id, title: plainTitle(b.title), page: hit.title, why: hit.why, sure: hit.sure, status: 'new', foundAt: new Date().toISOString() };
-          known.set(id, f); await app.store.put('w_piracy', f); added++;
+          const e=makeEvidence(hit,{source:name,original:b.direct?.link||''});
+          if(!e)continue;
+          const key=`${b.id}|${exactEvidenceKey(e.url)}`;
+          if(seen.has(key))continue;seen.add(key);
+          const f=identities.get(key);
+          if(f){
+            if(f.evidence?.allegation===e.allegation&&Date.now()-Date.parse(f.checkedAt||f.foundAt||0)<3*864e5)continue;
+            const update=mergeObservation(f,e,name);
+            identities.set(key,update);
+            await app.store.patch('w_piracy',f.id,{evidence:update.evidence,checkedAt:update.checkedAt,...(update.status!==f.status?{status:update.status,sure:update.sure,back:update.back,ownerEvidence:update.ownerEvidence,goneMaybe:update.goneMaybe,why:update.why}:{})});
+            continue;
+          }
+          if(added>=60)continue;
+          // One URL per book; possession or licence is never inferred from a search result.
+          const n={id:findId(e.url+'|'+b.id),url:e.url,host:hit.host,bookId:b.id,title:plainTitle(b.title),why:'Найдено в поиске; нужна проверка владельцем.',sure:false,status:'new',foundAt:e.at,checkedAt:e.at,evidence:e};
+          identities.set(key,n);await app.store.put('w_piracy',n);added++;
         }
       }
     }
-    // страницы, по которым идёт работа: исчезли ли
-    for (const f of [...known.values()].filter((x) => ['sent', 'host', 'search'].includes(x.status)).slice(0, 8)) {
-      say(`Проверяю, удалили ли: ${f.host}…`);
-      const gone = await pageGone(f);
-      if (gone !== null && !!f.goneMaybe !== gone) await app.store.put('w_piracy', { ...f, goneMaybe: gone, checkedAt: new Date().toISOString() });
-      await sleep(GAP);
+    // Absence from search is not proof of removal; keep independent per-URL action state.
+    // Recheck automatically only by exact same URL in later bounded search results.
+    const attemptAt=new Date().toISOString();
+    for(const f of [...known.values()].filter(x=>['sent','host','search'].includes(x.status)).slice(0,8)){
+      if(seen.has(`${f.bookId}|${exactEvidenceKey(f.url)}`))continue;
+      if(Date.now()-Date.parse(f.checkAttemptAt||0)<3*864e5)continue;
+      const latest=(app.ctx().data.w_piracy||[]).find(x=>x.id===f.id)||f;
+      await app.store.patch('w_piracy',latest.id,{checkAttemptAt,checkState:'not-observed'});
     }
   } catch (e) { scanState.err = e.limit || /failed to fetch|load failed|networkerror|страница не открылась \((401|403)\)/i.test(e.message) ? 'Поиск попросил паузу — продолжу при следующей проверке' : (e.name === 'AbortError' ? 'Поиск не ответил' : e.message); } // 401/403 и обрыв без ответа — читалка устала от запросов (16.11.2026 после 5 запросов на книгу), это не ошибка владелицы
   scanState.busy = false; say('');
   await app.store.saveSettings({ piracy: { ...(app.ctx().settings.piracy || {}), at: new Date().toISOString(), engine, added, err: scanState.err, books: books.length } });
   return { added, err: scanState.err };
 }
-// страницы нет (404) или названия книги на ней больше нет → похоже, удалили; null — проверить не вышло
-export async function pageGone(f) {
-  try {
-    const t = await read(f.url, { timeout: 25000 });
-    if (/returned error 40[34]|returned error 410|404 not found|страница не найдена/i.test(t.slice(0, 1500))) return true;
-    return !norm(t).includes(norm(f.title));
-  } catch { return null; }
-}
-
-// Объём текста страницы (знаков без пробелов, чтобы меню и отступы не мешали); null — страница не открылась
-export async function pageLen(url) {
-  try { return (await read(url, { timeout: 25000 })).replace(/\s+/g, '').length; } catch { return null; }
-}
-// Страницы «Это не пират»: раз в 3 дня — не появился ли там полный текст. Появился → снова «Новая» и письмо владелице
-export async function recheckSkipped(app, notify) {
-  const back = [];
-  for (const f of skipToRecheck(app.ctx().data.w_piracy || [])) {
-    const len = await pageLen(f.url), at = new Date().toISOString();
-    if (len === null) { await app.store.put('w_piracy', { ...f, skipCheckAt: at }); await sleep(GAP); continue; }
-    if (!f.skipLen) await app.store.put('w_piracy', { ...f, skipLen: len, skipCheckAt: at });
-    else if (fullTextBack(f.skipLen, len)) {
-      const g = { ...f, status: 'new', sure: true, back: true, why: `на странице появился полный текст: было ${f.skipLen.toLocaleString('ru-RU')} знаков, стало ${len.toLocaleString('ru-RU')}`, foundAt: at, skipLen: len, skipCheckAt: at };
-      await app.store.put('w_piracy', g); back.push(g);
-    } else await app.store.put('w_piracy', { ...f, skipLen: Math.min(f.skipLen, len) || len, skipCheckAt: at });
-    await sleep(GAP);
-  }
-  if (back.length) await notify?.(back);
-  return back;
-}
-
 // Почты сайта, хостинга и регистратора домена (для письма). Сохраняются в находке, чтобы не искать дважды
 async function json(url) {
   try { const r = await fetch(url); if (r.ok) return await r.json(); } catch { /* запасной путь ниже */ }
@@ -119,21 +110,17 @@ export function registeredDomain(host = '') {
   return parts.slice(-(multi.has(suffix) ? 3 : 2)).join('.');
 }
 export async function findContacts(f) {
-  const root = registeredDomain(f.host), origin = 'https://' + f.host;
+  const valid=publicEvidenceUrl(f.url);
+  if(!valid)throw Error('Для проверки нужен обычный публичный адрес.');
+  const host=hostOf(valid),root=registeredDomain(host);
   const out = { v: 2, site: [], host: [], hostName: '', hostSource: 'ip-rdap', ip: '',
     reg: [], regName: '', cf: false, proxy: false, at: new Date().toISOString() };
-  // сайт: главная и страницы «правообладателям / контакты»
-  for (const p of CONTACT_PATHS) {
-    try { out.site.push(...emailsIn(await read(origin + p, { timeout: 20000 }))); } catch { /* страницы нет */ }
-    // Не останавливаемся на случайной почте с главной: ищем юридический/abuse адрес.
-    if (out.site.some((e) => /^(abuse|dmca|copyright|legal|pravo)@/i.test(e))) break;
-    await sleep(1500);
-  }
-  out.site = [...new Set(out.site)].sort((a, b) => rank(b, root) - rank(a, root)).slice(0, 3);
+  // Don't follow alleged-copy URLs or contact paths. Keep only the contact the owner already checked.
+  out.site=[...new Set((f.contacts?.site||[]).filter(x=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)))].slice(0,3);
   // хостинг: адрес сервера → чья это сеть и куда жаловаться
-  const dns = await json('https://dns.google/resolve?name=' + encodeURIComponent(f.host) + '&type=A');
+  const dns = await json('https://dns.google/resolve?name=' + encodeURIComponent(host) + '&type=A');
   const ipv4 = (dns?.Answer || []).map((a) => a.data).find((d) => /^\d+\.\d+\.\d+\.\d+$/.test(d || ''));
-  const dns6 = !ipv4 ? await json('https://dns.google/resolve?name=' + encodeURIComponent(f.host) + '&type=AAAA') : null;
+  const dns6 = !ipv4 ? await json('https://dns.google/resolve?name=' + encodeURIComponent(host) + '&type=AAAA') : null;
   const ipv6 = (dns6?.Answer || []).map((a) => a.data).find((d) => /^[0-9a-f:]+$/i.test(d || '') && String(d).includes(':'));
   const ip = ipv4 || ipv6;
   if (ip) {
@@ -150,8 +137,33 @@ export async function findContacts(f) {
   out.proxy = isProxyNetwork(out.hostName, out.host);
   return out;
 }
-const rank = (m, root) => (/abuse|dmca|copyright|prav|legal/.test(m) ? 3 : 0) + (m.endsWith('@' + root) ? 2 : 0) + (/admin|support|info|help|contact/.test(m) ? 1 : 0);
 
+// Even with the cloud search enabled, recheck a few old URLs using only a site-scoped query.
+export async function recheckFromSearch(app,{lookup=search,now=()=>Date.now()}={}){
+  const c=app.ctx(), rows=(c.data.w_piracy||[]).filter(f=>['skip','sent','host','search'].includes(f.status)&&publicEvidenceUrl(f.url));
+  const eligible=rows.filter(f=>now()-(Date.parse(f.checkAttemptAt||f.skipCheckAt||f.checkedAt)||0)>=3*864e5)
+    .sort((a,b)=>(Date.parse(a.checkAttemptAt||a.skipCheckAt||a.checkedAt)||0)-(Date.parse(b.checkAttemptAt||b.skipCheckAt||b.checkedAt)||0)).slice(0,2);
+  for(const f of eligible){
+    const safe=publicEvidenceUrl(f.url), hostname=hostOf(safe);
+    const at=new Date(now()).toISOString();
+    await app.store.patch('w_piracy',f.id,{checkAttemptAt:at,checkState:'not-observed'});
+    try{
+      const answer=await lookup('site:'+hostname+' "'+plainTitle(f.title).replace(/["\r\n]/g,' ').slice(0,140)+'"');
+      const match=(answer.res||[]).find(r=>exactEvidenceKey(r.url)===exactEvidenceKey(safe));
+      if(!match)continue;
+      const latest=(app.ctx().data.w_piracy||[]).find(x=>x.id===f.id);
+      if(!latest)continue;
+      const e=makeEvidence(match,{at,source:answer.name,original:latest.evidence?.original||''});
+      if(!e)continue;
+      const update=mergeObservation(latest,e,answer.name);
+      await app.store.patch('w_piracy',f.id,{evidence:update.evidence,checkedAt:at,checkState:'search-hit',...(update.status!==latest.status?{status:update.status,sure:update.sure,back:update.back,ownerEvidence:update.ownerEvidence,goneMaybe:update.goneMaybe,why:update.why}:{})});
+    }catch(error){
+      await app.store.patch('w_piracy',f.id,{checkState:'uncheckable'});
+      if(error?.limit)break;
+    }
+  }
+  return eligible.length;
+}
 // Раз в сутки сама (не на localhost и только когда книги пришли с сервера)
 let armed = false;
 export function autoPiracy(app, after) {
@@ -161,13 +173,10 @@ export function autoPiracy(app, after) {
   if (s.piracy?.off) { armed = true; return; }
   const last = Date.parse(s.piracy?.at || 0) || 0;
   armed = true;
-  // спрятанные страницы проверяются браузером всегда — и когда ищет сервис (он чужие страницы не открывает)
-  setTimeout(() => recheckSkipped(app, notifyBack).catch((e) => console.warn('Повторная проверка страниц:', e)), 90000);
+  setTimeout(()=>{if(!scanState.busy)recheckFromSearch(app).catch(e=>console.warn('Повторная сверка выдачи:',e));},90000);
   if (Date.now() - last < 22 * 3600e3) return;
   // не мешаем открытию приложения; если за это время круглосуточный поиск сервиса отчитался (piracy.at свежий) — сами не ищем
   setTimeout(() => { if (Date.now() - (Date.parse(app.ctx().settings.piracy?.at || 0) || 0) < 22 * 3600e3) return; scan(app).then(() => after?.(app)).catch((e) => console.warn('Поиск пиратских копий:', e)); }, 30000);
 }
 export { hostOf };
-// письмо владелице о вернувшихся находках — через сервис писем (если подключён); в Планере они и так появятся как «новые копии»
-let notifyBack = null;
-export function onSkipBack(fn) { notifyBack = fn; }
+

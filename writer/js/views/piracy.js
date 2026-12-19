@@ -3,13 +3,14 @@
 import { ic } from '../../../js/icons.js';
 import { esc, acts, changes, toast, openSheet, fold, copyRich, ask } from '../../../js/ui.js';
 import { fmtDate, plural } from '../../../js/format.js';
-import { searchQueries, ENGINES, LEGIT, PIRATE_HINT, PIRATE_WORDS, nextStep, piracySummary, letterSite, letterHost, letterFormal, mailto, SEARCH_FORMS, archiveUrl, CF_FORM, findId, hostOf, plainTitle, isLegit, WAIT_SITE, litnetFormUrl, authorIdOf, knownLitnetAuthorId, LANA_LITNET_PROFILE, hostContactRoute } from '../piracy.js';
-import { scan, scanState, findContacts, pageLen, onSkipBack } from '../piracyscan.js';
+import { searchQueries, ENGINES, LEGIT, PIRATE_HINT, PIRATE_WORDS, nextStep, letterSite, letterHost, letterFormal, mailto, SEARCH_FORMS, CF_FORM, findId, hostOf, plainTitle, isLegit, WAIT_SITE, litnetFormUrl, authorIdOf, knownLitnetAuthorId, LANA_LITNET_PROFILE, hostContactRoute } from '../piracy.js';
+import { scan, scanState, findContacts } from '../piracyscan.js';
 import { mailSvc } from './mail.js';
+import { publicEvidenceUrl, exactEvidenceKey, makeEvidence, claimAllowed, groupEvidence, evidencePriority, evidenceLabel, mergeObservation } from '../piracy-evidence.js';
 
 const app = () => window.__app;
 const P = { contacts: {} }; // почты, которые сейчас ищутся: id → true
-const bookOf = (c, f) => { const b = (c.wbooks || []).find((x) => x.id === f.bookId); return { title: b?.title || f.title, link: b?.direct?.link || '' }; };
+const bookOf = (c, f) => { const b = (c.wbooks || []).find((x) => x.id === f.bookId); return { title: b?.title || f.title, link: publicEvidenceUrl(b?.direct?.link)||'' }; };
 // подпись писем — псевдоним (без ФИО), почта для ответа — адрес для ответов сервиса писем
 const meOf = (c) => ({ pen: c.settings.pseudonym || '', email: mailSvc().replyTo || c.settings.piracy?.me?.email || '', name: c.settings.piracy?.me?.name || '' });
 const canSend = () => { const m = mailSvc(); return m.ready && m.v >= 5; };
@@ -17,10 +18,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Отправить претензию по находке через сервис писем (с адреса сайта): новая → сайту (нет почты сайта — сразу хостингу), «сайт не ответил» → хостингу.
 // Возвращает 'site' | 'host' | '' (некому писать или рано)
 export async function sendClaim(a, id) {
-  let f = get(id); if (!f) return '';
+  let f = get(id); if (!claimAllowed(f)) return '';
   const c = a.ctx(), st = nextStep(f, c.today);
   if (!st || st.wait || !['site', 'host'].includes(st.k)) return '';
   if (!f.contacts || f.contacts.v !== 2) { const ct = await findContacts(f); await patch(get(id) || f, { contacts: ct }); f = { ...(get(id) || f), contacts: ct }; }
+  if (!claimAllowed(get(id))) return '';
   const ct = f.contacts, route = hostContactRoute(ct);
   // Никогда не объединяем с адресами регистратора: он не может удалить файлы сайта.
   const hostTo = route.to;
@@ -35,7 +37,7 @@ export async function sendClaim(a, id) {
 }
 // Всем, кому пора: новым уверенным находкам и тем, где сайт не ответил. only — только эти id
 export async function sendAllClaims(a, { onStep } = {}) {
-  const c = a.ctx(), list = (c.data.w_piracy || []).filter((f) => { const s = nextStep(f, c.today); return f.sure !== false && s && !s.wait && ['site', 'host'].includes(s.k) && !f.goneMaybe; });
+  const c = a.ctx(), list = (c.data.w_piracy || []).filter((f) => { const s = nextStep(f, c.today); return claimAllowed(f) && s && !s.wait && ['site', 'host'].includes(s.k) && !f.goneMaybe; });
   let n = 0, miss = 0;
   for (const f of list) { onStep?.(`Отправляю: ${f.host}…`); try { (await sendClaim(a, f.id)) ? n++ : miss++; } catch { miss++; } await sleep(1500); }
   return { n, miss };
@@ -52,13 +54,22 @@ export async function syncServer(a) {
   try {
     const c = a.ctx(), cfg0 = c.settings.piracy || {}, mine = c.data.w_piracy || [];
     const books = (c.wbooks || []).filter((b) => b.title && b.status !== 'idea').map((b) => ({ id: b.id, title: plainTitle(b.title), q: searchQueries(b.title, c.settings.pseudonym || '') }));
-    const cfg = { on: !cfg0.off, auto: !!cfg0.auto, author: c.settings.pseudonym || '', books, engines: ENGINES.slice(0, 2).map(([, mk]) => mk('')), legit: LEGIT, hint: PIRATE_HINT.source, words: PIRATE_WORDS.source, known: mine.filter((f) => f.status !== 'skip').map((f) => f.host + '|' + f.bookId), skipUrls: mine.filter((f) => f.status === 'skip').map((f) => f.url) };
+    const cfg = { on: !cfg0.off, auto: false, author: c.settings.pseudonym || '', books, engines: ENGINES.slice(0, 2).map(([, mk]) => mk('')), legit: LEGIT, hint: PIRATE_HINT.source, words: PIRATE_WORDS.source, known: mine.filter((f) => f.status !== 'skip').map((f) => f.host + '|' + f.bookId), skipUrls: mine.filter((f) => f.status === 'skip').map((f) => f.url) };
     const r = await m.call({ op: 'piracy', cfg });
     let added = 0;
     for (const f of r.finds || []) {
       const all = a.ctx().data.w_piracy || [];
-      if (all.some((x) => x.url === f.url || (x.status !== 'skip' && x.host === f.host && x.bookId === f.bookId))) continue;
-      await a.store.put('w_piracy', { ...f, id: findId(f.url), status: 'new', via: 'server' }); added++;
+      const e=makeEvidence(f,{source:'Круглосуточный поиск',at:f.foundAt||new Date().toISOString(),original:c.wbooks.find(x=>x.id===f.bookId)?.direct?.link||''});
+      if(!e)continue;
+      const previous=all.find(x=>x.bookId===f.bookId&&exactEvidenceKey(x.url)===exactEvidenceKey(e.url));
+      if(previous){
+        if(Date.parse(e.at)>Date.parse(previous.checkedAt||previous.foundAt||0)){
+          const changed=mergeObservation(previous,e,'server');
+          await a.store.patch('w_piracy',previous.id,{evidence:changed.evidence,checkedAt:changed.checkedAt,...(changed.status!==previous.status?{status:changed.status,sure:changed.sure,back:changed.back,ownerEvidence:changed.ownerEvidence,goneMaybe:changed.goneMaybe,why:changed.why}:{})});
+        }
+        continue;
+      }
+      await a.store.put('w_piracy',{id:findId(e.url+'|'+f.bookId),url:e.url,host:hostOf(e.url),bookId:f.bookId,title:f.title,why:'Найдено в поиске; нужна проверка владельцем.',sure:false,status:'new',via:'server',foundAt:e.at,checkedAt:e.at,evidence:e});added++;
     }
     // сервис отчитался недавно — своя проверка в браузере сегодня не нужна
     // сервис нашёл что-то за 36 часов — своя проверка в браузере не нужна; сервис не может искать — ищет сам браузер, ошибку сервиса не показываем
@@ -71,33 +82,20 @@ export async function syncServer(a) {
     return { added };
   } catch (e) { console.warn('Круглосуточный поиск:', e); return null; } finally { srvBusy = false; }
 }
-// страница «Это не пират» снова с полным текстом — письмо владелице (сервис писем 8+), в Планере — «новые копии»
-onSkipBack(async (list) => {
-  const m = mailSvc();
-  if (!m.ready || m.v < 8) return;
-  const text = 'На страницах, которые вы отмечали «Это не пират», появился полный текст книги:\n\n' + list.map((f) => `«${f.title}» — ${f.url}\n${f.why}`).join('\n\n') + '\n\nНаходки снова в Мастерской → Маркетинг → Пираты, в «Новых».';
-  try { await m.call({ op: 'note', subject: `Пираты: снова полный текст (${list.length})`, text }); } catch (e) { console.warn('Письмо о пиратах:', e); }
-});
 let srvArmed = false;
 export function autoServer(a) {
   if (srvArmed || a.store.mode !== 'firebase' || !(a.store.data?.w_books || []).length) return;
   srvArmed = true;
-  setTimeout(() => syncServer(a).then((r) => { if (r) autoSend(a); }), 4000);
+  setTimeout(() => syncServer(a), 4000);
 }
 
-// Автопилот: после ежедневного поиска письма уходят сами (если включён и сервис писем готов)
-export async function autoSend(a) {
-  if (!a.ctx().settings.piracy?.auto) return;
-  for (let i = 0; i < 10 && !mailSvc().v; i++) await sleep(1000); // сервис писем подгружается
-  if (!canSend()) return;
-  const r = await sendAllClaims(a);
-  if (r.n) toast(`Пираты: отправлено претензий — ${r.n}`);
-}
+// Backward-compatible import; automatic discovery never dispatches complaints.
+export async function autoSend() { return null; }
 const when = (iso) => (iso ? fmtDate(iso.slice(0, 10)) : '');
 
 function row(c, f) {
   const st = nextStep(f, c.today), done = f.status === 'gone';
-  const act = f.sure === false && (f.status || 'new') === 'new' ? `<button class="primary" data-act="pr.mine" data-id="${f.id}">Да, моя книга</button>`
+  const act = !claimAllowed(f) && !done ? `<button class="primary" data-act="pr.mine" data-id="${esc(f.id)}">Проверить находку</button>`
     : !st ? '' : st.k === 'site' ? `<button class="primary" data-act="pr.write" data-id="${f.id}" data-k="site">Написать сайту</button>`
     : st.k === 'host' && !st.wait ? `<button class="primary" data-act="pr.write" data-id="${f.id}" data-k="host">Проверить оператора IP</button>`
     : st.k === 'search' && !st.wait ? `<button class="primary" data-act="pr.search" data-id="${f.id}">Убрать из поиска</button>`
@@ -107,13 +105,14 @@ function row(c, f) {
   return `<div class="item pr-item">
     <div class="row between" style="gap:12px;align-items:flex-start">
       <div style="min-width:0"><b>${esc(f.host)}</b> <span class="small muted">· ${esc(f.title)}</span>
-        <div class="small muted" style="margin-top:2px">${done ? `удалено ${when(f.goneAt)}` : [esc(st?.wait || st?.k === 'confirm' ? st.text : f.why || ''), trail ? `писала: ${esc(trail)}` : ''].filter(Boolean).join(' · ')}</div></div>
+        <div class="small muted" style="margin-top:2px">${done ? `удалено ${when(f.goneAt)}` : [esc(evidenceLabel(f)),esc(st?.wait || st?.k === 'confirm' ? st.text : f.why || ''), trail ? `писала: ${esc(trail)}` : ''].filter(Boolean).join(' · ')}</div></div>
       ${act}
     </div>
     <div class="row small" style="gap:14px;margin-top:6px;flex-wrap:wrap">
-      <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">Открыть страницу</a>
-      ${done ? '' : `<a href="${esc(archiveUrl(f.url))}" target="_blank" rel="noopener noreferrer">Сохранить доказательство</a>
-      ${st?.k !== 'litnet' && !f.litnetAt && f.sure !== false ? `<button class="link" data-act="pr.litnet" data-id="${f.id}">В Литнет</button>` : ''}
+      ${publicEvidenceUrl(f.url)?`<a href="${esc(publicEvidenceUrl(f.url))}" target="_blank" rel="noopener noreferrer">Открыть страницу</a>`:''}
+      <button class="link" data-act="pr.evidence" data-id="${esc(f.id)}">Доказательства</button>
+      ${done ? '' : `
+      ${st?.k !== 'litnet' && !f.litnetAt && claimAllowed(f) ? `<button class="link" data-act="pr.litnet" data-id="${f.id}">В Литнет</button>` : ''}
       ${f.status && f.status !== 'new' ? `<button class="link" data-act="pr.write" data-id="${f.id}" data-k="formal">Официальное заявление</button>${st?.k !== 'confirm' ? `<button class="link" data-act="pr.gone" data-id="${f.id}">Удалили</button>` : ''}` : ''}
       ${st?.k === 'done' ? `<button class="link" data-act="pr.more" data-id="${f.id}">Что ещё можно</button>` : ''}
       <button class="link" data-act="pr.skip" data-id="${f.id}">Это не пират</button>`}
@@ -121,70 +120,85 @@ function row(c, f) {
 }
 
 export function piracyView(a) {
-  const c = a.ctx(), all = (c.data.w_piracy || []).filter((f) => f.status !== 'skip'), cfg = c.settings.piracy || {}, sum = piracySummary(all);
-  const by = (ks) => all.filter((f) => ks.includes(f.status || 'new')).sort((x, y) => (y.foundAt || '').localeCompare(x.foundAt || ''));
+  const c = a.ctx(), all = (c.data.w_piracy || []).filter((f) => f.status !== 'skip'), cfg = c.settings.piracy || {};
+  const by = (ks) => all.filter((f) => ks.includes(f.status || 'new')).sort((x, y) => evidencePriority(x)-evidencePriority(y)||(y.foundAt||'').localeCompare(x.foundAt||''));
   const fresh = by(['new']), work = by(['sent', 'host', 'search']), gone = by(['gone']);
-  const ask0 = fresh.filter((f) => f.sure === false), sureNew = fresh.filter((f) => f.sure !== false); // сомнительные — на её ручную проверку
+  const ask0=fresh.filter(f=>!claimAllowed(f)),sureNew=fresh.filter(claimAllowed); // сомнительные — на её ручную проверку
   const svc = mailSvc(), send = svc.ready && svc.v >= 5;
-  const due = all.filter((f) => { const x = nextStep(f, c.today); return f.sure !== false && x && !x.wait && ['site', 'host'].includes(x.k) && !f.goneMaybe; }).length;
+  const due = all.filter((f) => { const x = nextStep(f, c.today); return claimAllowed(f) && x && !x.wait && ['site', 'host'].includes(x.k) && !f.goneMaybe; }).length;
   const state = scanState.busy ? esc(scanState.step || 'Ищу…') : cfg.at ? `${cfg.srv ? 'Ищу круглосуточно · последняя проверка' : 'Проверено'} ${when(cfg.at)}: ${cfg.books || 0} ${plural(cfg.books || 0, ['книга', 'книги', 'книг'])}${cfg.engine && !cfg.srv ? ` · ${esc(cfg.engine)}` : ''}${cfg.err ? ` · ${esc(cfg.err)}` : ''}${String(cfg.ya || '').startsWith('ok') ? ` · Яндекс ищет по ночам${cfg.ya.length > 3 ? ` (последний раз ${when(cfg.ya.slice(3))})` : ''}` : String(cfg.ya || '').startsWith('err:') ? ` · Яндекс: ${esc(cfg.ya.slice(4))}` : ''}` : 'Ещё не проверяла — первая проверка начнётся сама';
   return `<div class="card" style="margin-top:14px">
     <div class="row between"><h2 style="margin:0">Пиратские копии</h2><button class="small-btn" data-act="pr.scan"${scanState.busy ? ' disabled' : ''}>${scanState.busy ? 'Ищу…' : 'Проверить сейчас'}</button></div>
     <p class="small muted" style="margin:6px 0 12px" id="pr-state">${state}</p>
-    <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><div class="k">Новые</div><div class="v">${sum.fresh}</div><div class="s">${ask0.length ? `из них проверить: ${ask0.length}` : 'нужно письмо'}</div></div>
-      <div><div class="k">В работе</div><div class="v">${sum.work}</div><div class="s">ждём ответа</div></div>
-      <div><div class="k">Удалено</div><div class="v">${sum.gone}</div><div class="s">за всё время</div></div></div>
-    ${send ? `<div class="row between" style="margin-top:14px;gap:12px;flex-wrap:wrap"><label class="d-check small" style="display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" data-chg="pr.auto"${cfg.auto ? ' checked' : ''}> Автопилот: претензии уходят сами, как только копия найдена</label>
-      ${due ? `<button class="primary" data-act="pr.sendAll">Отправить все претензии · ${due}</button>` : ''}</div>`
-      : ''}
+    <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><div class="k">Новые</div><div class="v">${groupEvidence(fresh).length}</div><div class="s">${ask0.length ? `из них проверить: ${ask0.length}` : 'нужно письмо'}</div></div>
+      <div><div class="k">В работе</div><div class="v">${groupEvidence(work).length}</div><div class="s">ждём ответа</div></div>
+      <div><div class="k">Удалено</div><div class="v">${groupEvidence(gone).length}</div><div class="s">за всё время</div></div></div>
+    ${send?`<p class="small muted">Поиск идёт сам. Письма и жалобы — только после подтверждения.</p>${due?`<button class="primary" data-act="pr.sendAll">Проверить отправку · ${due}</button>`:''}`:''}
     ${svc.ready && svc.v >= 6 ? '' : `<p class="small" style="margin:12px 0 0">${svc.ready ? `Чтобы поиск шёл круглосуточно, даже когда Мастерская закрыта, а претензии уходили отсюда одной кнопкой, обновите программу сервиса писем: Сайт → Почта → «Скопировать программу» → Яндекс Облако → Cloud Functions → lana-mail → Редактор → index.js → вставить → «Сохранить изменения». И там же в настройках функции поставьте «Таймаут» 60 секунд.` : 'Круглосуточный поиск и отправка одной кнопкой работают через сервис писем — подключите его в разделе Сайт → Почта.'} Пока ищу сама, когда Мастерская открыта${send ? '' : ', а письма открываются в вашей почте'}.</p>`}
   </div>
-  ${ask0.length ? `<div class="card"><h2 style="margin:0 0 4px">Проверьте: ваша ли это книга</h2><p class="small muted" style="margin:0 0 6px">Название совпало, но вашей фамилии на странице не видно. Без вашего «да» претензия не уйдёт — ни с автопилотом, ни по кнопке «Отправить все».</p><div class="list">${ask0.map((f) => row(c, f)).join('')}</div></div>` : ''}
-  ${sureNew.length ? `<div class="card"><h2 style="margin:0 0 4px">Новые</h2><div class="list">${sureNew.map((f) => row(c, f)).join('')}</div></div>` : ''}
-  ${work.length ? `<div class="card"><h2 style="margin:0 0 4px">В работе</h2><div class="list">${work.map((f) => row(c, f)).join('')}</div></div>` : ''}
+  ${sureNew.length ? `<div class="card"><h2 style="margin:0 0 4px">Подтверждено · в приоритете</h2><div class="list">${groupedRows(c,sureNew)}</div></div>` : ''}
+  ${ask0.length ? fold('pr-review', 'На проверку', `<p class="small muted" style="margin:0 0 6px">Название или текст выдачи не доказывают нарушение. Отметьте только то, что проверили сами.</p><div class="list">${groupedRows(c,ask0)}</div>`, { sub: String(ask0.length), open: !sureNew.length }) : ''}
+  ${work.length ? `<div class="card"><h2 style="margin:0 0 4px">В работе</h2><div class="list">${groupedRows(c,work)}</div></div>` : ''}
   ${!all.length && cfg.at ? `<div class="card"><p class="muted" style="margin:0">Копий не найдено. Проверяю сама каждый день, пока открыта Мастерская, — найду, появится дело в Планере.</p></div>` : ''}
-  ${gone.length ? fold('pr-gone', 'Удалено', `<div class="list">${gone.map((f) => row(c, f)).join('')}</div>`, { sub: String(gone.length) }) : ''}
+  ${gone.length ? fold('pr-gone', 'Удалено', `<div class="list">${groupedRows(c,gone)}</div>`, { sub: String(gone.length) }) : ''}
   ${fold('pr-how', 'Как это работает', `<div class="small" style="line-height:1.7">
     <p style="margin:0 0 8px">Каждый день каждая книга ищется в поисковиках («читать онлайн бесплатно», «скачать fb2») и показывает чужие сайты с вашим текстом. Ваши площадки и магазины не считаются.</p>
-    <p style="margin:0 0 8px"><b>1. Досудебная претензия сайту</b> — от имени автора (псевдоним), без ваших личных данных. Почту сайта и его хостинга нахожу сама. Срок — 24 часа (ст. 15.7 закона № 149-ФЗ, ст. 1253.1 ГК РФ). Перед письмом нажмите «Сохранить доказательство» — копия страницы останется в веб-архиве.</p>
+    <p style="margin:0 0 8px"><b>1. Досудебная претензия сайту</b> — от имени автора (псевдоним), без ваших личных данных. Почту сайта и его хостинга нахожу сама. Срок — 24 часа (ст. 15.7 закона № 149-ФЗ, ст. 1253.1 ГК РФ). Перед письмом откройте «Доказательства» и при необходимости приложите свой снимок. Он остаётся в вашем аккаунте.</p>
     <p style="margin:0 0 8px"><b>2. Через ${WAIT_SITE} дня — оператору IP или подтвержденному хостингу.</b> Данные доменного регистратора — отдельная справка, не контакт хостинга. Если сайт скрыт CDN/прокси, используйте его форму жалоб или найдите исходный сервер. Получатель по IP не всегда хранит сам контент.</p>
     <p style="margin:0 0 8px"><b>3. Поисковики.</b> Если не помогло — заявка в Google и Яндекс, чтобы страницу убрали из поиска: без поиска её почти никто не найдёт.</p>
     <p style="margin:0">Дальше — только суд (блокировка сайта через Мосгорсуд и компенсация по ст. 1301 ГК РФ); тут нужен юрист. Письма — шаблоны, не юридическая консультация. Если книга на Литнете по эксклюзивному договору, спросите и поддержку Литнета: у них есть своя защита от пиратов.</p></div>`)}
-  <p class="small" style="margin:12px 0 0;display:flex;gap:16px;flex-wrap:wrap"><button class="link" data-act="pr.add">+ Добавить ссылку вручную</button></p>`;
+  <p class="small" style="margin:12px 0 0;display:flex;gap:16px;flex-wrap:wrap"><button class="link" data-act="pr.add">+ Добавить ссылку вручную</button>${all.some(f=>f.ownerEvidence?.at && f.status !== 'gone') ? '<button class="link" data-act="pr.copyNika">Скопировать сводку для Ники</button>' : ''}</p>`;
 }
 
-const patch = (f, p) => app().store.put('w_piracy', { ...f, ...p });
+const patch = (f,p)=>app().store.patch('w_piracy',f.id,p);
 const get = (id) => (app().ctx().data.w_piracy || []).find((f) => f.id === id);
+
+acts['pr.copyNika'] = async () => {
+  const all=app().ctx().data.w_piracy||[];
+  const eligible=all.filter(f=>['full','paid'].includes(f.ownerEvidence?.kind)&&f.ownerEvidence?.at&&!['gone','skip'].includes(f.status)&&publicEvidenceUrl(f.url));
+  const groups=groupEvidence(eligible.sort((a,b)=>evidencePriority(a)-evidencePriority(b))).slice(0,20);
+  if(!groups.length){toast('Нет проверенных копий для сводки');return false;}
+  const rows=groups.map(list=>list.slice(0,10).map(f=>({
+    book:String(f.title||'').slice(0,200),url:publicEvidenceUrl(f.url),original:publicEvidenceUrl(f.evidence?.original),
+    kind:f.ownerEvidence.kind,status:f.status||'new',foundAt:f.foundAt||null,verifiedAt:f.ownerEvidence.at,checkedAt:f.checkedAt||null,
+    checkState:f.checkState||null,hasScreenshot:!!f.ownerScreenshot
+  })));
+  const ok=await copyRich('Мастерская · подтвержденные копии · не отправлять претензии автоматически\n'+JSON.stringify(rows,null,2));
+  if(ok)toast('Сводка скопирована. Ничего не отправлено.');
+  return false;
+};
 
 acts['pr.scan'] = () => {
   const a = app();
   scan(a, { onStep: (t) => { const el = document.getElementById('pr-state'); if (el && t) el.textContent = t; } })
-    .then((r) => { if (r) toast(r.err && !r.added ? r.err : r.added ? `Найдено новых копий: ${r.added}` : 'Новых копий не найдено'); a.rerender(); return autoSend(a); });
+    .then((r) => { if (r) toast(r.err && !r.added ? r.err : r.added ? `Найдено новых копий: ${r.added}` : 'Новых копий не найдено'); a.rerender(); });
   setTimeout(() => a.rerender(), 50);
   return false;
 };
-acts['pr.sendAll'] = () => {
+acts['pr.sendAll'] = async () => {
   const a = app();
+  if(!await ask('Отправить претензии по проверенным вами находкам? Сомнительные не попадут в отправку.','Отправить претензии'))return false;
   sendAllClaims(a, { onStep: (t) => { const el = document.getElementById('pr-state'); if (el) el.textContent = t; } })
     .then((r) => { toast(r.n ? `Отправлено претензий: ${r.n}${r.miss ? ` · без почты: ${r.miss} — откройте их вручную` : ''}` : 'Отправить не удалось: у этих сайтов не нашлось почты — откройте их вручную'); a.rerender(); });
   return false;
 };
-changes['pr.auto'] = async (v, el) => { const a = app(); await a.store.saveSettings({ piracy: { ...(a.ctx().settings.piracy || {}), auto: !!el.checked } }); if (el.checked) autoSend(a); };
+changes['pr.auto'] = async (v, el) => { const a = app(); await a.store.saveSettings({ piracy: { ...(a.ctx().settings.piracy || {}), auto: !!el.checked } }); };
 acts['pr.add'] = () => {
   const a = app(), c = a.ctx(), books = (c.wbooks || []).filter((b) => b.status !== 'idea');
   openSheet('Пиратская копия', `<label>Ссылка на страницу с книгой</label><input name="url" type="url" required placeholder="https://…">
     <label>Книга</label><select name="book">${books.map((b) => `<option value="${b.id}">${esc(b.title)}</option>`).join('')}</select>`, async (fd) => {
-    const url = String(fd.get('url') || '').trim(), host = hostOf(url), b = books.find((x) => x.id === fd.get('book'));
+    const url = publicEvidenceUrl(fd.get('url')), host = hostOf(url), b = books.find((x) => x.id === fd.get('book'));
     if (!host || !b) { toast('Проверьте ссылку'); return false; }
     if (isLegit(host) && !(await ask(`${host} — известный магазин или соцсеть. Всё равно добавить?`, 'Добавить'))) return false;
-    await a.store.put('w_piracy', { id: findId(url), url, host, bookId: b.id, title: plainTitle(b.title), why: 'добавлено вручную', sure: true, status: 'new', foundAt: new Date().toISOString() });
+    if((a.ctx().data.w_piracy||[]).some(x=>x.bookId===b.id&&exactEvidenceKey(x.url)===exactEvidenceKey(url))){toast('Этот адрес уже есть у этой книги.');return false;}
+    await a.store.put('w_piracy', { id:findId(url+'|'+b.id),url,host,bookId:b.id,title:plainTitle(b.title),why:'Добавлено вручную; нужна проверка владельцем.',sure:false,status:'new',foundAt:new Date().toISOString() });
   }, { submitText: 'Добавить' });
   return false;
 };
 // окно письма: почты (ищутся при открытии), текст, «Открыть в почте» / «Скопировать», потом — «Отправила»
 acts['pr.write'] = (d) => {
   const a = app(), c = a.ctx(), f = get(d.id);
-  if (!f) return false;
+  if (!claimAllowed(f)) {toast('Сначала подтвердите, что именно выложено.');return false;}
   const k = d.k;
   const letter = (verifiedHost = false) => k === 'host'
     ? letterHost(f, bookOf(c, f), meOf(c), c.today, { verifiedHost })
@@ -208,6 +222,7 @@ acts['pr.write'] = (d) => {
       ${k !== 'host' && !to.length ? `<p class="small" style="margin:6px 0 0"><button class="link" type="button" data-act="pr.write" data-id="${f.id}" data-k="host">Проверить IP-провайдера</button></p>` : ''}</div>`;
   };
   openSheet(k === 'host' ? `Оператор IP / хостинг · ${f.host}` : k === 'formal' ? `Заявление · ${f.host}` : `Сайту · ${f.host}`, `${mailBox(f.contacts)}
+    ${k !== 'host' ? '<label for="pr-manual-email">Вручную проверенный адрес сайта</label><input id="pr-manual-email" type="email" placeholder="abuse@example.org">' : ''}
     ${k === 'host' ? '<label class="d-check small"><input type="checkbox" id="pr-verified-host"> Я проверила: этот получатель действительно размещает незаконную копию на своих серверах. Использовать прямое требование об удалении.</label>' : ''}
     <label style="margin-top:10px">Тема</label><input id="pr-subj" value="${esc(L.subject)}" readonly>
     <label>Письмо</label><textarea id="pr-body" rows="12" style="font-size:14px;line-height:1.5">${esc(L.body)}</textarea>
@@ -215,8 +230,9 @@ acts['pr.write'] = (d) => {
     ${k === 'formal' ? '<p class="small muted" style="margin:8px 0 0">По закону в заявлении указывают паспортные данные и телефон — впишите их сами вместо квадратных скобок.</p>' :
       '<label class="d-check small"><input type="checkbox" id="pr-manual-confirm"> Я уже отправила письмо самостоятельно или подала жалобу через форму (повторно не отправлять)</label>'}`,
   k === 'formal' ? null : async () => {
+    if(!claimAllowed(get(f.id))){toast('Находка больше не подтверждена.');return false;}
     const ct = (get(f.id) || f).contacts;
-    const override = k === 'host' ? (document.getElementById('pr-manual-email')?.value || '').trim().toLowerCase() : '';
+    const override = (document.getElementById('pr-manual-email')?.value || '').trim().toLowerCase();
     if (override && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(override)) { toast('Укажите корректный email проверенного хостинга'); return false; }
     const to = override ? [override] : toOf(ct);
     const sentManually = !!document.getElementById('pr-manual-confirm')?.checked;
@@ -250,7 +266,7 @@ acts['pr.write'] = (d) => {
   return false;
 };
 acts['pr.refresh'] = async (d) => {
-  const f = get(d.id); if (!f) return false;
+  const f = get(d.id); if (!claimAllowed(f)) return false;
   toast('Проверяю контакты по IP и RDAP…');
   try {
     const ct = await findContacts(f);
@@ -262,7 +278,7 @@ acts['pr.refresh'] = async (d) => {
 acts['pr.copy'] = () => { copyRich(document.getElementById('pr-body')?.value || ''); toast('Письмо скопировано'); return false; };
 acts['pr.search'] = (d) => {
   const f = get(d.id);
-  if (!f) return false;
+  if (!claimAllowed(f)) return false;
   openSheet(`Убрать из поиска · ${f.host}`, `<p class="small">Поисковики убирают страницу из выдачи по заявке автора. В форме понадобятся: ссылка на пиратскую страницу, ссылка на вашу книгу и ваше имя.</p>
     <label>Пиратская страница</label><input value="${esc(f.url)}" readonly onclick="this.select()">
     <label>Ваша книга</label><input value="${esc(bookOf(app().ctx(), f).link || 'ссылка на книгу на Литнете')}" readonly onclick="this.select()">
@@ -270,21 +286,13 @@ acts['pr.search'] = (d) => {
   async () => { await patch(get(f.id) || f, { status: 'search', searchAt: new Date().toISOString() }); }, { submitText: 'Подала заявки' });
   return false;
 };
-// «Да, моя книга»: сомнительная находка становится обычной; с автопилотом претензия уходит сразу
-acts['pr.mine'] = async (d) => {
-  const f = get(d.id); if (!f) return;
-  await patch(f, { sure: true, why: 'вы подтвердили, что книга ваша' });
-  const a = window.__app, auto = a.ctx().settings.piracy?.auto && canSend();
-  toast(auto ? 'Подтверждено — претензия уходит' : 'Подтверждено — находка в «Новых»', { undo: () => patch(get(d.id), { sure: false, why: f.why || '' }) });
-  if (auto) autoSend(a);
-};
 // «Нет, висит»: проверка ошиблась — цепочка идёт дальше, неделю не спрашиваем снова
 acts['pr.still'] = async (d) => { const f = get(d.id); if (!f) return false; await patch(f, { goneMaybe: false, stillAt: new Date().toISOString() });
   const s = nextStep({ ...f, goneMaybe: false, stillAt: new Date().toISOString() }, app().ctx().today); toast(`Поняла — давим дальше${s && !s.wait ? `: ${s.text.charAt(0).toLowerCase() + s.text.slice(1)}` : ''}`); };
 // Литнет: форма «Пиратские ресурсы» уже заполнена — ID автора, книга, псевдоним, все живые пиратские ссылки на эту книгу
 acts['pr.litnet'] = (d) => {
-  const a = app(), c = a.ctx(), f = get(d.id); if (!f) return false;
-  const live = (c.data.w_piracy || []).filter((x) => x.bookId === f.bookId && !['gone', 'skip'].includes(x.status) && x.sure !== false);
+  const a = app(), c = a.ctx(), f = get(d.id); if (!claimAllowed(f)) return false;
+  const live = (c.data.w_piracy || []).filter((x) => x.bookId === f.bookId && !['gone', 'skip'].includes(x.status) && claimAllowed(x));
   const urls = [...new Set(live.map((x) => x.url))], pen = c.settings.pseudonym || '', title = bookOf(c, f).title;
   let id = authorIdOf(c.settings.piracy?.litnetId || '', pen) || knownLitnetAuthorId(pen);
   const href = () => litnetFormUrl({ authorId: id, title, pen, urls });
@@ -303,17 +311,6 @@ acts['pr.litnet'] = (d) => {
   const inp = document.getElementById('pr-lid'), link = document.getElementById('pr-lform');
   const upd = () => { id = authorIdOf(inp.value, pen); link.href = href(); };
   inp?.addEventListener('input', upd);
-  // ID нет — ищу на странице книги на Литнете (карточка автора «Имя Автор • N книг» → …-u12345678)
-  if (!id) {
-    const links = [bookOf(c, f).link, ...(c.wbooks || []).map((b) => b.direct?.link)].filter((u) => /litnet\.com\/[a-z]{2}\/book\//.test(u || ''));
-    (async () => {
-      for (const u of [...new Set(links)].slice(0, 3)) {
-        try { const r = await fetch('https://r.jina.ai/' + u); if (!r.ok) continue; const got = authorIdOf(await r.text(), pen);
-          if (got && inp && !inp.value) { inp.value = got; upd(); document.getElementById('pr-lid-h').textContent = 'Нашла на странице вашей книги. Проверьте: цифры после «-u» в адресе вашей страницы.'; return; } } catch { /* следующая книга */ }
-      }
-      if (inp) inp.placeholder = 'например, 12345678';
-    })();
-  }
   return false;
 };
 // Всё отправлено, а копия висит: последние рычаги
@@ -332,7 +329,61 @@ acts['pr.skip'] = async (d) => {
   const f = get(d.id);
   if (!f) return;
   await patch(f, { status: 'skip', skipLen: 0, skipCheckAt: new Date().toISOString() });
-  // запомнить, сколько текста на странице сейчас: появится полный текст — находка вернётся (recheckSkipped)
-  pageLen(f.url).then((n) => { const g = get(d.id); if (n && g?.status === 'skip') patch(g, { skipLen: n }); });
   toast('Эту страницу больше не показываю. Другие страницы этого сайта буду находить, как обычно', { undo: () => patch(get(d.id), { status: f.status || 'new' }) });
 };
+
+function groupedRows(c,list){
+  return groupEvidence(list).map(group=>group.length===1?row(c,group[0]):`<div class="pr-group"><div class="small muted" style="padding:8px">Подтверждённые зеркала · ${group.length} адреса. У каждого адреса свой статус.</div>${group.map(f=>row(c,f)).join('')}</div>`).join('');
+}
+const attachmentValid=v=>typeof v==='string'&&v.length<=615000&&/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(v);
+acts['pr.evidence']=(d)=>{
+  const f=get(d.id);if(!f)return false;
+  const e=f.evidence||{},shot=f.ownerScreenshot;
+  const original=publicEvidenceUrl(e.original||bookOf(app().ctx(),f).link||'');
+  const packet=[`Книга: ${f.title||''}`,`Адрес находки: ${publicEvidenceUrl(f.url)||'не указан'}`,`Официальная публикация: ${original||'не указана'}`,`Впервые обнаружено: ${f.foundAt||'неизвестно'}`,`Последнее наблюдение в поиске: ${e.at||'нет данных'}`,`Источник: ${e.snapshot?.source||'нет данных'}`,`Статус: ${evidenceLabel(f)}`,`Снимок страницы: ${attachmentValid(shot?.data)?'приложен владельцем '+shot.at:'не приложен'}`].join('\n');
+  const sameBook=app().ctx().data.w_piracy.filter(x=>x.bookId===f.bookId);
+  const options=sameBook.some(x=>x.mirrorOf===f.id)?[]:sameBook.filter(x=>x.id!==f.id&&!x.mirrorOf&&publicEvidenceUrl(x.url));
+  openSheet('Доказательства · только в вашем аккаунте',`<textarea readonly rows="9">${esc(packet)}</textarea><p class="small">Автоматически сохраняются метаданные выдачи, не снимок страницы и не текст книги. Если вы проверили страницу сами, здесь можно сохранить собственный снимок (PNG/JPG/WebP до 450 КБ). Не добавляйте личные данные.</p>
+    ${attachmentValid(shot?.data)?`<p><a download="evidence.${shot.data.startsWith('data:image/jpeg')?'jpg':shot.data.startsWith('data:image/webp')?'webp':'png'}" href="${esc(shot.data)}">Скачать сохранённый снимок</a></p><label><input type="checkbox" name="remove"> Удалить снимок</label>`:''}
+    <label for="pr-shot">Приложить снимок</label><input id="pr-shot" type="file" name="shot" accept="image/png,image/jpeg,image/webp">
+    <label for="pr-original">Адрес официальной публикации</label><input id="pr-original" type="url" name="original" value="${esc(original)}" placeholder="https://…">
+    <label for="pr-mirror">Это зеркало другой находки?</label><select id="pr-mirror" name="mirror"><option value="">Не связывать</option>${options.map(x=>`<option value="${esc(x.id)}"${f.mirrorOf===x.id?' selected':''}>${esc(x.url)}</option>`).join('')}</select>
+    <label class="d-check small"><input type="checkbox" name="mirror-confirm"> Я проверила, что выбранные адреса ведут к одной и той же копии.</label><p class="small muted">Ссылки не удаляются, каждая остаётся доступной.</p>`,async fd=>{
+    const current=get(d.id);if(!current)return false;
+    const raw=String(fd.get('original')||'').trim(),norm=publicEvidenceUrl(raw);
+    if(raw&&!norm){toast('Укажите обычную публичную ссылку на официальную публикацию.');return false;}
+    const change=fd.get('shot');let image=fd.get('remove')?null:current.ownerScreenshot||null;
+    if(change?.size){
+      if(change.size>450*1024||!/^image\/(?:png|jpeg|webp)$/i.test(change.type)){toast('Нужен PNG, JPG или WebP до 450 КБ.');return false;}
+      const sig=new Uint8Array(await change.slice(0,12).arrayBuffer());
+      const valid=change.type==='image/png'&&[137,80,78,71,13,10,26,10].every((v,i)=>sig[i]===v)
+        || change.type==='image/jpeg'&&[255,216,255].every((v,i)=>sig[i]===v)
+        || change.type==='image/webp'&&String.fromCharCode(...sig.slice(0,4))==='RIFF'&&String.fromCharCode(...sig.slice(8,12))==='WEBP';
+      if(!valid){toast('Тип содержимого не совпал с типом картинки.');return false;}
+      const data=await new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=no;reader.readAsDataURL(change);});
+      if(!attachmentValid(data)){toast('Не удалось прочитать снимок.');return false;}
+      image={data,at:new Date().toISOString()};
+    }
+    const mirror=String(fd.get('mirror')||'');
+    if(mirror&&mirror!==current.mirrorOf&&!fd.get('mirror-confirm')){toast('Для связи зеркал подтвердите совпадение.');return false;}
+    const rows=app().ctx().data.w_piracy,latest=get(d.id);
+    if(!latest||mirror&&(!rows.find(x=>x.id===mirror&&x.bookId===latest.bookId&&!x.mirrorOf&&x.id!==latest.id)||rows.some(x=>x.mirrorOf===latest.id))){toast('Связь изменилась в другом окне. Обновите список.');return false;}
+    await patch(latest,{ownerScreenshot:image,mirrorOf:mirror||null,evidence:{...(latest.evidence||{}),original:norm}});
+  },{submitText:'Сохранить доказательства'});
+  return false;
+};
+acts['pr.mine']=(d)=>{
+  const f=get(d.id);if(!f||!publicEvidenceUrl(f.url))return false;
+  openSheet('Проверка владельцем',`<p>Проверьте находку и официальную публикацию. Совпадения в поиске недостаточно. Подтверждение здесь не отправляет претензию.</p>
+    <label for="pr-kind">Что вы действительно увидели?</label><select id="pr-kind" name="kind" required><option value="">Выберите</option><option value="full">Моя книга целиком</option><option value="paid">Моя платная глава</option></select>
+    <label for="pr-ch-date">Дата официального выхода главы, если известна</label><input id="pr-ch-date" name="chapter" type="date">
+    <label><input type="checkbox" name="confirmed" required> Я проверила, что это мой текст и выложен без разрешения.</label>`,async fd=>{
+    const current=get(d.id);if(!current||!fd.get('confirmed')||!['full','paid'].includes(fd.get('kind'))){toast('Подтвердите результат проверки.');return false;}
+    const chapter=String(fd.get('chapter')||'');
+    if(chapter&&(!/^\d{4}-\d{2}-\d{2}$/.test(chapter)||!Number.isFinite(Date.parse(chapter))||Date.parse(chapter)>Date.now())){toast('Проверьте дату выхода.');return false;}
+    await patch(current,{sure:true,ownerEvidence:{kind:fd.get('kind'),chapterDate:chapter||null,at:new Date().toISOString(),manualOnly:true},why:'Владелица подтвердила нарушение. Претензия не отправлена.'});
+    toast('Проверка сохранена. Письмо не отправлено.');
+  },{submitText:'Подтвердить проверку'});
+  return false;
+};
+

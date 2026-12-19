@@ -4,7 +4,7 @@ import { num, fmtDate, plural } from '../../../js/format.js';
 import { releaseTiming, launchForecast } from '../../../js/insights.js';
 import { loadSite, patchSiteBook, sameTitle, SITE_ADMIN } from '../../../js/sitepub.js';
 import { siteState } from './mysite.js';
-import { launchChecklist, launchTimeline } from '../launchlist.js';
+import { launchChecklist, launchTimeline, launchMode, LAUNCH_STANDARD, LAUNCH_LITNET } from '../launchlist.js';
 import { leakParts, partKey } from '../partreads.js';
 import { bookIdFor } from '../../../js/calc.js';
 import { mailQueue, mailSent } from './mail.js';
@@ -28,6 +28,7 @@ import { bookSeg } from './legend.js';
 import { BOOK_GENRES, bookGenres, bookTags, uniqueWords } from '../bookmeta.js';
 import { synText, synTab } from '../synopsis.js';
 import * as drive from '../drive.js';
+import { recentWriting } from '../editor-resume.js';
 import { loadArchive } from './archive.js';
 import { addDays } from '../../../js/calc.js';
 import { finishEvent, removeEvent, chapterEvent, chapterUnset, syncFinish } from '../sync.js';
@@ -235,6 +236,7 @@ export function bookPage(a, id) {
   const sch = bookSchedule(b, c.today);
   // главы можно открыть в редакторе — для Google Документов
   const canEdit = !!b.fileId && b.mimeType === drive.MIME.doc;
+  const resumed = canEdit ? recentWriting(a.store.user?.uid, [b]) : null;
   // цели по книге и данные для графиков
   const bookGoals = c.data.w_goals.filter((g) => !goalOver(c, g) && g.bookId === b.id).map((g) => ({ g, st: goalStatus(g, b, c.today) }));
   const fin = bookGoals.find((x) => x.g.type === 'finish' && x.st.active);
@@ -249,10 +251,11 @@ export function bookPage(a, id) {
   const T = (k, title, html, o = {}) => ({ k, title, html, ...o });
   const cLeft = contests.map((x) => contestStatus(x, b, c.today).daysLeft).filter((d) => d != null && d >= 0).sort((x, y) => x - y)[0];
   const posts = blogBookCard(c, b.id), ms = manuscriptInfo(b), syn = svcInfo(b, 'synopsis'), genre = bookGenres(b)[0];
-  const LT = (b.status || 'progress') === 'progress' ? launchTimeline({ book: b, site: siteState() || null, campaigns: c.data.campaigns || [], contests, mailQueue: mailQueue(c.settings), days: c.data.days || [], today: c.today, discountId: bookIdFor(b.title) }) : [];
-  const LC = launchChecklist({ book: b, site: siteState() || null, settings: c.settings, campaigns: c.data.campaigns || [], contests, mailQueue: mailQueue(c.settings), mailSent: mailSent(c.settings), piracy: c.data.w_piracy || [], today: c.today });
+  const launchSite = siteState();
+  const LT = (b.status || 'progress') === 'progress' ? launchTimeline({ book: b, site: launchSite, campaigns: c.data.campaigns || [], contests, mailQueue: mailQueue(c.settings), days: c.data.days || [], today: c.today, discountId: bookIdFor(b.title) }) : [];
+  const LC = launchChecklist({ book: b, site: launchSite, settings: c.settings, campaigns: c.data.campaigns || [], contests, mailQueue: mailQueue(c.settings), mailSent: mailSent(c.settings), piracy: c.data.w_piracy || [], today: c.today });
   const more = tiles('book', [
-    ...((b.status || 'progress') === 'progress' ? [T('launch', 'Запуск', launchCard(c, b, LC, LT), { icon: 'sparkle', sub: LC.next ? `${LC.done} из ${LC.total} · ${LC.next.text.toLowerCase()}` : `${LC.done} из ${LC.total} — всё готово` })] : []),
+    ...((b.status || 'progress') === 'progress' ? [T('launch', 'Запуск', launchCard(c, b, LC, LT), { icon: 'sparkle', sub: launchProgress(LC) })] : []),
     T('contests', 'Конкурсы', bookContests(c, b, contests), { icon: 'plan', sub: contests.length ? `${contests.length} ${plural(contests.length, ['конкурс', 'конкурса', 'конкурсов'])}${cLeft != null ? ` · ${cLeft} дн.` : ''}` : 'отправить на конкурс' }),
     T('ideas', 'Идеи', `  <div class="card"><div class="row between"><h2 style="margin:0">Идеи к книге</h2><button data-act="idea.newFor" data-book="${b.id}">+ Идея</button></div>
     ${ideas.length ? `<div class="list" style="margin-top:6px">${ideas.slice(0, IDEAS_MAX).map((x) => `<a class="item row between" href="#" data-act="idea.open" data-id="${x.id}" data-book="${b.id}"><span>${ic('ideas')} ${esc(ideaTitle(x))}</span><span class="small muted">${(x.comments || []).length ? `${(x.comments || []).length} комм.` : ''}</span></a>`).join('')}</div>
@@ -311,7 +314,7 @@ export function bookPage(a, id) {
   ], ic);
   const html = `<div class="bk-top"><a class="btn back" href="#" data-act="go" data-to="/books">← Все книги</a>${bookSeg(b, 'book')}</div>
   ${headCard(c, b, p)}
-  <div class="card"><div class="row between"><h2 style="margin:0">Главы и выкладка</h2><div class="row">${canEdit ? `<button data-act="ch.add" data-id="${b.id}" title="Отдельная вкладка в Google Документе">+ Глава</button>` : ''}<button class="primary" data-act="pub.mark" data-id="${b.id}">Отметить выкладку</button></div></div>
+  <div class="card"><div class="row between"><h2 style="margin:0">Главы и выкладка</h2><div class="row">${resumed ? `<button data-act="ed.resume" data-to="${esc(resumed.to)}" data-id="${esc(b.id)}" data-chapter="${esc(resumed.title)}" data-tab="${esc(resumed.tabId)}" title="${esc(resumed.title)}">Продолжить писать</button>` : ''}${canEdit ? `<button data-act="ch.add" data-id="${b.id}" title="Отдельная вкладка в Google Документе">+ Глава</button>` : ''}<button class="primary" data-act="pub.mark" data-id="${b.id}">Отметить выкладку</button></div></div>
     ${chs.length ? chaptersBlock() : `<p class="small muted" style="margin:8px 0 0">${canEdit ? 'Глав пока нет. Нажмите «+ Глава» — в Google Документе появится новая вкладка.' : 'Глав пока нет. Когда отмечаете выкладку, просто впишите название главы.'}</p>`}
     ${(b.status || 'progress') === 'progress' ? releaseTip(c) : ''}${forecastTip(c, b)}
 </div>
@@ -775,11 +778,38 @@ function timelineHtml(ev, today) {
   const days = Object.keys(byDay).sort(), next = days.find((d) => d >= today);
   return `<div class="lt-cal"><div class="mk-sub" style="margin-top:16px">Календарь запуска</div>${days.map((d) => `<div class="lt-day${d < today ? ' past' : ''}${d === today ? ' now' : ''}${d === next && d !== today ? ' next' : ''}">
     <div class="lt-date"><b>${d.slice(8, 10)}.${d.slice(5, 7)}</b><span>${d === today ? 'сегодня' : wd(d)}</span></div>
-    <div class="lt-ev">${byDay[d].map((e) => `<div><i style="background:${KIND_DOT[e.kind]}"></i><span>${esc(e.text)}${e.sub ? ` <span class="muted">· ${esc(e.sub)}</span>` : ''}${e.planned && d >= today ? ' <span class="muted">· по таймеру</span>' : ''}</span></div>`).join('')}</div></div>`).join('')}</div>`;
+    <div class="lt-ev">${byDay[d].map((e) => `<div><i style="background:${KIND_DOT[e.kind]}"></i><span>${esc(e.text)}${e.sub ? ` <span class="muted">· ${esc(e.sub)}</span>` : ''}${e.kind === 'chapter' ? ` <span class="muted">· ${e.planned ? (d <= today ? 'план; выход не подтверждён' : 'запланировано') : 'отмечено как выложенное'}</span>` : e.planned && e.kind === 'mail' ? ` <span class="muted">· ${d <= today ? 'отправка не подтверждена' : 'в очереди'}</span>` : ''}</span></div>`).join('')}</div></div>`).join('')}</div>`;
 }
+function launchProgress(L) {
+  const count = `${L.done} из ${L.total}`;
+  if (L.next) return `${count} · ${L.next.text.toLowerCase()}`;
+  if (L.unknown) return `${count} · не всё проверено`;
+  return `${count} · ${L.mode === LAUNCH_LITNET ? 'обязательное заполнено' : 'всё готово по списку'}`;
+}
+
+acts['wbook.launchMode'] = async (d) => {
+  const a = app(), b = a.ctx().wbooksById[d.id];
+  if (!b || ![LAUNCH_STANDARD, LAUNCH_LITNET].includes(d.mode) || launchMode(b) === d.mode) return;
+  await a.store.patch('w_books', b.id, { launchMode: d.mode });
+  toast(d.mode === LAUNCH_LITNET ? 'Для этой книги: сначала Литнет' : 'Для этой книги: полный чек-лист');
+};
+
 function launchCard(c, b, L, T = []) {
+  const litnet = L.mode === LAUNCH_LITNET;
+  const rows = (items) => `<div class="list">${items.map((x) => {
+    const status = x.ok ? '✓' : x.ok === null ? '—' : '○';
+    const contents = `<span><span class="${x.ok ? 'up' : x.ok === null || x.soft ? 'muted' : 'warnc'}" style="display:inline-block;width:20px">${status}</span><b style="font-weight:${x.ok ? 500 : 600}">${esc(x.text)}</b><span class="sub" style="margin-left:24px">${esc(x.hint)}</span></span>`;
+    if (x.action === 'pub.mark') return `<button type="button" class="item row between" data-act="pub.mark" data-id="${esc(b.id)}" data-pf="Литнет" data-ch="${esc(x.chapter)}" style="text-align:left;width:100%;gap:12px">${contents}</button>`;
+    const dest = x.href ? `href="${esc(x.href)}"` : `href="#" data-act="go" data-to="${esc(x.to)}"`;
+    return `<a class="item row between" ${dest} style="gap:12px">${contents}</a>`;
+  }).join('')}</div>`;
   return `<div class="card"><div class="row between"><h2 style="margin:0">Запуск книги</h2><span class="small muted">${L.done} из ${L.total}</span></div>
+    <div class="seg" role="group" aria-label="Чек-лист этой книги" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">
+      <button type="button"${!litnet ? ' class="on"' : ''} aria-pressed="${!litnet}" data-act="wbook.launchMode" data-id="${esc(b.id)}" data-mode="${LAUNCH_STANDARD}">Полный чек-лист</button>
+      <button type="button"${litnet ? ' class="on"' : ''} aria-pressed="${litnet}" data-act="wbook.launchMode" data-id="${esc(b.id)}" data-mode="${LAUNCH_LITNET}">Сначала Литнет</button>
+    </div>
+    ${litnet ? '<p class="small muted" style="margin:8px 0 0">Режим только для этой книги. Сайт, рассылка, рекламная метка и реклама не нужны для старта. Ничего не публикуется и не отправляется из чек-листа.</p>' : ''}
     <div class="progress" style="margin:10px 0 6px"><i style="width:${L.total ? (L.done / L.total * 100).toFixed(0) : 0}%"></i></div>
-    <div class="list">${L.items.map((x) => `<a class="item row between" ${x.href ? `href="${x.href}"` : `href="#" data-act="go" data-to="${x.to}"`} style="gap:12px"><span><span class="${x.ok ? 'up' : x.ok === null || x.soft ? 'muted' : 'warnc'}" style="display:inline-block;width:20px">${x.ok ? '✓' : '○'}</span><b style="font-weight:${x.ok ? 500 : 600}">${esc(x.text)}</b><span class="sub" style="margin-left:24px">${esc(x.hint)}</span></span></a>`).join('')}</div>
-    <p class="small muted" style="margin:10px 0 0">Пункты отмечаются сами — по данным книги, сайта, Почты, рекламы и поиска пиратов.</p>${timelineHtml(T, c.today)}</div>`;
+    ${litnet ? `${rows(L.items.filter((x) => !x.soft))}<details style="margin-top:12px"><summary class="small">Дополнительно, если понадобится</summary>${rows(L.items.filter((x) => x.soft))}</details>` : rows(L.items)}
+    <p class="small muted" style="margin:10px 0 0">Список показывает отметки в Мастерской и данные подключённых разделов, а не проверяет публикацию на Литнете.</p>${timelineHtml(T, c.today)}</div>`;
 }

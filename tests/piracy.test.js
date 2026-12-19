@@ -94,7 +94,7 @@ test('пираты: подтвержденному хостингу направ
 });
 
 test('пираты: письма и следующий шаг', () => {
-  const f = { id: 'p1', url: 'https://pirat.ru/b/1', host: 'pirat.ru', title: T, status: 'new', foundAt: '2026-11-11T10:00:00Z' };
+  const f = { id: 'p1', url: 'https://pirat.ru/b/1', host: 'pirat.ru', title: T, status: 'new', ownerEvidence: { kind:'full', at:'2026-11-11T10:00:00Z' }, foundAt: '2026-11-11T10:00:00Z' };
   const book = { title: T, link: 'https://litnet.com/ru/book/x-b1' }, me = { name: 'Иванова Анна Петровна', email: 'a@ya.ru', pen: A };
   const L = letterSite(f, book, me, '2026-11-11');
   assert.match(L.subject, /^ДОСУДЕБНАЯ ПРЕТЕНЗИЯ: .*Звериная тропа/);
@@ -158,3 +158,28 @@ test('поиск из браузера: по 2 запроса книги в де
   assert.deepEqual(new Set([0, 1, 2].flatMap((d) => dayQueries(qs, d))).size, 5);
   assert.deepEqual(dayQueries(['x', 'y'], 7), ['x', 'y']);
 });
+
+
+test('piracy evidence keeps a suspected copy separate from verified ownership', async () => {
+  const {publicEvidenceUrl,exactEvidenceKey,makeEvidence,claimAllowed,autoClaimAllowed,groupEvidence,evidencePriority,mergeObservation}=await import('../writer/js/piracy-evidence.js');
+  const f={id:'a',bookId:'bookA',url:'https://copy.example.org/read',status:'new',sure:true};
+  assert.equal(claimAllowed(f),false);
+  assert.equal(publicEvidenceUrl('https://192.168.1.1/page'),'');
+  assert.equal(publicEvidenceUrl('https://reader.example.org/?token=do-not-store'),'');
+  assert.equal(exactEvidenceKey('https://copy.example.org/read?utm_source=x&id=2#link'),'https://copy.example.org/read?id=2');
+  const e=makeEvidence({url:f.url,title:'полная версия',snip:'Do not persist this passage'},{original:'https://author.example.org/book',at:'2027-01-03T08:00:00.000Z'});
+  assert.equal(e.allegation,'full_hint');
+  assert.equal(JSON.stringify(e).includes('Do not persist'),false);
+  const reopened=mergeObservation({...f,status:'skip'},e,'search');
+  assert.equal(reopened.status,'new');
+  assert.equal(reopened.sure,false);
+  assert.equal(claimAllowed(reopened),false);
+  const confirmed={...f,ownerEvidence:{kind:'paid',chapterDate:'2027-01-02',at:'2027-01-03T08:00:00.000Z',manualOnly:true}};
+  assert.equal(claimAllowed(confirmed),true);
+  assert.equal(autoClaimAllowed(confirmed),false);
+  assert.equal(evidencePriority(confirmed,Date.parse('2027-01-04')),0);
+  const second={...f,id:'b',url:'https://copy.example.org/download'};
+  assert.equal(groupEvidence([f,second]).length,2);
+  assert.deepEqual(groupEvidence([f,{...second,mirrorOf:'a'}]).map(g=>g.map(x=>x.id)),[['a','b']]);
+});
+

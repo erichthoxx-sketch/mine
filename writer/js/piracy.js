@@ -1,3 +1,4 @@
+import { claimAllowed, groupEvidence } from './piracy-evidence.js';
 // «Защита от пиратов» (11.11.2026, владелица: «автоматический и бесплатный поиск сливов, сразу почта пиратов, досудебка»).
 // Чистые функции: что искать, как разобрать выдачу поисковика, что считать пиратской копией, чьи почты брать,
 // тексты писем (сайту → хостингу → поисковикам) и какое действие следующее. Сеть — в piracyscan.js.
@@ -277,13 +278,13 @@ export const knownLitnetAuthorId = (pen = '') =>
 export function piracyTodos(finds = [], today) {
   const live = finds.filter((f) => f.status !== 'gone' && f.status !== 'skip'), out = [];
   const fresh = live.filter((f) => !f.status || f.status === 'new');
-  const doubt = fresh.filter((f) => f.sure === false);
-  if (doubt.length) out.push({ id: 'piracy-ask', date: today, text: `Пираты: проверить, ваша ли книга, — ${doubt.length}`, sub: [...new Set(doubt.map((f) => f.host))].slice(0, 4).join(', ') });
-  const sureNew = fresh.filter((f) => f.sure !== false);
-  if (sureNew.length) out.push({ id: 'piracy-new', date: today, text: `Пираты: ${sureNew.length} ${sureNew.length === 1 ? 'новая копия' : sureNew.length < 5 ? 'новые копии' : 'новых копий'} — отправить письма`, sub: [...new Set(sureNew.map((f) => f.host))].slice(0, 4).join(', ') });
+  const doubt=groupEvidence(fresh.filter(f=>!claimAllowed(f)));
+  if(doubt.length)out.push({id:'piracy-ask',date:today,text:`Пираты: проверить находки — ${doubt.length}`,sub:[...new Set(doubt.flat().map(f=>f.host))].slice(0,4).join(', ')});
+  const ready=groupEvidence(fresh.filter(claimAllowed));
+  if(ready.length)out.push({id:'piracy-new',date:today,text:`Пираты: ${ready.length} ${ready.length===1?'новая копия':ready.length<5?'новые копии':'новых копий'} — проверить перед отправкой`,sub:[...new Set(ready.flat().map(f=>f.host))].slice(0,4).join(', ')});
   for (const f of live) {
     const s = nextStep(f, today);
-    if (s && !s.wait && (s.k === 'host' || s.k === 'search' || s.k === 'confirm' || s.k === 'litnet')) out.push({ id: 'piracy-' + f.id + '-' + s.k, date: today, text: `Пираты, ${f.host}: ${s.text.charAt(0).toLowerCase() + s.text.slice(1)}`, sub: plainTitle(f.title || '') });
+    if (s && !s.wait && (claimAllowed(f)||s.k==='confirm') && (s.k === 'host' || s.k === 'search' || s.k === 'confirm' || s.k === 'litnet')) out.push({ id: 'piracy-' + f.id + '-' + s.k, date: today, text: `Пираты, ${f.host}: ${s.text.charAt(0).toLowerCase() + s.text.slice(1)}`, sub: plainTitle(f.title || '') });
   }
   return out.slice(0, 6);
 }
@@ -305,3 +306,4 @@ export function skipToRecheck(finds = [], nowMs = Date.now(), n = 6) {
   return finds.filter((f) => f.status === 'skip' && f.url && nowMs - (Date.parse(f.skipCheckAt || 0) || 0) >= SKIP_RECHECK_DAYS * 864e5)
     .sort((a, b) => (Date.parse(a.skipCheckAt || 0) || 0) - (Date.parse(b.skipCheckAt || 0) || 0)).slice(0, n);
 }
+

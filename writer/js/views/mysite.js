@@ -3,7 +3,7 @@
 import { ic } from '../../../js/icons.js';
 import { esc, acts, forms, changes, toast, openSheet } from '../../../js/ui.js';
 import { fmtDate, plural } from '../../../js/format.js';
-import { loadSite, loadSubs, patchSiteBook, sameTitle, SITE_URL, SITE_ADMIN } from '../../../js/sitepub.js';
+import { loadSite, loadSiteRaw, loadSubs, patchSiteBook, matchSiteBook, SITE_URL, SITE_ADMIN } from '../../../js/sitepub.js';
 import { fragText, fragChars, fitFree, LITNET_FREE_MAX } from '../sitefrag.js';
 import { siteChecks, SITE_LINK, domainInfo } from '../sitecheck.js';
 import { addDays } from '../../../js/calc.js';
@@ -96,16 +96,40 @@ export function mySiteView(a) {
 const nf = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
 const annOf = (b) => String(b.svc?.annotation || b.promo?.annotation || '').trim();
 const hookOf = (b) => String(b.legend?.idea?.logline || '').trim();
+const siteMatch = (books, b) => matchSiteBook(books, { id: b.siteBookId, title: b.title });
+const checkedPage = (s) => !s.hidden && s.page
+  ? s.page + (s.page.includes('?') ? '&' : '?') + 'v=' + Date.now()
+  : '';
+const previewText = (t) => {
+  const full = String(t || '').trim(), sample = full.slice(0, 400);
+  return full ? esc(sample) + (full.length > sample.length ? '…' : '') : '<em>Нет текста</em>';
+};
+const diffBox = (before, after) => `<div class="small" style="overflow-wrap:anywhere;white-space:pre-wrap"><b>Сейчас:</b> ${previewText(before)}<br><b>Будет:</b> ${previewText(after)}</div>`;
+async function siteTarget(b) {
+  const data = await loadSiteRaw();
+  const raw = siteMatch(data?.books, b);
+  if (!raw) throw new Error('Не найдена однозначная связь с книгой сайта. Проверьте ее в админке.');
+  return raw;
+}
+async function rememberSiteBook(b, id, fields = {}) {
+  try {
+    await app().store.patch('w_books', b.id, { siteBookId: id, ...fields });
+    toast('Записано в настройках сайта. Проверьте боевую страницу.');
+  } catch {
+    toast('Данные записаны на сайт, но связь в Мастерской не сохранилась. Проверьте боевую страницу.');
+  }
+  load(true);
+}
 function booksOnSite(c) {
   if (!st.site) return '';
-  const pairs = c.wbooks.filter((b) => b.status !== 'idea' && !b.archived).map((b) => [b, st.site.books.find((x) => sameTitle(x.title, b.title))]).filter(([, s]) => s);
+  const pairs = c.wbooks.filter((b) => b.status !== 'idea' && !b.archived).map((b) => [b, siteMatch(st.site.books, b)]).filter(([, s]) => s);
   if (!pairs.length) return '';
   const what = (s) => [s.ann ? 'аннотация' : '', s.tagline ? 'крючок' : '', s.frag ? `фрагмент ${nf(s.frag)} зн.` : ''].filter(Boolean).join(' · ') || 'тексты пока не заполнены';
   const fragNow = (b, s) => (s.frag ? `до «${b.siteFragUpto || '…'}», ${nf(s.frag)} зн.` : 'нет');
   return `<div class="psec-h"><h2>Книги на сайте</h2></div>
   <div class="card list">${pairs.map(([b, s]) => `<div class="item site-bk"><div><b>${esc(b.title)}</b>
       <span class="sub">${esc([s.ann ? 'аннотация' : '', s.tagline ? 'крючок' : ''].filter(Boolean).join(' · ') || 'аннотации и крючка пока нет')} · фрагмент: ${esc(fragNow(b, s))}</span></div>
-    <div class="site-bk-acts"><button class="small-btn" data-act="site.frag" data-id="${esc(b.id)}">Бесплатный фрагмент</button>
+    <div class="site-bk-acts">${checkedPage(s) ? `<a class="small-btn" href="${esc(checkedPage(s))}" target="_blank" rel="noopener noreferrer">Проверить боевую страницу</a>` : '<span class="sub">Скрыта от читательниц</span>'}<button class="small-btn" data-act="site.frag" data-id="${esc(b.id)}">Бесплатный фрагмент</button>
       <button class="small-btn" data-act="site.push" data-id="${esc(b.id)}">Аннотация и крючок</button></div></div>`).join('')}
     <p class="small muted" style="margin:8px 0 0">Аннотация — из вкладки «Аннотация» Документа, крючок — из Легенды («О чём книга — одной фразой»), фрагмент — главы из Документа.</p></div>`;
 }
@@ -124,32 +148,31 @@ const fragSum = (chs, i) => {
 acts['site.frag'] = async (d) => {
   const b = app().ctx().wbooksById[d.id];
   if (!b) return false;
-  let chs;
-  try { chs = await bookChapters(b); } catch (e) { toast(e.message); return false; }
+  let chs, raw;
+  try { raw = await siteTarget(b); chs = await bookChapters(b); } catch (e) { toast(e.message); return false; }
   if (!chs.length) { toast('В Документе нет глав'); return false; }
-  fragSheet(b, chs);
+  fragSheet(b, chs, raw);
   return false;
 };
-export function fragSheet(b, chs) {
+export function fragSheet(b, chs, raw) {
   const was = chs.findIndex((x) => x.title === b.siteFragUpto);
   const sel = was >= 0 ? was : Math.min(fitFree(chs), 2);
-  push = { b, chs };
-  const onSite = st.site?.books.find((x) => sameTitle(x.title, b.title))?.frag;
+  push = { b, chs, raw };
+  const onSite = raw.frag;
   openSheet('Бесплатный фрагмент на сайте', `<p class="small muted" style="margin-top:0">«${esc(b.title)}». Нажмите на последнюю главу, которую можно прочитать на сайте бесплатно: все главы до неё уйдут на сайт. Берите не больше, чем открыто бесплатно на Литнете.</p>
     <div class="frag-list">${chs.map((x, i) => `<label class="frag-row${i <= sel ? ' on' : ''}"><input type="radio" name="upto" value="${i}"${i === sel ? ' checked' : ''} data-chg="site.fragpick">
       <span class="frag-ok">${ic('check')}</span><span class="frag-t">${esc(String(x.title || '').split('\n')[0])}</span><span class="frag-n">${nf(x.chars || 0)} зн.</span></label>`).join('')}</div>
     <p class="frag-sum" id="frag-sum">${fragSum(chs, sel)}</p>
+    <div id="frag-diff">${diffBox(raw.frag, fragText(chs, sel))}</div>
     ${onSite ? '<button type="button" class="link small" data-act="site.fragoff" data-id="' + esc(b.id) + '">Убрать фрагмент с сайта</button>' : ''}`,
   async (fd) => {
     const i = Number(fd.get('upto'));
-    if (!(i >= 0)) { toast('Выберите главу'); return false; }
+    if (!Number.isInteger(i) || i < 0 || !chs[i]) { toast('Выберите главу'); return false; }
     if (fragChars(chs, i) > LITNET_FREE_MAX) { toast('Больше 200 000 знаков — по правилам Литнета столько бесплатно выкладывать нельзя'); return false; }
     try {
       const u = app().store.auth?.currentUser;
-      await patchSiteBook(b.title, { frag: fragText(chs, i) }, u ? await u.getIdToken() : '');
-      await app().store.patch('w_books', b.id, { siteFragUpto: chs[i].title });
-      toast(`Фрагмент на сайте: ${String(chs[0].title).split('\n')[0]} — ${String(chs[i].title).split('\n')[0]}`);
-      load(true);
+      await patchSiteBook(b.title, { frag: fragText(chs, i) }, u ? await u.getIdToken() : '', { id: raw.id, before: raw });
+      await rememberSiteBook(b, raw.id, { siteFragUpto: chs[i].title });
     } catch (e) { toast(e.message); return false; }
   }, { submitText: 'Поставить на сайт' });
 }
@@ -157,6 +180,7 @@ changes['site.fragpick'] = (v) => {
   const i = Number(v);
   document.querySelectorAll('.frag-row').forEach((el, k) => el.classList.toggle('on', k <= i));
   const el = document.getElementById('frag-sum'); if (el && push) el.textContent = fragSum(push.chs, i);
+  const diff = document.getElementById('frag-diff'); if (diff && push) diff.innerHTML = diffBox(push.raw.frag, fragText(push.chs, i));
   return false;
 };
 acts['site.fragoff'] = async (d) => {
@@ -164,10 +188,11 @@ acts['site.fragoff'] = async (d) => {
   if (!b) return false;
   try {
     const u = app().store.auth?.currentUser;
-    await patchSiteBook(b.title, { frag: '' }, u ? await u.getIdToken() : '');
-    await app().store.patch('w_books', b.id, { siteFragUpto: '' });
+    if (push?.b?.id !== b.id) throw new Error('Откройте предпросмотр фрагмента заново.');
+    const raw = push.raw;
+    await patchSiteBook(b.title, { frag: '' }, u ? await u.getIdToken() : '', { id: raw.id, before: raw });
     document.getElementById('sheet')?.close();
-    toast('Фрагмент убран с сайта'); load(true);
+    await rememberSiteBook(b, raw.id, { siteFragUpto: '' });
   } catch (e) { toast(e.message); }
   return false;
 };
@@ -177,10 +202,12 @@ acts['site.push'] = async (d) => {
   if (!b) return false;
   const ann = annOf(b), hook = hookOf(b);
   if (!ann && !hook) { toast('Нет ни аннотации (вкладка «Аннотация» в Документе), ни крючка (Легенда → «О чём книга — одной фразой»)'); return false; }
-  const row = (k, on, label, sub) => `<label class="row" style="gap:10px;align-items:flex-start;margin:0 0 14px"><input type="checkbox" name="${k}"${on ? ' checked' : ''}${on ? '' : ' disabled'} style="margin-top:3px"><span><b>${label}</b><span class="sub" style="display:block">${sub}</span></span></label>`;
+  let raw;
+  try { raw = await siteTarget(b); } catch (e) { toast(e.message); return false; }
+  const row = (k, on, label, sub) => `<label class="row" style="gap:10px;align-items:flex-start;margin:0 0 14px"><input type="checkbox" name="${k}"${on ? ' checked' : ''}${on ? '' : ' disabled'} style="margin-top:3px"><span><b>${label}</b><div class="sub" style="display:block">${sub}</div></span></label>`;
   openSheet('Аннотация и крючок на сайте', `<p class="small muted" style="margin-top:0">«${esc(b.title)}» — отметьте, что заменить на сайте.</p>
-    ${row('ann', !!ann, 'Аннотация', ann ? esc(ann.slice(0, 140)) + (ann.length > 140 ? '…' : '') : 'в Документе нет вкладки «Аннотация»')}
-    ${row('hook', !!hook, 'Крючок', hook ? esc(hook) : 'в Легенде пусто поле «О чём книга — одной фразой»')}`,
+    ${row('ann', !!ann, 'Аннотация', ann ? diffBox(raw.ann, ann) : 'в Документе нет вкладки «Аннотация»')}
+    ${row('hook', !!hook, 'Крючок', hook ? diffBox(raw.tagline, hook) : 'в Легенде пусто поле «О чём книга — одной фразой»')}`,
   async (fd) => {
     const patch = {};
     if (fd.get('ann') && ann) patch.ann = ann;
@@ -188,9 +215,8 @@ acts['site.push'] = async (d) => {
     if (!Object.keys(patch).length) { toast('Ничего не отмечено'); return false; }
     try {
       const u = app().store.auth?.currentUser;
-      await patchSiteBook(b.title, patch, u ? await u.getIdToken() : '');
-      toast('Обновлено на сайте: ' + [patch.ann && 'аннотация', patch.tagline && 'крючок'].filter(Boolean).join(', '));
-      load(true);
+      await patchSiteBook(b.title, patch, u ? await u.getIdToken() : '', { id: raw.id, before: raw });
+      await rememberSiteBook(b, raw.id);
     } catch (e) { toast(e.message); return false; }
   }, { submitText: 'Обновить на сайте' });
   return false;

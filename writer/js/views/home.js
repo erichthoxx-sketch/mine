@@ -14,6 +14,7 @@ import { domainInfo } from '../sitecheck.js';
 import { marketingNeeds, planItems } from './plan.js';
 import { writtenChart } from '../wcharts.js';
 import { archiveWarn, loadArchive } from './archive.js';
+import { recentWriting } from '../editor-resume.js';
 import { fold, more } from '../../../js/ui.js';
 import { weekSummary, finishPace } from '../../../js/insights.js';
 
@@ -97,7 +98,11 @@ function workCard(c, r) {
 // В понедельник и вторник раскрыта сама; дальше — строкой (раскрытие запоминается).
 function weekCard(c) {
   const w = weekSummary(c.data, c.settings, c.today);
-  if (!w.income && !w.was) return '';
+  const isoEnd = list => list.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x||'') && x <= c.today).sort().at(-1);
+  const salesEnd = isoEnd((c.data.sales || []).filter(x => !x.platform || String(x.platform).toLowerCase() === 'литнет').map(x => x.date));
+  const reportEnd = isoEnd((c.data.reports || []).filter(x => x.campaignId && x.spend != null).map(x => x.end));
+  const freshness = `<p class="small muted" style="margin:0 0 8px">${salesEnd ? 'В «Доходах»: последняя запись Литнета ' + fmtDate(salesEnd) : 'В «Доходах»: дат записей Литнета нет'}<br>${reportEnd ? 'Последний период отчета о расходах заканчивается ' + fmtDate(reportEnd) + ' (не по всем кампаниям)' : 'Даты отчетов о расходах неизвестны'}</p>`;
+  if (!w.income && !w.was) return `<div class="card hm-week"><h2>Неделя</h2>${freshness}<p class="small muted">Нет подтвержденных сумм для сравнения.</p></div>`;
   // успеть к конкурсу: книга в работе, привязанная к идущему конкурсу «для законченных»
   for (const ct of c.data.w_contests || []) for (const id of contestBookIds(ct)) {
     const b = c.wbooksById[id], fp = b && (b.status || 'progress') === 'progress' && ct.status !== 'done' ? finishPace(b, ct, c.today) : null;
@@ -109,7 +114,7 @@ function weekCard(c) {
     ${w.reasons.length ? `<p class="small muted" style="margin:6px 0 0">${esc(w.reasons.join(' · '))}</p>` : ''}
     ${w.ads.length ? `<h3>Реклама</h3><div class="list">${w.ads.map((x) => `<div class="item"><b>${esc(x.name)}</b><div class="small ${KIND[x.kind]}">${esc(x.text.charAt(0).toUpperCase() + x.text.slice(1))}${x.est ? ' <span class="muted">(расход — оценка)</span>' : ''}</div></div>`).join('')}</div>` : ''}
     ${w.todo.length ? `<h3>На эту неделю</h3><div class="list">${w.todo.slice(0, 5).map((x) => `<div class="item small">${esc(x.text)}</div>`).join('')}</div>` : ''}`;
-  return `<div class="card hm-week"><div class="row between"><h2 style="margin:0">Неделя</h2><span class="small muted">${fmtDate(w.from).slice(0, 5)}–${fmtDate(w.to).slice(0, 5)}</span></div><div style="margin-top:10px">${body}</div></div>`;
+  return `<div class="card hm-week"><div class="row between"><h2 style="margin:0">Неделя</h2><span class="small muted">${fmtDate(w.from).slice(0, 5)}–${fmtDate(w.to).slice(0, 5)}</span></div><div style="margin-top:10px">${freshness}${body}</div></div>`;
 }
 
 export function homeView(a) {
@@ -141,9 +146,10 @@ export function homeView(a) {
     <div class="small muted chart-cap">${[avg7.length ? `в среднем ${zn(Math.round(avg7.reduce((a2, x) => a2 + x.value, 0) / avg7.length))} в день за неделю` : '', best && best.value ? `лучший день — ${fmtDate(best.date).slice(0, 5)}: ${zn(best.value)}` : '', target ? `пунктир — норма по целям (${zn(target)})` : ''].filter(Boolean).join(' · ')}</div></div>` : '';
   // ---- новая Главная (13.11.2026, её просьба: «красивую, функциональную, удобную… сейчас просто всё понапихано») ----
   // Сверху одно главное — сегодняшний текст и кнопка «Продолжить писать»; месяц — тихой строкой; справа дела дня и неделя; ниже книги и ритм.
-  const main = inWork.slice().sort((x, y) => (y.today || 0) - (x.today || 0) || (y.wrote || 0) - (x.wrote || 0))[0]?.b || null;
+  const resumed = recentWriting(a.store.user?.uid, c.wbooks);
+  const main = resumed?.book || inWork.slice().sort((x, y) => (y.today || 0) - (x.today || 0) || (y.wrote || 0) - (x.wrote || 0))[0]?.b || null;
   const lastTab = main ? [...(main.tabs || [])].reverse().find((x) => x.counted !== false && /^(пролог|глава|эпилог)/i.test(x.title || '')) : null;
-  const goTo = main ? (main.fileId && lastTab ? `/ed/${main.id}/${encodeURIComponent(lastTab.title)}` : `/book/${main.id}`) : '/books';
+  const goTo = resumed?.to || (main ? (main.fileId && lastTab ? `/ed/${main.id}/${encodeURIComponent(lastTab.title)}` : `/book/${main.id}`) : '/books');
   const todayCh = sum('today'), share = target ? Math.min(1, todayCh / target) : 0, left = target ? Math.max(0, target - todayCh) : 0;
   const wd = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'][new Date(t + 'T00:00:00Z').getUTCDay()];
   const monthInc = sumSeries(incomeSeries(c.data.sales, [], from, t));
@@ -153,7 +159,7 @@ export function homeView(a) {
         ${target ? `<div class="hm-goal"><div class="progress ${share >= 1 ? 'ok' : ''}"><i style="width:${(share * 100).toFixed(1)}%"></i></div><div class="small muted">${share >= 1 ? 'Норма на сегодня выполнена' : `до нормы ещё ${num(left)} из ${num(target)}`}${avg7.length ? ` · в среднем ${num(Math.round(avg7.reduce((a2, x) => a2 + x.value, 0) / avg7.length))} в день за неделю` : ''}</div></div>`
           : `<div class="small muted">${avg7.length ? `в среднем ${num(Math.round(avg7.reduce((a2, x) => a2 + x.value, 0) / avg7.length))} зн. в день за неделю` : 'цели на день нет — поставьте её в Планере'}</div>`}
       </div>
-      <div class="hm-act"><button class="primary" data-act="go" data-to="${esc(goTo)}">${main ? `Продолжить писать${lastTab && main.fileId ? ` · ${esc(lastTab.title)}` : ''}` : 'Добавить книгу'}</button>${main ? `<span class="small muted">«${esc(main.title)}»</span>` : ''}</div>
+      <div class="hm-act"><button class="primary" data-act="${resumed ? 'ed.resume' : 'go'}" data-to="${esc(goTo)}"${resumed ? ` data-id="${esc(main.id)}" data-chapter="${esc(resumed.title)}" data-tab="${esc(resumed.tabId)}"` : ''}>${main ? `Продолжить писать${(resumed?.title || (main.fileId && lastTab?.title)) ? ` · ${esc(resumed?.title || lastTab.title)}` : ''}` : 'Добавить книгу'}</button>${main ? `<span class="small muted">«${esc(main.title)}»</span>` : ''}</div>
       <div class="hm-month"><span class="small muted">${fmtMonthCap(mk).split(' ')[0]}</span>
         ${stale ? `<button class="link" data-act="wbook.refresh" title="Пересчитать по Google Диску">${refreshing.on ? 'считаю…' : 'пересчитать написанное'}</button>` : `<span><b>${alNum(sum('wrote'))}</b> а.л.</span>`}
         <button class="link" data-act="home.chapters" title="Какие главы и откуда"><b>${sum('chapters') + sum('timers')}</b> ${plural(sum('chapters') + sum('timers'), ['глава', 'главы', 'глав'])}${sum('timers') ? ` <span class="muted">(${sum('timers')} на таймере)</span>` : ''}</button>

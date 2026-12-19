@@ -475,6 +475,13 @@ details.trash-item > summary .sub { color: var(--muted); }
 .editor p { margin: 0 0 .7em; text-indent: 1.4em; }
 .ed-foot { position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); display: flex; justify-content: flex-end; padding: 10px 0; background: linear-gradient(transparent, var(--bg) 30%); }
 .ed-draft .link { padding: 0 4px; }
+.ed-save-warning .link, .ed-draft .link { min-height: 36px; }
+.ed-archive-status { margin: 8px 0 12px; }
+.ed-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-block: 16px; }
+.ed-compare > section { min-width: 0; border: 1px solid var(--line); padding: 12px; border-radius: 12px; }
+.ed-compare .editor { max-height: 51vh; overflow: auto; overflow-wrap: anywhere; min-height: 0; padding: 4px; }
+@media (max-width: 640px) { .ed-compare { grid-template-columns: minmax(0, 1fr); } .ed-compare .editor { max-height: 32vh; } }
+
 a.ch-link { color: var(--text); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .editor p { text-indent: 1.2em; }
 /* приоритетные показы */
@@ -3400,7 +3407,7 @@ button[data-act="l.lesson"] { display: none; }
 @media (min-width: 901px) {
   .ed-focus-btn { display: inline-flex !important; }
   html.ed-focus, html.ed-focus body { background: var(--paper, var(--surface)); }
-  html.ed-focus nav.tabs, html.ed-focus .top, html.ed-focus .demo, html.ed-focus .ed-draft { display: none !important; }
+  html.ed-focus nav.tabs, html.ed-focus .top, html.ed-focus .demo, html.ed-focus .ed-draft:not(.ed-save-warning) { display: none !important; }
   html.ed-focus.app-writer #app { padding: 0 !important; }
   html.ed-focus.app-writer main { max-width: none; padding: 0; margin: 0; }
   /* панель — отдельная «капсула» по центру, не прилеплена к краю; пока печатаешь — исчезает, шевельнула мышью — вернулась */

@@ -1,0 +1,77 @@
+<!doctype html><meta charset="utf-8"><title>Workshop editor save-safety regression</title>
+<link rel="stylesheet" href="../css/style.css"><div id="host"></div><div id="toast" hidden></div>
+<dialog id="sheet"><form id="sheetForm"></form></dialog><pre id="result">RUNNING</pre>
+<script type="module">
+import {editorView} from '../writer/js/views/editor.js';
+import {acts,installHandlers} from '../js/ui.js';
+import * as drive from '../writer/js/drive.js';
+import {findTab,blocksText,contentToBlocks,saveRequests,contentEnd} from '../writer/js/docedit.js';
+const check=(x,msg)=>{if(!x)throw Error(msg)};
+const book={id:'savebook',fileId:'mock-editor-save-safety',title:'Test',mimeType:drive.MIME.doc,tabs:[{title:'Глава 1',chars:20},{title:'Глава 2',chars:20}]};
+let title='Глава 1';
+const host=document.getElementById('host'), result=document.getElementById('result');
+const app={ui:{route:'/ed/savebook/1'},store:{user:{uid:'test'},put:async()=>{}},ctx:()=>({wbooksById:{savebook:book},settings:{archive:{lastRun:'2026-12-10',ok:false}}}),rerender(){const r=editorView(app,book.id,title);host.innerHTML=r.html;r.after?.();},go(){},};
+window.__app=app; installHandlers(()=>app.rerender());
+const wait=async(fn)=>{for(let i=0;i<130;i++){if(fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('timeout: '+document.getElementById('edstat')?.textContent)};
+const status=()=>document.getElementById('edstat')?.textContent || '';
+const edit=(html)=>{const el=document.getElementById('ed');el.innerHTML=html;el.dispatchEvent(new Event('input'));};
+const click=(act)=>document.querySelector('[data-act="'+act+'"]').click();
+const text=async(tabId)=>blocksText(contentToBlocks(findTab(await drive.getChapterDoc(book.fileId),tabId).documentTab.body.content));
+async function open(t){title=t;app.rerender();await wait(()=>document.getElementById('ed'));}
+try {
+ await drive.connect();
+ await open('Глава 1');
+ check(status().includes('Загружено из Google'),'initial source mislabelled');
+ check(document.querySelector('.ed-archive-status')?.textContent.includes('есть ошибки'),'separate archive status missing');
+ edit('<p>FIRST <b>safe</b></p>');
+ await wait(()=>status().includes('сохранён на устройстве'));
+ click('ed.save');
+ await wait(()=>status().includes('Сохранено в Google'));
+ check(await text('t.1')==='FIRST safe','confirmed content differs');
+ check(!localStorage.getItem('ed:savebook:Глава 1'),'draft not cleared after confirmation');
+ edit('<p>SECOND <i>mine</i></p>');
+ await wait(()=>status().includes('сохранён на устройстве'));
+ const doc=await drive.getChapterDoc(book.fileId), tab=findTab(doc,'t.1');
+ await drive.docUpdate(book.fileId,saveRequests([{st:{},runs:[{t:'REMOTE differs'}]}],'t.1',contentEnd(tab.documentTab.body.content)),{revisionId:doc.revisionId});
+ click('ed.save');
+ await wait(()=>status().includes('Версии различаются'));
+ check(await text('t.1')==='REMOTE differs','conflict overwrote remote');
+ click('ed.compare');
+ check(document.querySelector('.ed-compare')?.textContent.includes('SECOND mine'),'comparison local missing');
+ check(document.querySelector('.ed-compare')?.textContent.includes('REMOTE differs'),'comparison remote missing');
+ const downloads=[];
+ window.claude={use:async()=>({save:async(file)=>downloads.push(file)})};
+ document.querySelector('#sheet [data-act="ed.exportDraft"]').click();
+ await wait(()=>downloads.length===1);
+ check(downloads[0].data.includes('<i>mine</i>'),'rich draft download failed');
+ document.getElementById('sheet').close();
+
+ const offlineTitle='Глава офлайн';
+ localStorage.setItem('ed:savebook:'+offlineTitle,JSON.stringify({html:'<p>Recovered text</p>',text:'Recovered text',at:'2026-12-10T18:20:00.000Z'}));
+ title=offlineTitle;app.rerender();
+ // open immediately while the failed Google read is still pending
+ click('ed.useDraft');
+ await wait(()=>document.getElementById('ed')?.textContent.includes('Recovered text'));
+ await new Promise(r=>setTimeout(r,100));
+ check(status().startsWith('Google не подключён'),'offline editor overwritten by late result');
+ edit('<p>Recovered text with <b>edits</b></p>');
+ await wait(()=>status().includes('сохранён на устройстве'));
+ check(JSON.parse(localStorage.getItem('ed:savebook:'+offlineTitle)).text==='Recovered text with edits','local edits not retained');
+ click('ed.save'); await wait(()=>status().includes('Сохранение в Google не подтверждено'));
+ check(await text('t.1')==='REMOTE differs','offline save wrote another chapter');
+
+ const store=Storage.prototype.setItem;
+ Storage.prototype.setItem=function(key,value){if(key.startsWith('ed:'))throw new DOMException('quota','QuotaExceededError');return store.call(this,key,value)};
+ edit('<p>RAM only</p>');
+ await wait(()=>status().includes('не сохранилось на устройстве'));
+ check(status().includes('не сохранилось на устройстве'),'storage outage falsely marked safe');
+ click('ed.exportDraft'); await wait(()=>downloads.length===2);
+ check(downloads[1].data.includes('RAM only'),'volatile edits export failed');
+ await open('Глава 2');
+ title=offlineTitle; app.rerender(); await wait(()=>document.querySelector('[data-act="ed.useDraft"]'));
+ click('ed.useDraft');
+ check(document.getElementById('ed').textContent.includes('RAM only'),'volatile edits lost on leaving chapter');
+ Storage.prototype.setItem=store;
+ result.textContent='PASS';
+} catch(e) {result.textContent='FAIL: '+(e.stack||e);}
+</script>

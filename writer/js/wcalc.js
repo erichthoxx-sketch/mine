@@ -30,7 +30,8 @@ export function charsFromDocsJson(doc) {
       // первая строка главы (без названия) — чтобы таблица глав читалась как содержание книги
       const lines = text.replace(/\u000b/g, '\n').split('\n').map((x) => x.trim()).filter(Boolean);
       if (lines[0] && lines[0].length <= 80 && (/^(пролог|эпилог|глава|часть)(?=[\s.,:;!?\d]|$)/i.test(lines[0]) || lines[0].replace(/[.\s]+$/, '') === title.trim())) lines.shift();
-      tabs.push({ title, chars: countChars(text), lead: (lines[0] || '').slice(0, 160) });
+      const tabId = tab.tabProperties?.tabId;
+      tabs.push({ title, ...(tabId ? { tabId } : {}), chars: countChars(text), lead: (lines[0] || '').slice(0, 160) });
       if (/^\s*синопсис/i.test(title) && svc.synopsis == null) svc.synopsis = svcText(text);
       if (/^\s*аннотац/i.test(title) && svc.annotation == null) svc.annotation = svcText(text);
       walk(tab.childTabs);

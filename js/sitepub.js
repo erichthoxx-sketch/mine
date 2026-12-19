@@ -37,25 +37,42 @@ export async function loadSite() {
 
 // Всё содержимое сайта как есть — чтобы «Мастерская» могла обновить у книги аннотацию, крючок, фрагмент
 const LOCAL = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-export async function loadSiteRaw() {
-  if (LOCAL) { try { return JSON.parse(localStorage.getItem('lanaSite.v1') || 'null')?.content || null; } catch { return null; } }
+async function loadSiteSnapshot() {
+  if (LOCAL) { try { return { content: JSON.parse(localStorage.getItem('lanaSite.v1') || 'null')?.content || null }; } catch { return { content: null }; } }
   const r = await fetch(`${BASE}/site/main?key=${firebaseConfig.apiKey}`, { cache: 'no-store' });
-  if (r.status === 404) return null;
+  if (r.status === 404) return { content: null };
   if (!r.ok) throw new Error('site ' + r.status);
-  return JSON.parse((await r.json()).fields?.json?.stringValue || 'null');
+  const doc = await r.json();
+  return { content: JSON.parse(doc.fields?.json?.stringValue || 'null'), updateTime: doc.updateTime };
 }
-// Обновить книгу сайта (найдена по названию) — записывает владелица своим входом (правила: site/* меняет только она)
-export async function patchSiteBook(title, patch, idToken) {
-  const c = await loadSiteRaw();
-  const b = c?.books?.find((x) => sameTitle(x.title, title));
-  if (!b) throw new Error('На сайте нет книги «' + plainTitle(title) + '»');
+export async function loadSiteRaw() { return (await loadSiteSnapshot()).content; }
+
+// Если уже привязана по ID, совпадение заголовка даже не рассматриваем.
+export function matchSiteBook(books, { id, title } = {}) {
+  const matches = (books || []).filter((x) => id ? x.id === id : sameTitle(x.title, title));
+  return matches.length === 1 ? matches[0] : null;
+}
+export async function patchSiteBook(title, patch, idToken, { id, before } = {}) {
+  const { content: c, updateTime } = await loadSiteSnapshot();
+  const b = matchSiteBook(c?.books, { id, title });
+  if (!b) throw new Error('Не найдена однозначная связь с книгой сайта. Проверьте ее в админке.');
+  if (before && Object.keys(patch).some(k => String(b[k] || '') !== String(before[k] || ''))) {
+    throw new Error('Данные на сайте изменились. Откройте предпросмотр заново.');
+  }
   Object.assign(b, patch);
   if (LOCAL) { const d = JSON.parse(localStorage.getItem('lanaSite.v1') || '{}'); d.content = c; localStorage.setItem('lanaSite.v1', JSON.stringify(d)); return b; }
-  const r = await fetch(`${BASE}/site/main?updateMask.fieldPaths=json&updateMask.fieldPaths=at`, {
+  if (!updateTime) throw new Error('Не удалось проверить версию сайта. Попробуйте снова.');
+  const r = await fetch(`${BASE}/site/main?updateMask.fieldPaths=json&updateMask.fieldPaths=at&currentDocument.updateTime=${encodeURIComponent(updateTime)}`, {
     method: 'PATCH', headers: { Authorization: 'Bearer ' + idToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ fields: { json: { stringValue: JSON.stringify(c) }, at: { stringValue: new Date().toISOString() } } }),
   });
-  if (!r.ok) throw new Error(r.status === 403 ? 'Сайт закреплён за другим входом' : 'Не получилось записать на сайт (' + r.status + ')');
+  if (!r.ok) {
+    if (r.status === 400 || r.status === 409 || r.status === 412) {
+      const body = await r.json().catch(() => null);
+      if (r.status !== 400 || body?.error?.status === 'FAILED_PRECONDITION') throw new Error('Данные на сайте изменились. Откройте предпросмотр заново.');
+    }
+    throw new Error(r.status === 403 ? 'Сайт закреплен за другим входом' : 'Не получилось записать на сайт (' + r.status + ')');
+  }
   return b;
 }
 
