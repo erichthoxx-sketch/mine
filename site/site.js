@@ -2,7 +2,7 @@ import { housePreviewBooks, houseSlots, renderHousePreview } from './house-previ
 import { reader, readingShelf, remember, readState } from './reading.js';
 // Сайт автора: главная или страница книги (?kniga=адрес). Сначала — сохранённое в браузере (мгновенно), потом свежее.
 import { publicContent } from './public.js';
-import { fmt, readyBooks, raffleLive, renderHouse, tone, findBook, renderSite, renderBook, renderPrivacy, renderReader, DEFAULT_CONTENT, normalize, safeUrl, esc, MSG_DONE } from './content.js';
+import { fmt, readyBooks, raffleLive, renderHouse, houseHomeCard, tone, findBook, renderSite, renderBook, renderPrivacy, renderReader, DEFAULT_CONTENT, normalize, safeUrl, esc, MSG_DONE } from './content.js';
 import { loadPublic, subscribe, sendLetter, checkHouseMail, subscribeHouse, LOCAL } from './data.js';
 
 const CACHE = 'lanaSite.cache';
@@ -86,7 +86,7 @@ function show(content, imgs) {
   const isBook = !!r && !!bookKey && !readKey;
   if (!r) r = renderSite(content || DEFAULT_CONTENT, imgs || {}); // книги нет (скрыли, сменили адрес) — главная
   if (preview && housePreviewHome && !housePage && !bookKey) {
-    const promo = '<section class="house-card hp-home-promo"><div class="wrap"><div class="lbl">Цикл мини-романов · предпросмотр</div><h2>Высотка</h2><p>'+fmt(c.houseText)+'</p><button class="hp-back" type="button" data-hp-open>Зайти в Дом →</button></div></section>';
+    const promo = houseHomeCard(c, { preview:true });
     const home = renderSite({ ...c, houseOn:false }, imgs || {});
     r = home;
     r.housePromo = promo;
