@@ -3818,3 +3818,28 @@ circle.mk-q-d:hover { fill: var(--text-2); }
 .app-writer .studio-book-head .bh-tax-lines { gap:3px; }
 .app-writer .studio-book-head .bh-tax-row { min-height:20px; }
 @media (max-width:640px) {.app-writer .studio-book-head .bh-taxonomy {grid-column:1/-1}}
+
+/* Карта рукописи: длинные книги помещаются в несколько спокойных рядов, без полос прокрутки. */
+.app-writer .studio-track { flex-wrap:wrap; overflow:visible; padding:2px 0; row-gap:7px; }
+.app-writer .studio-focus-progress { container-type:inline-size; }
+.app-writer .studio-focus .studio-track { display:grid; grid-template-columns:repeat(var(--studio-cols, 9), minmax(0, 44px)); gap:6px; justify-content:start; }
+.app-writer .studio-focus .studio-sep { display:none; }
+.app-writer main .studio-focus .studio-track button.studio-part:not(.primary) {
+  width:100%; min-width:0!important; max-width:none; height:37px;
+  font-size:14px!important; border-radius:6px!important;
+}
+.app-writer .studio-focus .studio-progress-number { margin-bottom:13px; }
+.app-writer .studio-focus .studio-progress-number span { font-size:14px; }
+.app-writer .studio-key { margin-top:10px; font-size:13px; line-height:1.55; gap:5px 16px; }
+.app-writer .studio-key span { gap:7px; }
+.app-writer .studio-key i { width:8px; height:8px; flex:none; }
+.app-writer .studio-focus .studio-key { font-size:13px; color:#e0e0dc; gap:6px 16px; line-height:1.55; }
+.app-writer .studio-key-extra { color:inherit; }
+@container (max-width:350px) {
+  .app-writer .studio-focus .studio-track { grid-template-columns:repeat(auto-fit, minmax(31px, 1fr)); }
+  .app-writer .studio-focus .studio-key { gap:5px 13px; }
+}
+@media (max-width:640px) {
+  .app-writer .studio-focus .studio-track { grid-template-columns:repeat(auto-fit, minmax(31px, 1fr)); }
+  .app-writer main .studio-focus .studio-track button.studio-part:not(.primary) { height:36px; }
+}

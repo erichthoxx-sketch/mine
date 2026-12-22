@@ -88,9 +88,12 @@ function bookContinue(a,b,{light=false}={}) {
 }
 function studioMap(a,b,dark=false) {
   const c=a.ctx(), p=studioProgress(b), pm=pubMap(b), pf='Литнет';
-  const btn = (t,label,n=0) => {
+  const stateFor=t=>{
     const pub=t?pubState(pm[t.title]?.[pf],c.today):null;
-    const state=pub==='done'?'out':pub==='wait'?'scheduled':t?(partVolume(t)>0?'hastext':'draft'):'future';
+    return pub==='done'?'out':pub==='wait'?'scheduled':t?(partVolume(t)>0?'hastext':'draft'):'future';
+  };
+  const btn = (t,label,n=0) => {
+    const state=stateFor(t);
     const title=t?.title || 'Глава '+n+' · еще нет текста';
     const attrs=t&&editible(b)?`data-act="go" data-to="/ed/${esc(b.id)}/${encodeURIComponent(t.title)}"`:!t&&editible(b)?`data-act="ch.add" data-id="${esc(b.id)}" data-chapter="Глава ${n}"`:`data-act="go" data-to="/book/${esc(b.id)}"`;
     return `<button class="studio-part ${state}${n?'':' extra'}" title="${esc(title)}" aria-label="${esc(title)}" ${attrs}><span>${esc(label)}</span><i></i></button>`;
@@ -98,8 +101,18 @@ function studioMap(a,b,dark=false) {
   const pro=p.extras.filter(t=>/^\s*пролог/i.test(t.title)), ep=p.extras.filter(t=>/^\s*эпилог/i.test(t.title));
   if(!p.plan && !p.parts.length) return '<div class="studio-map-empty small muted">Глав пока нет. Укажите план на странице книги.</div>';
   const numbers = p.plan<=120 ? Array.from({length:p.plan},(_,i)=>i+1) : [...new Set([...p.numberMap.keys(),...Array.from({length:20},(_,i)=>i+1)])].sort((a,b)=>a-b);
-  return `<div class="studio-map${dark?' dark':''}"><div class="studio-track">${pro.map(t=>btn(t,'П')).join('')}${pro.length?'<span class="studio-sep"></span>':''}${numbers.map(n=>btn(p.numberMap.get(n),n,n)).join('')}${p.plan>120?`<span class="small">… ${p.plan}</span>`:''}${ep.length?'<span class="studio-sep"></span>':''}${ep.map(t=>btn(t,'Э')).join('')}</div>
-    <div class="studio-key"><span><i class="text"></i>Есть текст</span><span><i class="future"></i>В плане</span><span><i class="scheduled"></i>На таймере</span><span><i class="out"></i>Вышла на Литнете</span></div></div>`;
+  // Balance rows for longer books; on narrow screens CSS reflows without any scroller.
+  const states=new Set([...pro,...numbers.map(n=>p.numberMap.get(n)),...ep].map(stateFor));
+  const count=pro.length+numbers.length+ep.length+(p.plan>120?1:0);
+  const cols=Math.max(1,Math.ceil(count/Math.max(1,Math.ceil(count/11))));
+  const legends=[
+    ['text','Есть текст',states.has('hastext')],
+    ['future','В плане',states.has('future')||states.has('draft')],
+    ['scheduled','На таймере',states.has('scheduled')],
+    ['out','Вышла на Литнете',states.has('out')]
+  ];
+  return `<div class="studio-map${dark?' dark':''}" style="--studio-cols:${cols}"><div class="studio-track">${pro.map(t=>btn(t,'П')).join('')}${pro.length?'<span class="studio-sep"></span>':''}${numbers.map(n=>btn(p.numberMap.get(n),n,n)).join('')}${p.plan>120?`<span class="small">… ${p.plan}</span>`:''}${ep.length?'<span class="studio-sep"></span>':''}${ep.map(t=>btn(t,'Э')).join('')}</div>
+    <div class="studio-key">${legends.filter(([, ,shown])=>!dark||shown).map(([k,label])=>`<span><i class="${k}"></i>${label}</span>`).join('')}${dark&&pro.length?'<span class="studio-key-extra">П — пролог</span>':''}${dark&&ep.length?'<span class="studio-key-extra">Э — эпилог</span>':''}</div></div>`;
 }
 function focusCard(a,c) {
   const list=c.wbooks.filter(isActiveBook), last=recentWriting(a.store.user?.uid,list);
@@ -108,7 +121,7 @@ function focusCard(a,c) {
   const p=studioProgress(b), x=studioResume(a,b), tail=chapterList(b).filter(t=>!isAuthorTab(t.title)).at(-1);
   const tabs=list.length>1?`<div class="studio-focus-tabs" role="tablist" aria-label="Книги в работе">${list.map(k=>`<button type="button" class="studio-focus-tab${k.id===b.id?' on':''}" data-act="studio.focus" data-id="${esc(k.id)}" role="tab" aria-selected="${k.id===b.id}">${esc(k.title)}</button>`).join('')}</div>`:'';
   return `${tabs}<section class="studio-focus"><div class="studio-focus-copy"><span class="studio-eyebrow">В работе сейчас</span><h2>${esc(b.title)}</h2><p>${esc(x?.title || tail?.title || 'Рукопись')}${!x&&tail?.lead?' · '+esc(tail.lead.slice(0,60)):''}</p><div class="studio-focus-actions">${bookContinue(a,b,{light:true})}${editible(b)&&(x||tail)?`<a class="studio-open" href="#" data-act="go" data-to="/book/${esc(b.id)}">Открыть книгу</a>` : ''}</div></div>
-    <div class="studio-focus-progress"><div class="studio-progress-number"><b>${p.written}</b><span>${p.planned?' / '+p.planned:''} глав с текстом</span></div>${studioMap(a,b,true)}${p.extras.some(t=>/^\s*пролог/i.test(t.title))?'<small>Пролог отдельно</small>':''}</div>
+    <div class="studio-focus-progress"><div class="studio-progress-number"><b>${p.written}</b><span>${p.planned?' / '+p.planned:''} глав с текстом</span></div>${studioMap(a,b,true)}</div>
     <a class="studio-focus-cover" href="#" data-act="go" data-to="/book/${esc(b.id)}">${b.cover?`<img src="${esc(b.cover)}" alt="">`:`<div class="cover-ph">${esc(b.title)}</div>`}</a></section>`;
 }
 function cycleSelector(c,a) {
