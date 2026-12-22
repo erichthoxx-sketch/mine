@@ -137,6 +137,21 @@ export function nextChapterTab(doc) {
   return { title: `Глава ${n + 1}`, index: at ? at.index : (doc.tabs || []).length, ...(at?.parentTabId ? { parentTabId: at.parentTabId } : {}) };
 }
 
+// A chosen future chapter may be earlier than an already existing chapter; keep siblings in order.
+export function chapterTabPlacement(doc, title) {
+  const m=/^\s*глава\s+(\d+)(?!\d|[.,]\d)(?=$|[\s.:,;!?—–-])/i.exec(title||'');
+  if(!m)return nextChapterTab(doc);
+  const target=Number(m[1]);let before=null;
+  const walk=(list,parentTabId)=> (list||[]).forEach((t,index)=>{
+    const x=/^\s*глава\s+(\d+)(?!\d|[.,]\d)(?=$|[\s.:,;!?—–-])/i.exec(t.tabProperties?.title||'');
+    if(x&&Number(x[1])>target&&(!before||Number(x[1])<before.n))before={n:Number(x[1]),index,parentTabId};
+    walk(t.childTabs,t.tabProperties?.tabId);
+  });
+  walk(doc.tabs);
+  if(!before)return nextChapterTab(doc);
+  return {title,index:before.index,...(before.parentTabId?{parentTabId:before.parentTabId}:{})};
+}
+
 // строка — название главы («Глава 3.», «Пролог», «Глава пятая. Утро»)
 export const isChapterTitle = (t) => { const v = String(t || '').trim(); return v.length > 0 && v.length <= 80 && /^(пролог|эпилог|глава|часть)(?=[\s.,:;!?\d]|$)/i.test(v); };
 

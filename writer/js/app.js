@@ -54,7 +54,7 @@ const app = {
   get theme() { return theme; },
   setTheme(t) { theme = t; try { localStorage.setItem('theme', t); } catch { /* ок */ } applyTheme(); render(); },
   rerender: () => render(),
-  go(path) { ui.route = path; render(); window.scrollTo(0, 0); },
+  go(path) { ui.route = path; if(path.startsWith('/ed/')) ui.studioFocus=decodeURIComponent(path.split('/')[2]||''); render(); window.scrollTo(0, 0); },
   ctx: () => getCtx(),
 };
 window.__app = app;
@@ -144,7 +144,7 @@ function render() {
   afterFn = r.after || null;
   afterFn?.();
 }
-acts.go = (d) => { ui.route = d.to; window.scrollTo(0, 0); };
+acts.go = (d) => { ui.route = d.to; if(d.to.startsWith('/ed/')) ui.studioFocus=decodeURIComponent(d.to.split('/')[2]||''); window.scrollTo(0, 0); };
 // широкий экран: меню слева, колонка «Сегодня» справа
 const wide = () => window.matchMedia('(min-width: 1180px)').matches;
 let rt, wasWide = wide(); window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (wide() !== wasWide) { wasWide = wide(); render(); } else afterFn?.(); }, 150); });

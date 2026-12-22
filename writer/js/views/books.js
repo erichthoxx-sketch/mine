@@ -29,6 +29,7 @@ import { BOOK_GENRES, bookGenres, bookTags, uniqueWords } from '../bookmeta.js';
 import { synText, synTab } from '../synopsis.js';
 import * as drive from '../drive.js';
 import { recentWriting } from '../editor-resume.js';
+import { studioCycles, bookCycle, cycleName, isActiveBook, filteredBooks, chapterNumber, partVolume, studioProgress, chooseFocus } from '../studio-catalog.js';
 import { loadArchive } from './archive.js';
 import { addDays } from '../../../js/calc.js';
 import { finishEvent, removeEvent, chapterEvent, chapterUnset, syncFinish } from '../sync.js';
@@ -39,7 +40,7 @@ export const STATUS = { idea: 'Идея', progress: 'В процессе', done:
 export const PLATFORMS = ['Литнет', 'Литмаркет', 'Литгород', 'Литрес'];
 const zn = (n) => al(n);
 // объём книги одинаково везде: «19 глав · 7,5 а.л.»
-export const volTxt = (b) => { const n = writtenChapters(b); return n ? `${n} ${plural(n, ['глава', 'главы', 'глав'])} · ${al(b.chars)}` : al(b.chars); };
+export const volTxt = (b) => { const p=studioProgress(b), n=p.written; return n ? `${n} ${plural(n, ['глава', 'главы', 'глав'])} · ${al(p.body)}` : al(p.body); };
 
 // Google Диск: подключён — точка-маркер; не подключён или нет папки — нужная кнопка
 export const driveReady = (c) => drive.driveConfigured && drive.isConnected() && !!c.settings.wBooksFolder;
@@ -72,26 +73,76 @@ function tile(c, b) {
   return `<a href="#" class="cover-tile" data-act="go" data-to="/book/${b.id}">
     <div class="cover">${b.cover ? `<img src="${b.cover}" alt="">` : `<div class="cover-ph"><span>${esc(b.title)}</span></div>`}</div>
     <div class="ct-title">${esc(b.title)}</div>
+    ${cycleName(b,c.settings)?`<span class="studio-tile-cycle">${esc(cycleName(b,c.settings))}</span>`: ''}
     ${bookMeta(c, b)}
     <div class="ct-num">${volTxt(b)}${b.status !== 'done' && today ? ` <span class="up">+${alNum(today)}</span>` : ''}</div></a>`;
 }
 
-export function booksView(a) {
-  const c = a.ctx();
-  const active = c.wbooks.filter((b) => b.status !== 'done' && b.status !== 'idea').length;
-  const html = `
-  <div class="card">
-    <div class="grid3">
-      <div><div class="k small muted">Сегодня написано</div><div class="big">${alNum(c.writtenToday)}</div><div class="small muted">а.л.</div></div>
-      <div><div class="k small muted">За 7 дней</div><div class="big">${alNum(c.writtenWeek)}</div><div class="small muted">а.л.</div></div>
-      <div><div class="k small muted">В работе</div><div class="big">${active}</div><div class="small muted">${plural(active, ['книга', 'книги', 'книг'])}</div></div>
-    </div>
-    ${driveBar(c)}
-  </div>
-  <div class="row between" style="margin:16px 0 10px"><h2 style="margin:0">Книги ${driveDot(c)}</h2><button class="primary" data-act="wbook.new">+ Книга</button></div>
-  ${c.wbooks.length ? `<div class="covers">${c.wbooks.map((b) => tile(c, b)).join('')}</div>` : '<div class="card"><p>Книг пока нет. Нажмите «+ Книга» и выберите файл на Google Диске — или добавьте книгу без файла.</p></div>'}`;
-  return { html };
+const studioResume = (a,b) => recentWriting(a.store?.user?.uid,[b]);
+const editible = b => !!b.fileId && (!b.mimeType || b.mimeType === drive.MIME.doc);
+function bookContinue(a,b,{light=false}={}) {
+  const x = studioResume(a,b), ch = chapterList(b).filter(t=>!isAuthorTab(t.title)).at(-1);
+  const to = x?.to || (editible(b) && ch ? '/ed/'+encodeURIComponent(b.id)+'/'+encodeURIComponent(ch.title) : '/book/'+encodeURIComponent(b.id));
+  const text = x || (editible(b)&&ch) ? 'Продолжить писать' : 'Открыть книгу';
+  return `<button class="primary studio-resume${light?' studio-inverse':''}" data-act="${x?'ed.resume':'go'}" data-to="${esc(to)}" data-id="${esc(b.id)}" data-chapter="${esc(x?.title||'')}" data-tab="${esc(x?.tabId||'')}">${text}</button>`;
 }
+function studioMap(a,b,dark=false) {
+  const c=a.ctx(), p=studioProgress(b), pm=pubMap(b), pf='Литнет';
+  const btn = (t,label,n=0) => {
+    const pub=t?pubState(pm[t.title]?.[pf],c.today):null;
+    const state=pub==='done'?'out':pub==='wait'?'scheduled':t?(partVolume(t)>0?'hastext':'draft'):'future';
+    const title=t?.title || 'Глава '+n+' · еще нет текста';
+    const attrs=t&&editible(b)?`data-act="go" data-to="/ed/${esc(b.id)}/${encodeURIComponent(t.title)}"`:!t&&editible(b)?`data-act="ch.add" data-id="${esc(b.id)}" data-chapter="Глава ${n}"`:`data-act="go" data-to="/book/${esc(b.id)}"`;
+    return `<button class="studio-part ${state}${n?'':' extra'}" title="${esc(title)}" aria-label="${esc(title)}" ${attrs}><span>${esc(label)}</span><i></i></button>`;
+  };
+  const pro=p.extras.filter(t=>/^\s*пролог/i.test(t.title)), ep=p.extras.filter(t=>/^\s*эпилог/i.test(t.title));
+  if(!p.plan && !p.parts.length) return '<div class="studio-map-empty small muted">Глав пока нет. Укажите план на странице книги.</div>';
+  const numbers = p.plan<=120 ? Array.from({length:p.plan},(_,i)=>i+1) : [...new Set([...p.numberMap.keys(),...Array.from({length:20},(_,i)=>i+1)])].sort((a,b)=>a-b);
+  return `<div class="studio-map${dark?' dark':''}"><div class="studio-track">${pro.map(t=>btn(t,'П')).join('')}${pro.length?'<span class="studio-sep"></span>':''}${numbers.map(n=>btn(p.numberMap.get(n),n,n)).join('')}${p.plan>120?`<span class="small">… ${p.plan}</span>`:''}${ep.length?'<span class="studio-sep"></span>':''}${ep.map(t=>btn(t,'Э')).join('')}</div>
+    <div class="studio-key"><span><i class="text"></i>Есть текст</span><span><i class="future"></i>В плане</span><span><i class="scheduled"></i>На таймере</span><span><i class="out"></i>Вышла на Литнете</span></div></div>`;
+}
+function focusCard(a,c) {
+  const list=c.wbooks.filter(isActiveBook), last=recentWriting(a.store.user?.uid,list);
+  const b=chooseFocus(list,a.ui.studioFocus,last?.book?.id);
+  if(!b)return '';
+  const p=studioProgress(b), x=studioResume(a,b), tail=chapterList(b).filter(t=>!isAuthorTab(t.title)).at(-1);
+  const tabs=list.length>1?`<div class="studio-focus-tabs" role="tablist" aria-label="Книги в работе">${list.map(k=>`<button type="button" class="studio-focus-tab${k.id===b.id?' on':''}" data-act="studio.focus" data-id="${esc(k.id)}" role="tab" aria-selected="${k.id===b.id}">${esc(k.title)}</button>`).join('')}</div>`:'';
+  return `${tabs}<section class="studio-focus"><div class="studio-focus-copy"><span class="studio-eyebrow">В работе сейчас</span><h2>${esc(b.title)}</h2><p>${esc(x?.title || tail?.title || 'Рукопись')}${!x&&tail?.lead?' · '+esc(tail.lead.slice(0,60)):''}</p><div class="studio-focus-actions">${bookContinue(a,b,{light:true})}${editible(b)&&(x||tail)?`<a class="studio-open" href="#" data-act="go" data-to="/book/${esc(b.id)}">Открыть книгу</a>` : ''}</div></div>
+    <div class="studio-focus-progress"><div class="studio-progress-number"><b>${p.written}</b><span>${p.planned?' / '+p.planned:''} глав с текстом</span></div>${studioMap(a,b,true)}${p.extras.some(t=>/^\s*пролог/i.test(t.title))?'<small>Пролог отдельно</small>':''}</div>
+    <a class="studio-focus-cover" href="#" data-act="go" data-to="/book/${esc(b.id)}">${b.cover?`<img src="${esc(b.cover)}" alt="">`:`<div class="cover-ph">${esc(b.title)}</div>`}</a></section>`;
+}
+function cycleSelector(c,a) {
+  const cycle=a.ui.studioCycle||'all';
+  const all=studioCycles(c.settings), tabs=[{id:'all',name:'Все книги'},...all,{id:'none',name:'Вне циклов'}];
+  return `<div class="studio-shelf"><div class="studio-shelf-tabs" role="tablist" aria-label="Циклы">${tabs.map(t=>`<button type="button" class="studio-shelf-tab${t.id===cycle?' on':''}" role="tab" aria-selected="${t.id===cycle}" data-act="studio.filter" data-cycle="${esc(t.id)}">${esc(t.name)} <small>${t.id==='all'?c.wbooks.length:c.wbooks.filter(b=>(bookCycle(b)||'none')===t.id).length}</small></button>`).join('')}</div><button type="button" class="studio-cycle-manage" data-act="studio.cycles" aria-label="Управление циклами" title="Управление циклами">⋯</button></div>`;
+}
+function filteredTiles(a,c) {
+  const opts={cycle:a.ui.studioCycle||'all',status:a.ui.studioStatus||'all',query:a.ui.studioQuery||''};
+  const found=filteredBooks(c.wbooks,opts,c.settings);
+  return found.length?`<div class="covers studio-covers">${found.map(b=>tile(c,b)).join('')}</div>`:'<div class="card"><p class="muted">Книги не найдены.</p></div>';
+}
+export function booksView(a) {
+  const c=a.ctx(), st=a.ui.studioStatus||'all';
+  return {html:`${focusCard(a,c)}
+  ${driveBar(c)}
+  <div class="row between studio-library-title"><h2 style="margin:0">Библиотека ${driveDot(c)}</h2><div class="row">${driveChip(c)}<button class="primary" data-act="wbook.new">+ Книга</button></div></div>
+  ${cycleSelector(c,a)}
+  <div class="studio-filterbar"><div class="studio-status-tabs">${[['all','Все'],['progress','В работе'],['done','Завершенные'],['idea','Идеи']].map(([k,t])=>`<button class="chip${st===k?' on':''}" data-act="studio.status" data-status="${k}">${t}</button>`).join('')}</div><input id="studio-search" value="${esc(a.ui.studioQuery||'')}" placeholder="Найти книгу" aria-label="Найти книгу"></div>
+  <div id="studio-library">${filteredTiles(a,c)}</div>
+  <details class="card studio-library-stats"><summary>Темп письма</summary><div class="grid3"><div><div class="k small muted">Сегодня написано</div><div class="big">${alNum(c.writtenToday)}</div><div class="small muted">а.л.</div></div><div><div class="k small muted">За 7 дней</div><div class="big">${alNum(c.writtenWeek)}</div><div class="small muted">а.л.</div></div><div><div class="k small muted">В работе</div><div class="big">${c.wbooks.filter(isActiveBook).length}</div></div></div></details>`,
+  after:()=>document.getElementById('studio-search')?.addEventListener('input',e=>{a.ui.studioQuery=e.target.value;const el=document.getElementById('studio-library');if(el)el.innerHTML=filteredTiles(a,a.ctx());})};
+}
+acts['studio.focus']=d=>{app().ui.studioFocus=d.id;};
+acts['studio.filter']=d=>{app().ui.studioCycle=d.cycle;};
+acts['studio.status']=d=>{app().ui.studioStatus=d.status;};
+acts['studio.cycles']=()=>{
+  const a=app(), c=a.ctx();
+  openSheet('Циклы',`<div class="list">${studioCycles(c.settings).map(x=>`<div class="item row between"><span>${esc(x.name)}</span><span class="small muted">${c.wbooks.filter(b=>bookCycle(b)===x.id).length}</span></div>`).join('')}</div><label>Новый цикл</label><input name="name" maxlength="160" placeholder="Название цикла" required><p class="small muted">Книгу можно отнести к циклу из ее карточки. Существующие книги и документы не меняются.</p>`,async fd=>{const name=String(fd.get('name')||'').trim();if(!name)return false;const list=studioCycles(a.ctx().settings);if(list.some(x=>x.name.toLowerCase()===name.toLowerCase())){toast('Такой цикл уже есть');return false;}await a.store.saveSettings({studioCycles:[...list,{id:'c'+uid(),name}]});toast('Цикл добавлен');},{submitText:'Добавить'});
+};
+acts['studio.assign']=d=>{
+  const a=app(), c=a.ctx(), b=c.wbooksById[d.id];if(!b)return false;
+  openSheet('Цикл книги',`<label>В какой цикл входит книга?</label><select name="cycle">${opt('','Вне циклов',bookCycle(b))}${studioCycles(c.settings).map(x=>opt(x.id,x.name,bookCycle(b))).join('')}</select>`,async fd=>{const value=String(fd.get('cycle')||'');if(value&&!studioCycles(a.ctx().settings).some(x=>x.id===value))return false;await a.store.patch('w_books',b.id,{studioCycleId:value});toast('Цикл сохранен');},{submitText:'Сохранить'});
+};
 
 // компактная дата «07.10»
 // «уже было выложено» до начала учёта — дата условная, событий нет
@@ -108,11 +159,11 @@ const whenTxt = (n) => (n < 0 ? `просрочено на ${-n} дн.` : n === 
 export const daysTxt = (days) => (days || []).map(Number).sort().map((x) => DOW[x - 1]).join(', ');
 // Прогресс книги: главы (написано / выложено) по примерному плану глав, график выкладки, конкурсы с условием по объёму
 export function progressBlock(c, b) {
-  const t = c.today, s = bookSchedule(b, t), chs = chapterList(b), parts = [];
-  const total = s.planCh || chs.length;
-  if (s.planCh) parts.push(bar('Написано глав', s.written / s.planCh, `${s.written} из ≈${s.planCh}`, s.doneWriting ? 'все главы написаны' : s.finish ? `допишу к ${fmtDate(s.finish)}${b.finishBy ? '' : ' — по темпу'}` : ''));
-  else parts.push(`<div class="small">Написано глав: <b>${s.written}</b> <span class="muted">· укажите, сколько примерно глав в книге, — сроки посчитаются сами</span></div>`);
-  if (total) parts.push(bar('Выложено', s.out / total, `${s.out} из ${s.planCh ? '≈' + s.planCh : total}`, [b.publishStart ? `с ${fmtDate(b.publishStart)}` : '', b.pubDays?.length ? `по графику: ${daysTxt(b.pubDays)}` : '', s.until ? `до ${fmtDate(s.until)}${b.publishUntil ? '' : ' — посчитано'}` : ''].filter(Boolean).join(' · ')));
+  const t = c.today, s = bookSchedule(b, t), chs = chapterList(b), parts = [], sp=studioProgress(b);
+  const total = s.planCh ? s.planCh + chs.filter(t=>chapterNumber(t.title)==null).length : chs.length;
+  if (s.planCh) parts.push(bar('Номерных глав с текстом', sp.written / s.planCh, `${sp.written} из ≈${s.planCh}`, sp.written>=s.planCh ? 'все номерные главы содержат текст' : b.finishBy ? `срок ${fmtDate(b.finishBy)}` : sp.written>=3 && s.finish ? `ориентир ${fmtDate(s.finish)}` : ''));
+  else parts.push(`<div class="small">Номерных глав с текстом: <b>${sp.written}</b> <span class="muted">· укажите, сколько примерно глав в книге, — сроки посчитаются сами</span></div>`);
+  if (total) parts.push(bar('Выложено частей', s.out / total, `${s.out} из ${s.planCh ? '≈' + total : total}`, [b.publishStart ? `с ${fmtDate(b.publishStart)}` : '', b.pubDays?.length ? `по графику: ${daysTxt(b.pubDays)}` : '', s.until ? `до ${fmtDate(s.until)}${b.publishUntil ? '' : ' — посчитано'}` : ''].filter(Boolean).join(' · ')));
   if (s.next) {
     // следующий свободный день выкладки по графику: какую главу и к какому числу
     const d = s.next.date, n = diffD(d, t), when = `${Number(d.slice(8, 10))} ${MON_GEN[Number(d.slice(5, 7)) - 1]}`;
@@ -198,6 +249,7 @@ export function bookPage(a, id) {
   const c = a.ctx();
   const b = c.wbooksById[id];
   if (!b) return { html: '<div class="card"><p>Книга не найдена.</p><a href="#" data-act="go" data-to="/books">← Все книги</a></div>' };
+  if(isActiveBook(b) && a.ui) a.ui.studioFocus=b.id;
   const h = b.history || {};
   const p = pace(h, c.today);
   const contests = c.data.w_contests.filter((x) => contestBookIds(x).includes(b.id)).sort((x, y) => (x.status === 'done') - (y.status === 'done') || (y.end || '').localeCompare(x.end || '') * -1);
@@ -223,10 +275,10 @@ export function bookPage(a, id) {
       const tip = `${st === 'done' ? (v.past ? 'выложена' : 'выложена ' + dm(v.date)) : st === 'wait' ? 'выйдет ' + dm(v.date) : 'отметить выкладку'}`;
       return `<td class="pc"><button class="pm" title="${esc(tip)}" data-act="pub.mark" data-id="${b.id}" data-ch="${esc(ch)}" data-pf="${esc(pf)}">${st === 'done' ? icx('check') : st === 'wait' ? icx('timer') + `<span>${dm(v.date)}</span>` : '<span class="pl-none">—</span>'}</button></td>`;
     };
-    const rest = main.length - nDone - nPlan, leaks = b.reads ? leakParts(b.reads) : {};
+    const rest = main.filter(t=>!stOf(t).some(x=>x==='done'||x==='wait')&&(partVolume(t) == null || partVolume(t)>0)).length, leaks = b.reads ? leakParts(b.reads) : {};
     const row = (t) => `<tr${canEdit ? ` class="ch-row" data-act="go" data-to="/ed/${b.id}/${encodeURIComponent(t.title)}" title="Открыть в редакторе"` : ''}><td><div class="ch-cell"><span class="ch-t">${esc(t.title)}</span>${t.lead ? `<span class="ch-lead">${esc(t.lead)}</span>` : ''}</div>${leaks[partKey(t.title)] ? `<span class="ch-leak" title="На этой главе уходит больше читателей, чем обычно (обычно ${leaks[partKey(t.title)].med} %) — по «Статистике по частям» Литнета">уходят ${Math.round(leaks[partKey(t.title)].drop)} %</span>` : ''}</td>
-        <td class="r" title="${t.chars == null ? '' : alNum(t.chars) + ' а.л.'}">${t.chars == null ? '' : grp(t.chars)}</td>${pfs.map((x) => mark(t.title, x)).join('')}</tr>`;
-    return `<div class="ch-sum">выложено <b>${nDone}</b>${nPlan ? ` · запланировано <b>${nPlan}</b>` : ''}${rest > 0 ? ` · ждут выкладки <b>${rest}</b>` : ''} · ${alNum(b.chars)} а.л.</div>
+        <td class="r" title="${partVolume(t) == null ? '' : alNum(partVolume(t)) + ' а.л.'}">${partVolume(t) == null ? '' : grp(partVolume(t))}</td>${pfs.map((x) => mark(t.title, x)).join('')}</tr>`;
+    return `<div class="ch-sum">выложено <b>${nDone}</b>${nPlan ? ` · запланировано <b>${nPlan}</b>` : ''}${rest > 0 ? ` · ждут выкладки <b>${rest}</b>` : ''} · ${alNum(studioProgress(b).body)} а.л.</div>
       <div class="scroll"><table class="pub-t pub-t2"><colgroup><col><col class="c-al">${pfs.map(() => '<col class="c-pf">').join('')}</colgroup>
       <tr><th>Глава</th><th class="r" title="знаки с пробелами, как считает Литнет">знаков</th>${pfs.map((x) => `<th class="pc">${esc(x)}</th>`).join('')}</tr>
       ${main.map(row).join('')}
@@ -264,6 +316,7 @@ export function bookPage(a, id) {
     // «Читатели» = отзывы + прочтения по главам; «Продвижение» = маркетинг + блог (12.11.2026: плиток стало слишком много, её «да»)
     T('reviews', 'Читатели', reviewsCard(c, b) + readsCard(b, c.today), { icon: 'eye', sub: [nRev ? `${nRev} ${plural(nRev, ['отзыв', 'отзыва', 'отзывов'])}` : '', b.reads?.parts?.length ? `прочтения ${readsSub(b)}` : ''].filter(Boolean).join(' · ') || 'отзывы и прочтения' }),
     T('mk', 'Продвижение', `  <div class="card"><h2>Маркетинг</h2>
+    ${(b.status || 'progress') === 'progress' ? releaseTip(c) : ''}${forecastTip(c, b)}
     <div class="list">
       <a class="item row between" href="#" data-act="mk.go" data-id="${b.id}" data-tab="texts"><span>Тексты и баннеры<span class="sub">тексты ${mk.texts} из ${mk.textsAll} · картинок ${mk.banners}</span></span><span>${mark(mk.texts === mk.textsAll)}</span></a>
       <a class="item row between" href="#" data-act="mk.go" data-id="${b.id}" data-tab="target"><span>Для таргета<span class="sub">креативов ${mk.creatives} · объявлений ${mk.ads}</span></span><span>${mark(mk.creatives && mk.ads)}</span></a>
@@ -313,20 +366,21 @@ export function bookPage(a, id) {
   </form></div>`, { icon: 'settings', sub: genre || 'жанр не указан' }),
   ], ic);
   const html = `<div class="bk-top"><a class="btn back" href="#" data-act="go" data-to="/books">← Все книги</a>${bookSeg(b, 'book')}</div>
-  ${headCard(c, b, p)}
-  <div class="card"><div class="row between"><h2 style="margin:0">Главы и выкладка</h2><div class="row">${resumed ? `<button data-act="ed.resume" data-to="${esc(resumed.to)}" data-id="${esc(b.id)}" data-chapter="${esc(resumed.title)}" data-tab="${esc(resumed.tabId)}" title="${esc(resumed.title)}">Продолжить писать</button>` : ''}${canEdit ? `<button data-act="ch.add" data-id="${b.id}" title="Отдельная вкладка в Google Документе">+ Глава</button>` : ''}<button class="primary" data-act="pub.mark" data-id="${b.id}">Отметить выкладку</button></div></div>
+  ${headCard(a, c, b, p)}
+  <div class="card"><div class="row between"><h2 style="margin:0">Главы и выкладка</h2><div class="row">${canEdit ? `<button data-act="ch.add" data-id="${b.id}" title="Отдельная вкладка в Google Документе">+ Глава</button>` : ''}<button class="primary" data-act="pub.mark" data-id="${b.id}">Отметить выкладку</button></div></div>
     ${chs.length ? chaptersBlock() : `<p class="small muted" style="margin:8px 0 0">${canEdit ? 'Глав пока нет. Нажмите «+ Глава» — в Google Документе появится новая вкладка.' : 'Глав пока нет. Когда отмечаете выкладку, просто впишите название главы.'}</p>`}
-    ${(b.status || 'progress') === 'progress' ? releaseTip(c) : ''}${forecastTip(c, b)}
 </div>
-  <div class="card"><div class="row between"><h2 style="margin:0">Прогресс и сроки</h2><button data-act="wb.dates" data-id="${b.id}">Сроки</button></div>
-    <label class="inline-num">Глав в книге, примерно <input type="number" min="1" inputmode="numeric" value="${b.planChapters || ''}" placeholder="—" data-chg="wb.planCh" data-id="${b.id}"></label>
+  <details class="card studio-schedule"><summary>График, сроки и конкурсы</summary>
+    <label class="inline-num">Номерных глав в книге, примерно <input type="number" min="1" inputmode="numeric" value="${b.planChapters || ''}" placeholder="—" data-chg="wb.planCh" data-id="${b.id}"></label>
     ${progressBlock(c, b)}
-  </div>
+  </details>
+  <div class="studio-lower-grid">
   ${bookTasksCard(c, b)}
   <div class="card goals-card"><div class="row between"><h2 style="margin:0">Цели</h2><button class="small-btn" data-act="goal.new" data-book="${b.id}">+ цель</button></div>
     ${bookGoals.length ? `<div class="plist">${bookGoals.map(({ g, st }) => `<a class="pitem tap${st.doneToday ? ' done-today' : ''}" href="#" data-act="goal.edit" data-id="${g.id}">${st.doneToday ? `<span class="pi-ok">${icx('check')}</span>` : '<span class="dot k-goal"></span>'}<span class="pi-body"><span class="pi-t">${esc(goalTitle(c, g))}</span><span class="pi-s">${goalToday(c, g, st)}</span></span></a>`).join('')}</div>` : '<p class="small muted" style="margin:4px 0 0">Например, «по главе в день до 15 октября» — буду напоминать.</p>'}
     ${b.status === 'done' ? '' : `<div class="mini-chart"><div class="row between small muted"><span>Написано за 2 недели</span><b>+${al(series.reduce((a, d) => a + (d.known ? d.value : 0), 0))}</b></div><div class="chart" id="bchart1"></div></div>`}
 </div>
+  </div>
   <div class="card bk-more">${more}</div>`;
   return { html, after: () => { writtenChart(document.getElementById('bchart1'), { days: series, target, height: 86, mini: true }); mountBookTaxonomy(); } };
 }
@@ -346,7 +400,7 @@ async function refreshBook(a, b, force) {
   const meta = await drive.fileMeta(b.fileId);
   const ruleChanged = (b.countRule || 1) < COUNT_RULE;
   const regain = (b.gainsV || 0) < GAINS_V;
-  const same = meta.modifiedTime === b.modifiedTime && !ruleChanged && Array.isArray(b.tabs) && b.tabs.length &&
+  const same = meta.modifiedTime === b.modifiedTime && !ruleChanged && Array.isArray(b.tabs) && b.tabs.length && (meta.mimeType !== drive.MIME.doc || b.tabs.every(t=>Number.isFinite(t.bodyChars))) &&
     (b.history || {})[c.today] != null && Number.isFinite(Date.parse(b.countedAt)) && Date.now() - Date.parse(b.countedAt) < 120000;
   if (!force && same) return false;
   const doc = meta.mimeType === drive.MIME.doc ? await drive.getChapterDoc(b.fileId) : null;
@@ -438,7 +492,8 @@ acts['wbook.how'] = (d) => {
   const row = (k, v) => `<div class="item row between how-row"><span class="muted">${k}</span><b>${v}</b></div>`, zch = (n) => `${Number(n).toLocaleString('ru-RU')} зн.`;
   const wm = writtenMonth(b, c.today);
   openSheet('Как посчитано «за месяц»', `<div class="list">
-    ${row('Сейчас в рукописи', zch(b.chars || 0))}
+    ${row('Текст рукописи без заголовков', studioProgress(b).exact ? zch(studioProgress(b).body) : 'уточнится при обновлении с Диска')}
+    ${row('Объем по учету версий (с заголовками)', zch(b.chars || 0))}
     ${row('На начало месяца', ms?.chars != null && ms.from === from ? zch(ms.chars) : 'неизвестно')}
     ${row('Написано за месяц', `${zch(wm)} · ${alNum(wm)} а.л.`)}
     ${row('Сравнили с версией Документа', m ? dt(m.rev) : '—')}
@@ -463,14 +518,14 @@ acts['wbook.new'] = () => {
   openSheet('Новая книга', `
     ${ready ? '<button type="button" class="primary wide" data-act="wbook.pick">Выбрать файл на Google Диске</button>' : `<p class="small muted">${drive.isConnected() ? 'Сначала выберите папку с книгами в Настройках (шестерёнка вверху).' : 'Подключите Google Диск, чтобы выбирать файлы книг.'}</p>`}
     <h3>Или создать новую книгу</h3>
-    <label for="nb">Название</label><input id="nb" name="title">
+    <label for="nb">Название</label><input id="nb" name="title"><label>Цикл</label><select name="studioCycleId">${opt('','Вне циклов','')}${studioCycles(c.settings).map(x=>opt(x.id,x.name,app().ui.studioCycle)).join('')}</select>
     <label class="check"><input type="checkbox" name="mkdoc" ${ready ? 'checked' : 'disabled'}>Создать Google Документ в папке с книгами</label>`, async (fd) => {
     const title = (fd.get('title') || '').trim();
     if (!title) { toast('Впишите название'); return false; }
     let file = null;
     if (fd.get('mkdoc')) { try { file = await drive.createDoc(title, c.settings.wBooksFolder); } catch (e) { toast(e.message); return false; } }
     const id = 'w' + uid();
-    await app().store.put('w_books', { id, title, status: 'progress', platforms: ['Литнет'], chars: 0, history: { [c.today]: 0 }, fileId: file?.id || '', webViewLink: file?.webViewLink || '', mimeType: file?.mimeType || '', modifiedTime: file?.modifiedTime || '', createdAt: new Date().toISOString() });
+    await app().store.put('w_books', { id, title, studioCycleId:String(fd.get('studioCycleId')||''), status: 'progress', platforms: ['Литнет'], chars: 0, history: { [c.today]: 0 }, fileId: file?.id || '', webViewLink: file?.webViewLink || '', mimeType: file?.mimeType || '', modifiedTime: file?.modifiedTime || '', createdAt: new Date().toISOString() });
     toast('Книга добавлена');
     app().go('/book/' + id);
   }, { submitText: 'Создать' });
@@ -658,11 +713,11 @@ acts['wbook.del'] = async (d) => {
 export { daysLeft };
 
 // ---------- шапка книги: обложка, главное в цифрах, аннотация и синопсис под рукой ----------
-function headCard(c, b, p) {
-  const n = writtenChapters(b), done = b.status === 'done';
+function headCard(a, c, b, p) {
+  const sp=studioProgress(b), n = sp.written, done = b.status === 'done';
   const tile = (k, v, sub, cls = '') => `<div class="bh-tile"><span class="bh-k">${k}</span><b class="${cls}">${v}</b><span class="bh-sub">${sub}</span></div>`;
-  const tiles = [tile('Объём', alNum(b.chars), n ? `а.л. · ${n} ${plural(n, ['глава', 'главы', 'глав'])}` : 'а.л.')];
-  if (!done) tiles.push(tile('Сегодня', '+' + alNum(writtenToday(b, c.today)), 'а.л.', 'up'), tile('За 7 дней', '+' + alNum(writtenWeek(b, c.today)), 'а.л.', 'up'), tile('Темп', p ? alNum(p) : '—', 'а.л. в день за 2 недели'));
+  const pf='Литнет', out=Object.entries(pubMap(b)).filter(([title,x])=>!isAuthorTab(title)&&pubState(x[pf],c.today)==='done').length;
+  const tiles = [tile('Объем рукописи', sp.body==null?'—':grp(sp.body), sp.body==null?'нет данных':alNum(sp.body)+' а.л.'+(sp.exact?'':' · последний подсчет')), tile('Выложено', String(out), 'частей на Литнете')];
   const icb = (act, k, icon, title) => `<button class="ed-ic" data-act="${act}" data-id="${b.id}" data-k="${k}" title="${title}" aria-label="${title}">${ic(icon)}</button>`;
   const ann = (b.svc?.annotation ?? '') || (b.promo || {}).annotation || '', syn = synText(b);
   const genres = bookGenres(b), tags = bookTags(b);
@@ -685,16 +740,16 @@ function headCard(c, b, p) {
   const synBlock = `<div class="bh-text"><div class="bh-h"><b>Синопсис</b><span class="muted small">${syn ? `${grp(syn.length)} зн.` : synTab(b) ? `вкладка «${esc(synTab(b).title)}» в Документе пустая` : b.fileId ? 'нет вкладки «Синопсис»' : 'пока нет'}</span>
       <span class="bh-ics"><button class="ed-ic" data-act="syn.edit" data-id="${b.id}" data-back="/book/${b.id}" title="${syn ? 'Изменить синопсис' : 'Написать синопсис'}" aria-label="${syn ? 'Изменить синопсис' : 'Написать синопсис'}">${ic('pen')}</button>${syn ? `${icb('svc.view', 'synopsis', 'eye', 'Прочитать')}${icb('svc.copy', 'synopsis', 'copy', 'Скопировать')}${icb('svc.docx', 'synopsis', 'download', 'Скачать Word')}` : ''}</span></div>
 </div>`;
-  return `<div class="card book-head2">
+  return `<div class="card book-head2 studio-book-head">
     <label class="bh-cover" title="${b.cover ? 'Сменить обложку' : 'Загрузить обложку'}">${b.cover ? `<img src="${b.cover}" alt="">` : `<div class="cover-ph"><span>${esc(b.title)}</span></div>`}<span class="bh-cover-edit">${b.cover ? 'Сменить' : 'Загрузить обложку'}</span><input type="file" accept="image/*" data-chg="wbook.cover" data-id="${b.id}" hidden></label>
     <div class="bh-main">
-      <div class="bh-top"><div class="bh-title"><h2>${esc(b.title)}</h2>${bookMeta(c, b, { full: true })}</div>
-        <div class="bh-acts">${b.webViewLink ? `<a class="btn small-btn" href="${esc(b.webViewLink)}" target="_blank" rel="noopener" title="Открыть в Google Документах">${ic('doc')} Документ</a>` : ''}${b.fileId ? `<button class="ed-ic" data-act="wbook.refreshOne" data-id="${b.id}" title="Обновить с Диска" aria-label="Обновить с Диска">${ic('refresh')}</button>` : ''}</div></div>
-      ${taxonomy}
+      <div class="bh-top"><div class="bh-title"><button class="link studio-cycle-link" data-act="studio.assign" data-id="${esc(b.id)}">${esc(cycleName(b,c.settings)||'Вне циклов')} ▾</button><h2>${esc(b.title)}</h2>${bookMeta(c, b, { full: true })}</div>
+        <div class="bh-acts">${!done&&editible(b)?bookContinue(a,b):''}${b.webViewLink ? `<a class="btn small-btn" href="${esc(b.webViewLink)}" target="_blank" rel="noopener" title="Открыть в Google Документах">${ic('doc')} Документ</a>` : ''}${b.fileId ? `<button class="ed-ic" data-act="wbook.refreshOne" data-id="${b.id}" title="Обновить с Диска" aria-label="Обновить с Диска">${ic('refresh')}</button>` : ''}</div></div>
       <div class="bh-tiles">${tiles.join('')}</div>${!done && b.fileId ? `<button class="link bh-how" data-act="wbook.how" data-id="${b.id}">как посчитано</button>` : ''}
-      <div class="bh-texts">${annBlock}${synBlock}</div>
+      ${taxonomy}<details class="studio-book-extra"><summary>Аннотация и синопсис</summary><div class="bh-texts">${annBlock}${synBlock}</div></details>
       <div class="bh-foot">${b.fileId ? `<span data-drive-sync-status>${drive.hasFreshToken() ? '' : 'Доступ Google истёк · нажмите ↻ · '}</span>` : ''}${b.modifiedTime ? `правка файла ${fmtDate(b.modifiedTime.slice(0, 10))}` : ''}${b.countedAt ? ` · обновлено ${fmtDate(b.countedAt.slice(0, 10)) === fmtDate(c.today) ? 'сегодня' : fmtDate(b.countedAt.slice(0, 10))} в ${b.countedAt.slice(11, 16)}` : ''}</div>
     </div>
+    <div class="studio-map-area"><div class="row between"><div><h2>Карта рукописи</h2><span class="small muted">${sp.written}${sp.planned?' из '+sp.planned:''} номерных глав с текстом${sp.extras.some(t=>/^\s*пролог/i.test(t.title))?' · пролог отдельно':''}</span></div><button class="small-btn" data-act="wb.dates" data-id="${esc(b.id)}">План и сроки</button></div>${studioMap(a,b)}${!sp.exact && b.fileId?'<span class="small muted">Объем будет уточнен при следующем обновлении с Диска.</span>':''}</div>
   </div>`;
 }
 const grp = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -702,6 +757,7 @@ acts['bh.more'] = (d, el) => { if (!String(window.getSelection() || '')) el.clas
 acts['wbook.editMeta'] = () => {
   const section = document.getElementById('bookTaxonomyEdit');
   if (!section) return false;
+  section.closest('details')?.setAttribute('open','');
   section.scrollIntoView({ behavior: 'smooth', block: 'center' });
   // Переносим фокус на выбор жанра, сохраняя плавную прокрутку.
   section.querySelector('select')?.focus({ preventScroll: true });

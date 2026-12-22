@@ -1,9 +1,28 @@
 // Расчёты писательского приложения: знаки, прогресс, конкурсы, прогнозы. Чистые функции, проверены тестами.
 import { addDays, diffDays, r2 } from '../../js/calc.js';
+import { chapterNumber, studioProgress, partVolume } from './studio-catalog.js';
 
 // Знаки с пробелами, как на Литнете: все символы текста, кроме переносов строк/абзацев.
 export function countChars(text) {
   return (text || '').replace(/[\r\n\u000b\u000c\u2028\u2029]/g, '').length;
+}
+
+// Body count for the studio. Remove only an unmistakable heading matching the tab.
+export function manuscriptBodyChars(title, text, firstStyle = '') {
+  const raw = String(text || '');
+  const lines = raw.split(/[\r\n\u000b\u000c\u2028\u2029]/);
+  const first = lines.findIndex(x=>x.trim());
+  if (first < 0) return 0;
+  const h=lines[first].trim().replace(/^#+\s*/, '');
+  const clean = v => String(v||'').trim().toLowerCase().replace(/ё/g,'е').replace(/[.\s]+$/, '');
+  const tab = clean(title), heading = clean(h);
+  const n = chapterNumber(title), hn = chapterNumber(h);
+  const exact = heading === tab;
+  const named = /^(HEADING_[1-6]|TITLE|SUBTITLE)$/.test(firstStyle);
+  const matched = (n != null && hn === n && (/^глава\s+\d+\s*[.:—–-]/i.test(h) || named || /^#/.test(lines[first].trim()))) ||
+    (/^(пролог|эпилог)(?:$|\s)/i.test(tab) && heading.split(/[\s.:—–-]/)[0] === tab.split(/[\s.:—–-]/)[0] && named);
+  if (/^(пролог|глава|эпилог)(?=$|[\s\d.:—–-])/i.test(tab) && h.length <= 120 && (exact || matched)) lines.splice(first,1);
+  return countChars(lines.join(''));
 }
 
 // Какие вкладки считаются текстом книги: «Пролог», «Глава …», «Эпилог», «От автора». Синопсис, персонажи, заметки — нет.
@@ -31,14 +50,15 @@ export function charsFromDocsJson(doc) {
       const lines = text.replace(/\u000b/g, '\n').split('\n').map((x) => x.trim()).filter(Boolean);
       if (lines[0] && lines[0].length <= 80 && (/^(пролог|эпилог|глава|часть)(?=[\s.,:;!?\d]|$)/i.test(lines[0]) || lines[0].replace(/[.\s]+$/, '') === title.trim())) lines.shift();
       const tabId = tab.tabProperties?.tabId;
-      tabs.push({ title, ...(tabId ? { tabId } : {}), chars: countChars(text), lead: (lines[0] || '').slice(0, 160) });
+      const firstParagraph = (tab.documentTab?.body?.content || []).find(e => (e.paragraph?.elements || []).some(x => (x.textRun?.content || '').trim()));
+      tabs.push({ title, ...(tabId ? { tabId } : {}), chars: countChars(text), bodyChars: manuscriptBodyChars(title,text,firstParagraph?.paragraph?.paragraphStyle?.namedStyleType), lead: (lines[0] || '').slice(0, 160) });
       if (/^\s*синопсис/i.test(title) && svc.synopsis == null) svc.synopsis = svcText(text);
       if (/^\s*аннотац/i.test(title) && svc.annotation == null) svc.annotation = svcText(text);
       walk(tab.childTabs);
     }
   };
   if (doc.tabs?.length) walk(doc.tabs);
-  else return { total: countChars(textOf(doc.body?.content)), tabs: [{ title: doc.title || 'Документ', chars: countChars(textOf(doc.body?.content)), counted: true }] };
+  else return { total: countChars(textOf(doc.body?.content)), tabs: [{ title: doc.title || 'Документ', chars: countChars(textOf(doc.body?.content)), bodyChars: countChars(textOf(doc.body?.content)), counted: true }] };
   // объём книги — только то, что идёт в рукопись: «Пролог», «Глава …», «Эпилог» («От автора» — нет).
   // Промты, черновики, каркас и другие вкладки не считаются. Исключение — обычный документ из одной вкладки:
   // там весь текст и есть книга.
@@ -326,7 +346,7 @@ export function plannedPubs(b, today) {
 // главы книги: вкладки документа, которые считаются, плюс главы, отмеченные вручную (книга без файла)
 export function chapterList(b) {
   // только вкладки книги: «Пролог», «Глава …», «Эпилог», «От автора»; каркас, заметки, персонажи — не главы
-  const tabs = (b.tabs || []).filter((t) => t.counted !== false && isBookTab(t.title)).map((t) => ({ title: t.title, chars: t.chars, lead: t.lead || '' }));
+  const tabs = (b.tabs || []).filter((t) => t.counted !== false && isBookTab(t.title)).map((t) => ({ title: t.title, chars: t.chars, ...(Number.isFinite(t.bodyChars) ? {bodyChars:t.bodyChars} : {}), lead: t.lead || '' }));
   const have = new Set(tabs.map((t) => t.title));
   // синопсис, аннотация и прочие служебные вкладки главами не показываем
   return [...tabs, ...Object.keys(pubMap(b)).filter((t) => !have.has(t) && !/^\s*(синопсис|аннотац)/i.test(t)).map((title) => ({ title, chars: null }))];
@@ -360,7 +380,7 @@ export function planBySchedule(b, list, from, pf) {
 export function bookSchedule(b, today) {
   const pf = pubPlatforms(b)[0], pm = pubMap(b), chs = chapterList(b);
   const marks = Object.values(pm).map((x) => x[pf]?.date).filter(Boolean).sort();
-  const planCh = Number(b.planChapters) || null, written = writtenChapters(b);
+  const planCh = Number(b.planChapters) || null, sp=studioProgress(b), written = sp.written;
   const out = Object.keys(chapterOutDates(b, today)).length;
   const marked = Object.values(pm).filter((x) => x[pf]?.date).length; // выложены или на таймере на основной площадке
   const days = b.pubDays || [];
@@ -373,7 +393,9 @@ export function bookSchedule(b, today) {
     prev = d;
     if (free.length >= 300) break;
   }
-  const remaining = planCh ? Math.max(0, planCh - marked) : null;
+  const numberedMarks=new Set(Object.entries(pm).filter(([title,x])=>x[pf]?.date&&chapterNumber(title)!=null).map(([title])=>chapterNumber(title)));
+  const extraPending=chs.filter(t=>chapterNumber(t.title)==null&&!pm[t.title]?.[pf]?.date).length;
+  const remaining = planCh ? Math.max(0, planCh - numberedMarks.size) + extraPending : null;
   const lastMark = marks[marks.length - 1] || null;
   let untilAuto = null;
   if (planCh && b.publishStart && days.length) {
@@ -382,12 +404,10 @@ export function bookSchedule(b, today) {
   }
   // дописать: средний размер главы × план глав, по темпу письма
   let finishAuto = null;
-  if (planCh && written) {
-    if (written >= planCh) finishAuto = null;
-    else {
-      const avg = (b.chars || 0) / written;
-      finishAuto = forecastDate(b.history || {}, today, Math.round(avg * planCh));
-    }
+  if (planCh && written >= 3 && written < planCh) {
+    const numbered=[...sp.numberMap.values()].filter(t=>partVolume(t)>0);
+    const avg=numbered.reduce((n,t)=>n+(partVolume(t)||0),0)/written;
+    finishAuto = forecastDate(b.history || {}, today, Math.round((b.chars||0) + avg*(planCh-written)));
   }
   // следующая глава к выкладке: первая без отметки на основной площадке
   const nextCh = chs.find((t) => !pm[t.title]?.[pf]?.date)?.title || null;

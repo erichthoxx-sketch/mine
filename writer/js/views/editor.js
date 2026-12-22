@@ -11,7 +11,7 @@ import { ic } from '../../../js/icons.js';
 import * as drive from '../drive.js';
 import './legend.js';
 import { openPrompts } from './notebook.js';
-import { findTab, contentToBlocks, blocksText, contentEnd, saveRequests, namedStylesOf, textStats, nextChapterTab, isChapterTitle, pasteText } from '../docedit.js';
+import { findTab, contentToBlocks, blocksText, contentEnd, saveRequests, namedStylesOf, textStats, nextChapterTab, chapterTabPlacement, isChapterTitle, pasteText } from '../docedit.js';
 import { alNum, chapterList } from '../wcalc.js';
 import { cleanText, cleanedMsg } from '../../../js/cleantext.js';
 import { editorToolbar, editorFindBar } from '../editor-ui.js';
@@ -677,21 +677,28 @@ acts['ch.add'] = async (d) => {
   if (!b?.fileId) return false;
   let plan;
   try { await drive.ensureToken(); plan = nextChapterTab(await drive.getDoc(b.fileId)); } catch (e) { toast('Не получилось открыть документ: ' + e.message); return false; }
-  openSheet('Новая глава', `<label>Название вкладки<input name="t" value="${esc(plan.title)}" required autocomplete="off"></label>
+  openSheet('Новая глава', `<label>Название вкладки<input name="t" value="${esc(d.chapter || plan.title)}" required autocomplete="off"></label>
     <p class="small muted" style="margin:6px 0 0">Появится отдельной вкладкой в Google Документе — сразу после последней главы — и откроется здесь, в редакторе.</p>`, async (fd) => {
     const title = String(fd.get('t') || '').trim();
     if (!title) return false;
-    const have = (b.tabs || []).some((t) => t.title === title);
-    if (have) { toast('Вкладка с таким названием уже есть'); return false; }
+    let tabId;
     try {
-      const { title: _, ...where } = plan;
-      await drive.docAddTab(b.fileId, { title, ...where });
+      const currentDoc=await drive.getDoc(b.fileId);
+      if(findTab(currentDoc,title)){toast('Вкладка с таким названием уже есть');return false;}
+      const {title:_,...where}=chapterTabPlacement(currentDoc,title);
+      tabId=await drive.docAddTab(b.fileId,{title,...where});
     } catch (e) { toast('Google Документ не дал создать вкладку: ' + e.message); return false; }
-    // в списке глав книги — сразу после последней главы, чтобы не ждать обновления с Диска
-    const tabs = [...(b.tabs || [])];
-    let k = -1; tabs.forEach((t, j) => { if (/^\s*(пролог|глава)/i.test(t.title)) k = j; });
-    tabs.splice(k + 1 || tabs.length, 0, { title, chars: 0, counted: true });
-    await app().store.put('w_books', { ...b, tabs });
+    // Merge into the freshest catalogue, without replacing the book or its other fields.
+    const current=app().ctx().wbooksById[b.id];
+    if(!current||current.fileId!==b.fileId){toast('Глава создана в Google Документе. Обновите список книг.');return false;}
+    const tabs=[...(current.tabs||[])];
+    if(!tabs.some(t=>t.title===title)){
+      const n=/^\s*глава\s+(\d+)/i.exec(title)?.[1];
+      let k=-1;tabs.forEach((t,j)=>{if(/^\s*(пролог|глава)/i.test(t.title))k=j;});
+      const before=n?tabs.findIndex(t=>Number(/^\s*глава\s+(\d+)/i.exec(t.title)?.[1])>Number(n)):-1;
+      tabs.splice(before>=0?before:(k>=0?k+1:tabs.length),0,{title,...(tabId?{tabId}:{}),chars:0,bodyChars:0,counted:true});
+      await app().store.patch('w_books',b.id,{tabs});
+    }
     toast(`«${title}» создана`);
     app().go(`/ed/${b.id}/${encodeURIComponent(title)}`);
   }, { submitText: 'Создать' });
