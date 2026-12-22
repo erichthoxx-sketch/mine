@@ -62,12 +62,13 @@ export async function addSub(email, src, name = '') {
 
 // Подписка через свой сервис писем (адрес в админке → «Письма»): сервис шлёт письмо «Подтвердите подписку».
 // Пока сервиса нет — почта, как раньше, в Firebase. Ответ: { confirm: true } — ждём подтверждения из письма.
-export async function subscribe(c, email, src, name = '') {
+export async function subscribe(c, email, src, name = '', site = '') {
+  if (site) return { confirm: true }; // в том числе в старом режиме Firebase
   const url = String(c?.mailUrl || '').trim();
   if (!url) { await addSub(email, src, name); return { confirm: false }; }
   const r = await fetch(`${url}${url.includes('?') ? '&' : '?'}a=sub`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, ok: true, src, name: String(name || '').slice(0, 79) }),
+    body: JSON.stringify({ email, ok: true, src, name: String(name || '').slice(0, 79), site: '' }),
   });
   if (!r.ok) throw new Error('mail ' + r.status);
   const j = await r.json().catch(() => ({}));

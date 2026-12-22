@@ -77,7 +77,7 @@ test('сайт: подписка идёт в сервис писем, если �
   globalThis.fetch = async (url, o = {}) => { calls.push({ url: String(url), body: JSON.parse(o.body) }); return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
   const r = await subscribe({ mailUrl: 'https://functions.yandexcloud.net/abc' }, 'a@b.ru', 'glavnaya', 'Анна');
   assert.equal(calls[0].url, 'https://functions.yandexcloud.net/abc?a=sub');
-  assert.deepEqual(calls[0].body, { email: 'a@b.ru', ok: true, src: 'glavnaya', name: 'Анна' });
+  assert.deepEqual(calls[0].body, { email: 'a@b.ru', ok: true, src: 'glavnaya', name: 'Анна', site: '' });
   assert.equal(r.confirm, true);
   globalThis.fetch = async (url) => { calls.push({ url: String(url) }); return { ok: true, status: 200, json: async () => ({ ok: true, already: true }) }; };
   assert.equal((await subscribe({ mailUrl: 'https://x.ru/f' }, 'a@b.ru', 'glavnaya')).confirm, false); // уже подтвердила
@@ -355,4 +355,41 @@ test('поиск пиратов в Яндексе: только ночью, по
   await tick(); // нет разрешения — до завтра не пробуем
   assert.equal(calls.length, 2);
   globalThis.fetch = base; setYNow(null);
+});
+
+
+test('обычная подписка: скрытое поле, источник, метод, повтор и ограничение потока', async () => {
+  const { files, sent } = stub();
+  const { handler } = require('../mail/mail-function.cjs');
+  const body = { email: 'reader@example.test', ok: true, src: 'glavnaya' };
+  let r = await call(handler, { a: 'sub' }, { ...body, site: 'filled' });
+  assert.equal(r.statusCode, 200);
+  assert.equal(sent.length, 0); assert.equal(files['subs.json'], undefined);
+  r = await call(handler, { a: 'sub' }, body, 'GET');
+  assert.equal(r.statusCode, 405);
+  r = await handler({ httpMethod: 'POST', queryStringParameters: { a: 'sub' },
+    headers: { Origin: 'https://unrelated.example' }, body: JSON.stringify(body) }, {});
+  assert.equal(r.statusCode, 403);
+  assert.equal((await call(handler, { a: 'sub' }, { ...body, email: 'a'.repeat(200) + '@x.test' })).statusCode, 400);
+  assert.equal(files['subs.json'], undefined);
+  assert.equal((await call(handler, { a: 'sub' }, body)).statusCode, 200);
+  const old = files['subs.json'];
+  assert.equal(sent.length, 1);
+  assert.equal((await call(handler, { a: 'sub' }, { ...body, email: 'READER@EXAMPLE.TEST' })).statusCode, 200);
+  assert.equal(sent.length, 1); assert.equal(files['subs.json'], old);
+  const d = JSON.parse(old);
+  for (let i=0; i<49; i++) d.list.push({ email: 'r' + i + '@example.test', asked: new Date().toISOString(), status: 'pending' });
+  files['subs.json'] = JSON.stringify(d);
+  assert.equal((await call(handler, { a: 'sub' }, { ...body, email: 'another@example.test' })).statusCode, 429);
+  assert.equal(sent.length, 1);
+  assert.equal(JSON.parse(files['subs.json']).list.length, 50);
+  assert.equal((await call(handler, { a: 'confirm', t: d.list[0].token }, null, 'GET')).statusCode, 302);
+});
+
+test('клиент: заполненная ловушка не вызывает ни сервис писем, ни Firebase', async () => {
+  const { subscribe } = await import('../site/data.js');
+  globalThis.fetch = async () => { throw Error('попытка отправки'); };
+  for (const mailUrl of ['', 'https://functions.yandexcloud.net/test']) {
+    assert.deepEqual(await subscribe({ mailUrl }, 'robot@example.test', 'glavnaya', '', 'filled'), { confirm: true });
+  }
 });

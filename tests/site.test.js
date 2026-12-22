@@ -35,6 +35,11 @@ test('сайт: подписка внизу каждой страницы, бе�
   assert.match(r.foot, /Торжественно <span class="it">клянусь<\/span>/); // пока подарка нет — «одно письмо»
   assert.match(renderSite({ ...c, giftName: 'Проданная ночь' }).foot, /«Проданная ночь» <span class="it">в подарок<\/span>/);
   assert.match(r.foot, /data-sub/);
+  assert.match(r.foot, /name="site" hidden tabindex="-1" autocomplete="off" aria-hidden="true"/);
+  assert.match(renderBook(c, {}, 'alpiyskiy-razvod').foot, /name="site" hidden tabindex="-1"/);
+  const popup = readFileSync(new URL('../site/site.js', import.meta.url), 'utf8');
+  assert.match(popup.slice(popup.indexOf('data-from="popup"')), /name="site" hidden tabindex="-1"/);
+
   assert.match(r.foot, /href="\.\/\?privacy"/);
   assert.ok(!r.foot.includes('Об авторе'), 'меню в подвале не повторяется');
   assert.match(renderBook(c, {}, 'alpiyskiy-razvod').foot, /data-sub/);

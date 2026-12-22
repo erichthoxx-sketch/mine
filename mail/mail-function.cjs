@@ -58,7 +58,8 @@ const link = (a, t) => `${ENV.SELF}?a=${a}&t=${t}`;
 const fill = (s, p) => String(s).replace(/\{unsub\}/g, link('unsub', p.token)).replace(/\{name\}/g, esc(p.name || ''));
 
 // письмо «подтвердите подписку» — короткое, в стиле сайта; тексты владелица меняет в Мастерской → Сайт → Почта (op: texts → d.texts)
-const FN_V = 12; // 11 — поиск в Яндексе отложенными запросами (дёшево, потолок на месяц), прежний способ был платным; 9 — поиск пиратов напрямую в поисковике (читалка из России отвечает 451), «Это не пират» — по странице; 8 — 8 — письмо «Разбор недели» по понедельникам и письма от приложений (op: note); 7 — сторож Директа (op: watch, таймер); 6 — круглосуточный поиск пиратских копий (op: piracy, таймер); 5 — претензии пиратам из Мастерской (op: claim); 4 — письмо с сайта выглядит как обычное письмо от читательницы; 3 — «Письмо автору» с сайта (?a=msg), адрес для ответов из Мастерской (op: reply) // версия программы: Почта видит, что программу пора обновить
+const FN_V = 13; // 13 — защита обычной подписки от автоматических заявок
+// 11 — поиск в Яндексе отложенными запросами (дёшево, потолок на месяц), прежний способ был платным; 9 — поиск пиратов напрямую в поисковике (читалка из России отвечает 451), «Это не пират» — по странице; 8 — 8 — письмо «Разбор недели» по понедельникам и письма от приложений (op: note); 7 — сторож Директа (op: watch, таймер); 6 — круглосуточный поиск пиратских копий (op: piracy, таймер); 5 — претензии пиратам из Мастерской (op: claim); 4 — письмо с сайта выглядит как обычное письмо от читательницы; 3 — «Письмо автору» с сайта (?a=msg), адрес для ответов из Мастерской (op: reply) // версия программы: Почта видит, что программу пора обновить
 const TEXTS_DEF = { subj: 'Подтвердите подписку', head: 'Подтвердите подписку', text: 'Одно нажатие — и я напишу вам, когда выйдет мой новый роман. Только тогда.', btn: 'Подтвердить' };
 const textsOf = (d) => ({ ...TEXTS_DEF, ...Object.fromEntries(Object.entries(d?.texts || {}).filter(([k, v]) => k in TEXTS_DEF && String(v || '').trim())) });
 function confirmMail(p, t = TEXTS_DEF) {
@@ -415,11 +416,20 @@ module.exports.handler = async function (event, context) {
     }
     // подписка с сайта → письмо «подтвердите»
     if (q.a === 'sub') {
-      const email = String(body.email || '').trim().toLowerCase();
-      if (!isMail(email) || body.ok !== true) return json({ error: 'email' }, 400, C);
-      const d = await loadList();
+      if (event.httpMethod !== 'POST') return json({ error: 'method' }, 405, C);
+      if (!C['Access-Control-Allow-Origin']) return json({ error: 'origin' }, 403, C);
+      if (body?.site) return json({ ok: true }, 200, C); // без записи и письма: скрытая ловушка
+      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (email.length > 199 || !isMail(email) || body?.ok !== true) return json({ error: 'email' }, 400, C);
+      const d = await loadList(), now = Date.now();
       let p = d.list.find((x) => x.email === email);
       if (p?.status === 'ok') return json({ ok: true, already: true }, 200, C);
+      // Сохраняем двойное подтверждение и не собираем дополнительные идентификаторы.
+      // Ограничители в текущем списке работают best-effort, без атомарной блокировки между инстансами.
+      if (p?.asked && now - Date.parse(p.asked) < 10 * 60e3) return json({ ok: true }, 200, C);
+      if (d.list.filter(x => now - Date.parse(x.asked) < 60 * 60e3).length >= 50) {
+        return json({ error: 'often' }, 429, C);
+      }
       if (!p) { p = { email, name: String(body.name || '').slice(0, 80), src: String(body.src || '').slice(0, 60), at: new Date().toISOString(), token: rnd() }; d.list.push(p); }
       p.status = 'pending'; p.asked = new Date().toISOString();
       await saveList(d);

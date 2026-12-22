@@ -354,11 +354,13 @@ document.addEventListener('submit', async (e) => {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return say('Проверьте почту — в адресе ошибка.', true);
   if (!f.ok.checked) return say('Поставьте галочку согласия — без неё не могу присылать письма.', true);
   if (preview) return say(giftHtml(normalize(current)));
+  // Не оставляем ложных событий Метрики и не отправляем ловушку с заполненным полем.
+  if (f.elements.namedItem('site')?.value) return say(waitHtml(normalize(current)));
   const btn = f.querySelector('button');
   btn.disabled = true;
   try {
     const from = f.dataset.from === 'popup' ? 'okno' : '';
-    const res = await subscribe(normalize(current), email, (from ? from + ':' : '') + (bookKey ? 'kniga:' + bookKey : 'glavnaya'));
+    const res = await subscribe(normalize(current), email, (from ? from + ':' : '') + (bookKey ? 'kniga:' + bookKey : 'glavnaya'), '', f.elements.namedItem('site')?.value || '');
     try { localStorage.setItem(SUBD, res.confirm ? 'wait' : '1'); } catch { /* без памяти */ }
     goal('subscribe', { from: from || bookKey || 'glavnaya' });
     if (from) setTimeout(() => popClose(false), 6000);
@@ -486,6 +488,7 @@ function popOpen(why) {
     <h2 id="pop-h">${f(head)}</h2>
     ${text ? `<p class="pop-t">${f(text)}</p>` : ''}
     <form class="sub-f" data-sub data-from="popup" novalidate>
+      <input type="text" name="site" hidden tabindex="-1" autocomplete="off" aria-hidden="true">
       <div class="sub-row"><input type="email" name="email" required autocomplete="email" placeholder="Ваша почта" aria-label="Ваша почта"><button class="btn btn-dark" type="submit">${esc(c.subBtn || 'Подписаться')}</button></div>
       <label class="consent"><input type="checkbox" name="ok" required> <span>${esc(c.consent || 'Соглашаюсь получать письма')}${c.privacy ? ' — <a href="./?privacy">политика конфиденциальности</a>' : ''}</span></label>
       <p class="sub-msg" role="status" hidden></p>

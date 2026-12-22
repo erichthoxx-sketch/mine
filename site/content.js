@@ -821,6 +821,7 @@ function subscribeBox(c) {
         ${c.subText ? `<p>${fmt(c.subText)}</p>` : ''}
       </div>
       <form class="sub-f" data-sub novalidate>
+        <input type="text" name="site" hidden tabindex="-1" autocomplete="off" aria-hidden="true">
         <div class="sub-row"><input type="email" name="email" id="sub-email" required autocomplete="email" placeholder="Ваша почта" aria-label="Ваша почта"><button class="btn btn-dark" type="submit">${esc(c.subBtn || 'Подписаться')}</button></div>
         <label class="consent"><input type="checkbox" name="ok" id="sub-ok" required> <span>${esc(c.consent || 'Соглашаюсь получать письма')}${c.privacy ? ' — <a href="./?privacy">политика конфиденциальности</a>' : ''}</span></label>
         <p class="sub-msg" role="status" hidden></p>
