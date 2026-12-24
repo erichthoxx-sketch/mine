@@ -143,27 +143,57 @@ class FirebaseStore extends Base {
     const names = ['sales', 'books'];
     // Каждый запрос ограничен по времени, включая повторные. Не используем
     // ранее загруженный кеш как доказательство актуальности базы.
+    const confirmed = s => s?.metadata?.fromCache === false && s.metadata.hasPendingWrites === false;
+    const pending = () => this.pending?.sales || this.pending?.books;
     let snapshots, lastError;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (uid !== this.user?.uid) throw new Error('Аккаунт изменился во время загрузки');
-      if (this.pending?.sales || this.pending?.books)
-        throw new Error('Есть продажи или книги, которые еще сохраняются. Повтори импорт после сохранения.');
-      let timer;
+      if (pending()) throw new Error('Есть продажи или книги, которые еще сохраняются. Повтори импорт после сохранения.');
+      let timer, done = false;
+      const unsubs = [];
+      const finish = () => {
+        done = true;
+        for (const unsubscribe of unsubs) try { unsubscribe(); } catch { /* уже отключена */ }
+      };
+      // Свежий запрос без использования ранее выставленных loaded-флагов.
+      const direct = Promise.resolve().then(()=>Promise.all(names.map(name => getDocsFromServer(collection(this.db, 'users', uid, name))))).then(result=>{
+        if (!result.every(confirmed)) throw new Error('Firebase вернул неподтвержденные данные');
+        return result;
+      });
+      const candidates = [direct];
+      // Если прямой запрос не ответил, слушаем новые события именно по продажам и книгам.
+      // Принимаем только полные серверные снимки без незаписанных изменений (в том числе metadata-only).
+      // Старый кеш и прежние события загрузки не являются доказательством.
+      if (attempt > 0 && typeof this.F.onSnapshot === 'function') {
+        candidates.push(new Promise((resolve,reject)=>{
+          const current = new Map();
+          for (const name of names) {
+            if (done) break;
+            const unsubscribe = this.F.onSnapshot(collection(this.db,'users',uid,name),
+              {includeMetadataChanges:true}, snapshot=>{
+                if(done)return;
+                if(uid!==this.user?.uid){reject(new Error('Аккаунт изменился во время загрузки'));return;}
+                if(confirmed(snapshot))current.set(name,snapshot);else current.delete(name);
+                if(current.size===names.length&&!pending())resolve(names.map(n=>current.get(n)));
+              }, reject);
+            if(done)unsubscribe();else unsubs.push(unsubscribe);
+          }
+        }));
+      }
       try {
         snapshots = await Promise.race([
-          Promise.all(names.map(name => getDocsFromServer(collection(this.db, 'users', uid, name)))),
+          Promise.any(candidates).catch(error=>{throw error.errors?.[0] || error;}),
           new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error('Firebase не ответил за 8 секунд')), 8000);
           }),
         ]);
-        if (snapshots.some(s => s.metadata?.fromCache || s.metadata?.hasPendingWrites))
-          throw new Error('Firebase вернул неподтвержденные данные');
+        if (!snapshots.every(confirmed)) throw new Error('Firebase вернул неподтвержденные данные');
         break;
       } catch (e) {
         snapshots = null;
         lastError = e;
-        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500));
-      } finally { clearTimeout(timer); }
+      } finally { clearTimeout(timer); finish(); }
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500));
     }
     if (uid !== this.user?.uid) throw new Error('Аккаунт изменился во время загрузки');
     if (!snapshots)
