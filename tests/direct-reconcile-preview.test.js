@@ -35,3 +35,37 @@ test('Manual overlap, ambiguous report ID and incorrect old daily balance block 
  }
  const x=prepareDirectReconcile({...args,reports:[prior,{id:'manual',campaignId:'own',start:'2026-12-22',end:'2026-12-24',spend:10}]});assert.equal(x.plans.length,0);assert.equal(x.blocked.length,1);
 });
+
+test('Reject malformed quoting even if permissive parser would recover plausible totals',()=>{
+ for(const bad of [
+   csv+'\n"unclosed',
+   csv.replace('21.12.2026,Тест,123','21.12.2026,Те"ст,123'),
+   csv.replace('21.12.2026,Тест,123','21.12.2026,"Тест"x,123'),
+ ]) assert.throws(()=>prepareDirectReconcile({...args,csv:bad}),/кавычк|Кавычк/);
+ const quoted=csv.replace('21.12.2026,Тест,123','21.12.2026,"Тест ""книга""",123');
+ assert.equal(prepareDirectReconcile({...args,csv:quoted}).plans.length,1);
+});
+test('Existing daily holes must be repaired explicitly, no zero inference',()=>{
+ const hole={...prior,spend:130,dailySpend:{'2026-12-21':100,'2026-12-23':30}};
+ const missing=header+'\n'+row('21.12.2026','123','100.00',10,100)+'\nИтого,,,100.00,10,3,50,20,100';
+ const bad=prepareDirectReconcile({...args,csv:missing,reports:[hole]});
+ assert.equal(bad.plans.length,0);assert.equal(bad.blocked.length,1);assert.equal(bad.reconciled.rows,0);assert.equal(bad.reconciled.costExVat,0);
+ const fix=prepareDirectReconcile({...args,reports:[hole]});
+ assert.equal(fix.plans[0].after.dailySpend['2026-12-22'],12.2);assert.equal(fix.plans[0].after.dailySpend['2026-12-23'],30);
+});
+test('Full coverage exposes metrics-only changes and partial differing VAT provenance is blocked',()=>{
+ const exact={...prior,end:'2026-12-22',spend:134.2,sourceVatPercent:22,dailySpend:{'2026-12-21':122,'2026-12-22':12.2}};
+ const x=prepareDirectReconcile({...args,reports:[exact]});
+ assert.equal(x.delta,0);assert.equal(x.plans.length,1);assert.equal(x.plans[0].metricsChanged,true);assert.equal(x.plans[0].after.clicks,11);
+ assert.equal(prepareDirectReconcile({...args,reports:[x.plans[0].after]}).plans.length,0);
+ const oldVat={...prior,sourceVatPercent:20};
+ const blocked=prepareDirectReconcile({...args,reports:[oldVat]});assert.equal(blocked.plans.length,0);assert.equal(blocked.blocked.length,1);
+ const full=prepareDirectReconcile({...args,reports:[{...exact,sourceVatPercent:20}]});assert.equal(full.plans.length,1);assert.equal(full.plans[0].after.sourceVatPercent,22);
+});
+test('Reconciled amounts include only unblocked weeks, raw file total remains separate',()=>{
+ const week2=row('28.12.2026','123','10.00');
+ const multi=csv.replace('\nИтого,,,110.00,11,6,54.55,18.33,110','\n'+week2+'\nИтого,,,120.00,12,9,75,13.33,120');
+ const manually={id:'manual',campaignId:'own',start:'2026-12-28',end:'2026-12-28',src:'manual',spend:10};
+ const x=prepareDirectReconcile({...args,csv:multi,attestation:{...attestation,to:'2026-12-28',today:'2026-12-28'},reports:[manually]});
+ assert.equal(x.source.costExVat,120);assert.equal(x.reconciled.weeks,1);assert.equal(x.reconciled.costExVat,110);assert.equal(x.reconciled.costIncVat,134.2);assert.equal(x.blocked.length,1);
+});
