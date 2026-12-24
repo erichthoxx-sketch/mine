@@ -2,6 +2,14 @@
 import { prepareDirectReconcile } from '../direct-reconcile.js';
 import { esc,openSheet,toast } from '../ui.js';
 import { rub,fmtDate } from '../format.js';
+// Сохраненные метрики могут быть произвольного типа; не подставляем их в HTML как разметку.
+const metricText=value=>esc(Number.isSafeInteger(value)&&value>=0?String(value):typeof value==='string'&&/^\d+$/.test(value)&&Number.isSafeInteger(Number(value))?value:'—');
+export function reconcileMetricDiff(plan){
+  if(!plan.metricsComplete)return '<span class="sub">показы и клики не пересчитаны</span>';
+  if(!plan.metricsChanged)return '';
+  return `<span class="sub">показы: ${metricText(plan.before?.impressions)} → ${metricText(plan.after?.impressions)}; клики: ${metricText(plan.before?.clicks)} → ${metricText(plan.after?.clicks)}</span>`;
+}
+
 export function directReconcilePreview(app,incomeId){
   const c=app.ctx(),openedUid=app.store.user?.uid,campaign=c.campaigns.find(k=>k.id===incomeId);
   const links=c.settings.direct?.links||{},ids=Object.keys(links).filter(id=>links[id]===incomeId);
@@ -26,7 +34,7 @@ export function directReconcilePreview(app,incomeId){
       openSheet('Предпросмотр сверки',`<p>Кампания № ${esc(p.source.directId)} · аккаунт ${esc(p.source.account)} · ${fmtDate(p.source.from)}–${fmtDate(p.source.to)}</p>
       <p>Итог всего файла: ${rub(p.source.costExVat)} без НДС; расчет с НДС с округлением по каждому дню — ${rub(p.source.costIncVat)}. Только прошедшие сверку недели (${p.reconciled.weeks}): ${rub(p.reconciled.costExVat)} без НДС / ${rub(p.reconciled.costIncVat)} расчет с НДС. Предлагаемое изменение расхода: ${rub(p.delta)}.</p>
       <p class="small muted">Дней без строк: ${p.source.missingDates.length} (не считаются нулем). Конверсии CSV не используются как покупки.</p>
-      <div class="scroll"><table><tr><th>Отчет</th><th>Было</th><th>Стало</th><th>Разница</th></tr>${p.plans.map(x=>`<tr><td>${fmtDate(x.after.start)}–${fmtDate(x.after.end)}${x.metricsComplete?(x.metricsChanged?`<span class="sub">показы: ${x.before?.impressions??'—'} → ${x.after.impressions}; клики: ${x.before?.clicks??'—'} → ${x.after.clicks}</span>`:''):'<span class="sub">показы и клики не пересчитаны</span>'}</td><td>${x.before?rub(x.before.spend):'—'}</td><td>${rub(x.after.spend)}</td><td>${rub(x.delta)}</td></tr>`).join('')}</table></div>
+      <div class="scroll"><table><tr><th>Отчет</th><th>Было</th><th>Стало</th><th>Разница</th></tr>${p.plans.map(x=>`<tr><td>${fmtDate(x.after.start)}–${fmtDate(x.after.end)}${reconcileMetricDiff(x)}</td><td>${x.before?rub(x.before.spend):'—'}</td><td>${rub(x.after.spend)}</td><td>${rub(x.delta)}</td></tr>`).join('')}</table></div>
       ${p.blocked.map(x=>`<p class="small warnc">${fmtDate(x.week)}: ${esc(x.reason)}</p>`).join('')}
       <p class="hint">Это сравнение с текущим снимком базы. Для записи нужна свежая серверная сверка и защита от параллельного импорта. Данные не изменены.</p>`,null);
     }catch(error){openSheet('Сверка не выполнена',`<div class="alert bad" role="alert">${esc(error.message||error)}</div><p>Данные не изменены.</p>`,null);}
