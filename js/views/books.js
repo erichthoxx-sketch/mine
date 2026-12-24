@@ -1,6 +1,7 @@
 import { esc, acts, forms, changes, openSheet, opt, toast, N, ask } from '../ui.js';
 import { rub, pct, num, fmtDate, fmtShort, fmtMonth, fmtMonthShort } from '../format.js';
-import { priceAt, bookIdFor, inferPriceChanges, bookMonthStats, bookInsights, monthKey, monthEnd, monthsBetween, movingAverage, daysInMonth } from '../calc.js';
+import { savePlatformCatalog } from '../book-catalog.js';
+import { platformCatalogCheck, bookPlatformObservations, priceAt, bookIdFor, inferPriceChanges, bookMonthStats, bookInsights, monthKey, monthEnd, monthsBetween, movingAverage, daysInMonth } from '../calc.js';
 import { dailyChart, EVENT_TYPES } from '../charts.js';
 import { cyclePath } from '../insights.js';
 import { loadSite, sameTitle } from '../sitepub.js';
@@ -50,7 +51,7 @@ export function books(a) {
       ${m && m.qty ? `<div class="small">продажи ${m.saleQty} · подписки ${m.subQty} · в день ${rub(m.avgPerDay, 0)}${total ? ` · ${pct(m.royalty / total, 0)} дохода` : ''}</div>
       <div class="small muted">${vsTxt(m.vsPrev) || (m.prevSame === null ? 'в прошлом месяце продаж не было' : '')}</div>
       ${spark(m.daily, max, mk)}` : '<div class="small muted">в этом месяце продаж нет</div>'}
-      <div class="small muted">${STATUS[b.status] || STATUS.progress} · цена сейчас: ${priceAt(b, c.today) != null ? rub(priceAt(b, c.today)) : 'не задана'}</div></a>`;
+      <div class="small muted">${STATUS[b.status] || STATUS.progress} · цена по истории: ${priceAt(b, c.today) != null ? rub(priceAt(b, c.today)) : 'не задана'}</div></a>`;
     if (!list.length) return '<div class="card"><p class="muted">Книги появятся сами после импорта выгрузки. Можно добавить и вручную.</p></div>';
     return `${sold.length ? `<div class="card list">${sold.map(item).join('')}</div>` : ''}
       ${rest.length ? `<details class="card" ${sold.length ? '' : 'open'}><summary>Без продаж в этом месяце (${rest.length})</summary><div class="list">${rest.map(item).join('')}</div></details>` : ''}`;
@@ -135,6 +136,7 @@ export function bookPage(a, id) {
     <label>Дата последней главы</label><input type="date" name="lastChapterDate" value="${b.lastChapterDate || ''}">
     <div class="row between" style="margin-top:14px"><button class="primary" type="submit">Сохранить</button><button type="button" class="danger" data-act="book.del" data-id="${b.id}">Удалить книгу</button></div>
   </form></div>
+  <div class="card"><div class="row between"><h2 style="margin:0">По площадкам</h2><button data-act="book.catalog" data-id="${esc(b.id)}">Проверить цену / статус</button></div><p class="small muted">Цена последней сделки не равна цене на витрине. Статус и цену витрины не определяю по выплатам или скидкам.</p>${bookPlatformObservations(b,c.sales,c.today).map(x=>`<div class="item"><b>${esc(x.platform)}</b><div class="small muted">${x.lastSale?`Последняя учтенная продажа: ${fmtDate(x.lastSale)} · цены сделок ${x.prices.map(v=>rub(v)).join(', ')||'—'}`:'Нет учтенных продаж'}</div><div class="small">${x.catalog?`Витрина: ${x.catalog.price==null?'цена неизвестна':rub(x.catalog.price)} · ${esc(x.catalog.status||'статус неизвестен')} · проверено ${esc(x.catalog.checkedAt.slice(0,10))}${x.catalog.source?` · ${esc(x.catalog.source)}`:''}`:'Цена и статус витрины не проверены'}</div></div>`).join('') || '<p class="small muted">Нет данных по площадкам.</p>'}</div>
   <div class="card"><h2>История цен</h2>
     <p class="small muted">Дата — с какого дня действует цена. Смены цены отмечены на графиках пунктирными линиями.</p>
     ${hist.length ? `<table><tr><th>С даты</th><th>Цена</th><th></th></tr>${hist.map((p) => `<tr><td>${fmtDate(p.from)}</td><td>${rub(p.price)}</td><td><button class="link danger" data-act="book.delPrice" data-id="${b.id}" data-from="${p.from}">убрать</button></td></tr>`).join('')}</table>` : '<p class="muted">История пока пуста.</p>'}
@@ -157,7 +159,34 @@ export function bookPage(a, id) {
   return { html, after };
 }
 
-const upd = (b, patch) => app().store.put('books', { ...b, ...patch });
+const upd = (b, patch) => app().store.patch('books', b.id, patch);
+
+acts['book.catalog'] = (d) => {
+  const a=app(), b=a.ctx().booksById[d.id], openedUid=a.store.user?.uid;
+  if(!b)return;
+  // Независимые поля площадок: изменение витрины не переписывает книгу, историю цен или другую площадку.
+  openSheet('Проверенная витрина', `<p class="small muted">Запишите цену и статус, которые видны на самой площадке. Если цена не видна (черновик, не продается), оставьте поле пустым.</p>
+    <label>Площадка</label><select name="platform"><option value="litnet">Литнет</option><option value="litgorod">Литгород</option></select>
+    <label>Цена, ₽ (если известна)</label><input name="price" inputmode="decimal" placeholder="неизвестна">
+    <label>Статус на площадке</label><select name="status"><option value="">Не проверен</option><option>Платная подписка</option><option>Завершена, продается</option><option>Бесплатная</option><option>Черновик / скрыта</option><option>Снята с продажи</option></select>
+    <label>Дата проверки</label><input type="date" name="checkedAt" value="${a.ctx().today}" max="${a.ctx().today}" required>
+    <label>Источник (например, карточка / коммерческий кабинет)</label><input name="source" placeholder="где проверено" maxlength="300" required>`, async fd=>{
+      let check;
+      try {
+        check=platformCatalogCheck({platform:fd.get('platform'),price:N(fd.get('price')),checkedAt:String(fd.get('checkedAt')||''),status:String(fd.get('status')||''),source:fd.get('source')},a.ctx().today);
+      } catch(error) {toast(error.message);return false;}
+      const {field,record}=check;
+      if(a.store.mode==='firebase'&&a.store.user?.uid!==openedUid){toast('Аккаунт изменился. Открой карточку заново.');return false;}
+      if(a.store.mode==='firebase'&&!navigator.onLine){toast('Нет связи — проверка не сохранена.');return false;}
+      const fresh=a.ctx().booksById[d.id];
+      if(!fresh)return false;
+      if(fresh[field]?.checkedAt>record.checkedAt){toast('Уже записана более свежая проверка этой площадки.');return false;}
+      try { await savePlatformCatalog(a.store,d.id,field,record,b[field],{expectedUid:openedUid}); }
+      catch(error) { toast(error.message||'Сохранение не подтверждено');return false; }
+      if(a.store.mode==='firebase'&&a.store.user?.uid!==openedUid){toast('Аккаунт изменился. Проверь результат в исходном аккаунте.');return false;}
+      toast('Проверенная витрина сохранена отдельно от истории цен.');
+    },{submitText:'Сохранить проверку'});
+};
 
 acts['book.new'] = () => {
   openSheet('Новая книга', `<label>Название</label><input name="title" required><label>Статус</label><select name="status">${Object.entries(STATUS).map(([k, v]) => opt(k, v)).join('')}</select><div class="f2"><div><label>Дата старта</label><input type="date" name="startDate"></div><div><label>Цена, ₽</label><input name="price" inputmode="decimal"></div></div>`, async (fd) => {
