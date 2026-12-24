@@ -101,6 +101,12 @@ export function avgSeries(series, field = 'royalty', knownOnly = true) {
   return r2(arr.reduce((a, x) => a + x[field], 0) / arr.length);
 }
 // Скользящее среднее за w дней (в начале ряда — по доступным дням)
+export function observedMovingAverage(series,w=7) {
+  return series.map((_,i)=>{
+    const known=series.slice(Math.max(0,i-w+1),i+1).filter(d=>d.known&&Number.isFinite(d.royalty));
+    return known.length?known.reduce((sum,d)=>sum+d.royalty,0)/known.length:null;
+  });
+}
 export function movingAverage(values, w = 7) {
   return values.map((_, i) => {
     const s = Math.max(0, i - w + 1);
@@ -140,7 +146,7 @@ export function booksBreakdown(sales, from, to) {
 
 // Книга за календарный месяц: доход, продажи/подписки, в день, сравнение с тем же сроком прошлого месяца, доход по дням.
 // Месяц, который ещё идёт, считается по последний день с данными (dataEnd).
-export function bookMonthStats(sales, bookId, key, dataEnd) {
+export function bookMonthStats(sales, bookId, key, dataEnd, today = null) {
   const from = monthStart(key), end = monthEnd(key) < dataEnd ? monthEnd(key) : dataEnd;
   if (end < from) return null;
   const ser = incomeSeries(sales, [], from, end, bookId);
@@ -151,10 +157,23 @@ export function bookMonthStats(sales, bookId, key, dataEnd) {
   const pEnd = addDays(monthStart(pk), Math.min(n, daysInMonth(pk)) - 1);
   const prevSame = sumSeries(incomeSeries(sales, [], monthStart(pk), pEnd, bookId));
   const prevAny = sales.some((x) => x.bookId === bookId && x.date >= monthStart(pk) && x.date <= monthEnd(pk));
+  let comparablePrev = prevAny ? prevSame : null, comparableDelta = prevAny && prevSame ? royalty / prevSame - 1 : null;
+  if (today) {
+    const closedEnd = end < today ? end : addDays(today,-1);
+    const n0 = Math.max(0,Math.min(countDays(from,closedEnd),daysInMonth(pk)));
+    const ranges = n0 ? [from,monthStart(pk)].map(start=>eachDay(start,addDays(start,n0-1))) : [];
+    // Учитываем наличие записей по источникам, а не угадываем отсутствие продаж.
+    const obs=salesObservation(sales.filter(s=>s.bookId===bookId),[],today);
+    const has=(dates)=>obs.sources.length&&obs.sources.every(src=>dates.every(d=>src.days.has(d)));
+    const matched=ranges.length>0&&ranges.every(has);
+    const calc=dates=>sumSeries(incomeSeries(sales,[],dates[0],dates.at(-1),bookId));
+    comparablePrev=matched?calc(ranges[1]):null;
+    comparableDelta=matched&&comparablePrev>0?calc(ranges[0])/comparablePrev-1:null;
+  }
   return {
     month: key, from, to: end, days: n, partial: end < monthEnd(key),
     royalty, saleQty, subQty, qty: saleQty + subQty, avgPerDay: r2(royalty / n),
-    prevSame: prevAny ? prevSame : null, vsPrev: prevAny && prevSame ? royalty / prevSame - 1 : null,
+    prevSame: comparablePrev, vsPrev: comparableDelta,
     daily: ser.map((x) => ({ date: x.date, royalty: x.royalty })),
   };
 }
@@ -162,7 +181,7 @@ export function bookMonthStats(sales, bookId, key, dataEnd) {
 // Подробная аналитика книги за месяц: всё, что видно по продажам, событиям, ценам и рекламе.
 // ctx: { sales, days, campaigns, reports, dataEnd, today, baseDays }
 export function bookInsights(book, key, ctx) {
-  const m = bookMonthStats(ctx.sales, book.id, key, ctx.dataEnd);
+  const m = bookMonthStats(ctx.sales, book.id, key, ctx.dataEnd, ctx.today);
   if (!m) return null;
   const known = m.daily;
   const best = known.reduce((a, x) => (x.royalty > (a?.royalty || 0) ? x : a), null);
@@ -260,6 +279,52 @@ export function dashboardStats(sales, legacyDays, today, outages = new Set()) {
     forecast: dom ? paceForecast(mtd, dom, daysInMonth(mk), monthOutages(sales, legacyDays, dataEnd, outages)) : null,
   };
 }
+// Даты записей не доказывают, что за остальные дни источник прислал полный отчет.
+// Для главной показываем покрытие фактически учтённых данных, не превращая отсутствие строк в ноль.
+export function salesObservation(sales = [], legacyDays = [], today) {
+  const sources = new Map(), days = new Set();
+  for (const row of sales) {
+    if (!row.date || row.date > today) continue;
+    const label = String(row.platform || 'Литнет').trim() || 'Литнет';
+    const key = label.toLowerCase();
+    const item = sources.get(key) || { name: key === 'литнет' ? 'Литнет' : key === 'литгород' ? 'Литгород' : label, first: row.date, last: row.date, days: new Set() };
+    if (row.date < item.first) item.first = row.date;
+    if (row.date > item.last) item.last = row.date;
+    item.days.add(row.date); sources.set(key, item); days.add(row.date);
+  }
+  const firstSale = [...sources.values()].map(s=>s.first).sort()[0];
+  for (const row of legacyDays) if (row.date <= today && row.income != null && (!firstSale || row.date < firstSale)) {
+    days.add(row.date);
+  }
+  const dates = [...days].sort();
+  return { first: dates[0] || null, last: dates.at(-1) || null, days, sources: [...sources.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru')) };
+}
+export function observedDashboardStats(sales, legacyDays, today, outages = new Set()) {
+  const own = salesObservation(sales, legacyDays, today);
+  const closed = addDays(today,-1), mk = monthKey(today), pk = addMonths(mk,-1);
+  const weekFrom = addDays(today,-7);
+  const week = incomeSeries(sales, legacyDays, weekFrom, closed).filter(x=>own.days.has(x.date)&&!outages.has(x.date));
+  const mtd = [...own.days].some(d=>d>=monthStart(mk)&&d<=today) ? sumSeries(incomeSeries(sales, legacyDays, monthStart(mk), today)) : null;
+  // Сопоставляем лишь одни и те же закрытые календарные дни, в т.ч. на стыках месяцев разной длины.
+  const comparableDays = Math.min(Number(today.slice(8,10))-1, daysInMonth(pk));
+  const periods = comparableDays ? [mk,pk].map(k=>({from:monthStart(k),to:addDays(monthStart(k),comparableDays-1)})) : [];
+  const sum = p=>[...own.days].some(d=>d>=p.from&&d<=p.to)?sumSeries(incomeSeries(sales,legacyDays,p.from,p.to)):null;
+  const currentComparable = periods.length ? sum(periods[0]) : null;
+  const prevSame = periods.length ? sum(periods[1]) : null;
+  // Если площадка начала учитываться после одного из периодов, меняется состав источников.
+  // Без явного отчёта о нулевых днях % показываем только для непрерывных наблюдаемых рядов.
+  const matched = periods.length>0&&own.sources.length>0&&own.sources.every(src=>periods.every(p=>eachDay(p.from,p.to).every(d=>src.days.has(d))));
+  const prevTotal = sum({from:monthStart(pk),to:monthEnd(pk)});
+  const weekMatched = own.sources.length>0&&own.sources.every(src=>eachDay(weekFrom,closed).every(d=>src.days.has(d)));
+  const avg7 = week.length?r2(week.reduce((v,x)=>v+x.royalty,0)/week.length):null;
+  const futureDays = daysInMonth(mk)-Number(today.slice(8,10));
+  const forecast = weekMatched&&week.length===7&&mtd!=null&&futureDays>0 ? r2(mtd+avg7*futureDays) : null;
+  return { ...own, dataEnd:own.last, mtd, prevTotal, prevSame, currentComparable,
+    comparableDays, matched, vsPrev:matched&&prevSame>0?currentComparable/prevSame-1:null,
+    avg7, forecast,
+    avg7Days:week.length, weekFrom, closed, todayRoyalty:own.days.has(today)?sumSeries(incomeSeries(sales,legacyDays,today,today)):null };
+}
+
 // прогноз месяца: то, что уже заработано (вместе с провалом в дни сбоя), + остаток месяца по обычному темпу;
 // дни сбоя, отмеченные впереди, — по темпу сбоя (если сбоев ещё не было — треть обычного)
 export function paceForecast(fact, dom, dim, out = null) {
@@ -268,6 +333,29 @@ export function paceForecast(fact, dom, dim, out = null) {
   const pace = normal / n, rem = dim - dom, ahead = Math.min(rem, out?.ahead || 0);
   const outPace = out?.days ? out.fact / out.days : pace * 0.3;
   return r2(fact + pace * (rem - ahead) + outPace * ahead);
+}
+
+// История цены сделки и цена на витрине — разные вещи: акции и подписки меняют цену сделки.
+export function bookPlatformObservations(book, sales = [], today) {
+  const map = new Map();
+  for (const row of sales) {
+    if(row.bookId!==book.id||!row.date||row.date>today)continue;
+    const label=String(row.platform||'Литнет').trim()||'Литнет', key=label.toLowerCase();
+    let x=map.get(key);
+    if(!x||row.date>x.lastSale)x={platform:label,lastSale:row.date,prices:new Set()};
+    if(row.date===x.lastSale&&Number.isFinite(row.price)&&row.price>=0)x.prices.add(row.price);
+    map.set(key,x);
+  }
+  const catalogs={...(book.platformMeta||{})};
+  if(book.platformMetaLitnet)catalogs['Литнет']=book.platformMetaLitnet;
+  if(book.platformMetaLitgorod)catalogs['Литгород']=book.platformMetaLitgorod;
+  for(const [key,record] of Object.entries(catalogs)) {
+    if(!record||typeof record.checkedAt!=='string'||!/^\d{4}-\d{2}-\d{2}/.test(record.checkedAt)||record.checkedAt.slice(0,10)>today)continue;
+    const id=key.trim().toLowerCase(), x=map.get(id)||{platform:key,lastSale:null,prices:new Set()};
+    x.catalog={checkedAt:record.checkedAt,source:record.source||null,price:Number.isFinite(record.price)&&record.price>=0?record.price:null,status:record.status||null};
+    map.set(id,x);
+  }
+  return [...map.values()].map(x=>({...x,prices:[...x.prices].sort((a,b)=>a-b)})).sort((a,b)=>a.platform.localeCompare(b.platform,'ru'));
 }
 
 // ---------- цены книг ----------
@@ -361,6 +449,34 @@ export function spendByMonthChannel(campaigns, reports, months = {}, cap = null)
   }
   for (const e of Object.values(out)) { e.litnet = r2(e.litnet); e.own = r2(e.own); e.other = r2(e.other); }
   return out;
+}
+
+// К расчетному расходу месяца добавляем происхождение данных, не изменяя бухгалтерские суммы.
+export function monthSpendEvidence(key, campaigns = [], reports = [], months = {}, today) {
+  const end = today && today < monthEnd(key) ? today : monthEnd(key);
+  const from = monthStart(key), result = { reported:0, estimated:0, manual:0, missingDirectDays:0 };
+  if (end < from) return result;
+  const override = months[key]?.litnetSpend;
+  const manualLitnet = override != null && override !== '';
+  if (manualLitnet) result.manual += Number(override)||0;
+  result.manual += Number(months[key]?.extraAdSpend)||0;
+  for (const c of campaigns) {
+    if (manualLitnet && c.channel==='litnet') continue;
+    const daily = campaignDailySpend(c,reports,end);
+    const validReports = reports.filter(r=>r.campaignId===c.id&&r.start&&r.end&&r.spend!=null&&r.spend!==''&&Number.isFinite(Number(r.spend)));
+    if (c.src==='direct'&&c.start) {
+      const first = c.start > from ? c.start : from, last = c.end && c.end < end ? c.end : end;
+      result.missingDirectDays += eachDay(first,last).filter(d=>!validReports.some(r=>d>=r.start&&d<=r.end)).length;
+    }
+    for (const [d,v] of Object.entries(daily)) {
+      if(d<from||d>end)continue;
+      if(validReports.some(r=>d>=r.start&&d<=r.end)) result.reported+=v;
+      else if(c.oneOff) result.manual+=v;
+      else result.estimated+=v;
+    }
+  }
+  for(const name of ['reported','estimated','manual'])result[name]=r2(result[name]);
+  return result;
 }
 
 // Прогноз расхода текущего месяца: уже потрачено (по сегодня) + оставшиеся дни кампаний в этом месяце по плану
@@ -582,8 +698,11 @@ export function campaignMetrics(c, ctx) {
   const mySpend = campaignDailySpend(c, ctx.reports, cap);
   const spendTotal = during.reduce((a, x) => a + (mySpend[x.date] || 0), 0);
   const spendPerDay = days ? spendTotal / days : 0;
-  const myReps = ctx.reports.filter((r) => r.campaignId === c.id && r.start && r.end);
+  const myReps = ctx.reports.filter((r) => r.campaignId === c.id && r.start && r.end && r.spend != null && r.spend !== '' && Number.isFinite(Number(r.spend)));
   const coveredDays = during.filter((x) => myReps.some((r) => x.date >= r.start && x.date <= r.end)).length;
+  const exactDays = during.filter(x=>myReps.some(r=>x.date>=r.start&&x.date<=r.end&&(r.start===r.end || (r.src==='direct'&&r.dailySpend&&Object.hasOwn(r.dailySpend,x.date))))).length;
+  const proratedDays = coveredDays-exactDays;
+  const missingReportDays = days-coveredDays;
   const incompleteSpend = c.src==='direct' && coveredDays<days;
   const spendSource = incompleteSpend?'incomplete':!coveredDays ? 'budget' : coveredDays === days ? 'reports' : 'mixed';
 
@@ -610,7 +729,7 @@ export function campaignMetrics(c, ctx) {
   return {
     status: c.end && c.end < dataEnd ? 'finished' : 'active',
     from: pFrom, to: pTo, days, bookId,
-    spendPerDay: r2(spendPerDay), spendTotal: r2(spendTotal), spendSource,
+    spendPerDay: r2(spendPerDay), spendTotal: r2(spendTotal), spendSource, exactDays, proratedDays, missingReportDays,
     avgDuring, baseline, baseFrom, baseTo, baseSource, baseDaysUsed, baseNotes,
     overlaps, overlapDays,
     uplift: uplift == null ? null : r2(uplift),
@@ -701,9 +820,9 @@ export function rollingAverage(values, n = 3) {
   });
 }
 // planRows: план + факт по месяцам (royalty из incomeSeries), скользящее среднее за 3 месяца
-export function goalRows(plan, factByMonth, currentMonth) {
-  const facts = plan.map((p) => (p.month <= currentMonth ? factByMonth[p.month] ?? 0 : null));
-  const ra = rollingAverage(facts, 3);
+export function goalRows(plan, factByMonth, currentMonth, { observedOnly = false } = {}) {
+  const facts = plan.map((p) => (p.month <= currentMonth ? factByMonth[p.month] ?? (observedOnly ? null : 0) : null));
+  const ra = rollingAverage(observedOnly ? facts.map((v,i)=>plan[i].month===currentMonth?null:v) : facts, 3);
   return plan.map((p, i) => ({
     ...p, fact: facts[i], ma3: ra[i],
     diff: facts[i] == null ? null : r2(facts[i] - p.plan),
