@@ -276,7 +276,7 @@ export function platformCatalogCheck({platform,price,checkedAt,status,source},to
   const validDate=/^\d{4}-\d{2}-\d{2}$/.test(String(checkedAt))&&!Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===checkedAt&&checkedAt<=today;
   const evidence=String(source||'').trim();
   const statuses=['','Платная подписка','Завершена, продается','Бесплатная','Черновик / скрыта','Снята с продажи'];
-  if(!field||!validDate||!evidence||!statuses.includes(String(status||''))||price!=null&&(!Number.isFinite(price)||price<0))throw Error('Проверь цену, дату, статус и источник.');
+  if(!field||!validDate||!evidence||evidence.length>300||!statuses.includes(String(status||''))||price!=null&&(!Number.isFinite(price)||price<0||price>100000))throw Error('Проверь цену, дату, статус и источник.');
   return {field,record:{price:price??null,status:status||null,checkedAt,source:evidence}};
 }
 
