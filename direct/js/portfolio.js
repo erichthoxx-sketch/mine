@@ -67,7 +67,7 @@ function summarizePeriod({ month, week, from, end, today, plan, stats, campaigns
   const rows = [...ids].map(id => {
     const camp = known.get(id), x = by.get(id) || { cost: 0, clicks: 0 }, manualCap=p.allocations[id]??null;
     const directWeeklyLimit=camp?.budget?.kind==='week'&&Number.isFinite(camp.budget.amount)&&camp.budget.amount>0?money(camp.budget.amount*VAT):null;
-    const autoEligible=autoWeek&&!!camp&&camp.state==='ON'&&!['DRAFT','MODERATION','REJECTED'].includes(camp.status)&&(!camp.start||camp.start<=today)&&(!camp.end||camp.end>=today);
+    const autoEligible=autoWeek&&!!camp&&camp.state==='ON'&&camp.status==='ACCEPTED'&&(!camp.start||camp.start<=today)&&(!camp.end||camp.end>=today);
     const cap=manualCap??(autoEligible?directWeeklyLimit:null);
     const g = camp ? goalsOf(metrika, camp) : { buy: [], lib: null };
     const count = goal => !future && camp && campaignGoalEvidence(stats, camp, metrika, goal, from, to, today, { skip, now })
@@ -83,12 +83,14 @@ function summarizePeriod({ month, week, from, end, today, plan, stats, campaigns
   // Уже потраченные деньги остановленных кампаний учитываем, но их черновые лимиты не добавляем.
   const inactiveSpent=money(rows.filter(r=>!r.autoEligible&&r.manualCap==null).reduce((s,r)=>s+r.cost,0));
   const activeLimit=autoWeek&&relevant.length>0&&relevant.every(r=>r.cap!=null)?money(relevant.reduce((s,r)=>s+r.cap,0)):null;
+  const activeRows=rows.filter(r=>r.autoEligible);
+  const activeApiLimit=activeRows.length&&activeRows.every(r=>r.directWeeklyLimit!=null)?money(activeRows.reduce((s,r)=>s+r.directWeeklyLimit,0)):null;
   const autoTotal=activeLimit!=null?money(activeLimit+inactiveSpent):null;
   const own=p.own??autoTotal;
   const allocated = money(rows.reduce((a,r)=>a+(r.cap??0),0));
   // Уже потраченные деньги нельзя выдать за свободный резерв, даже если лимит кампании не задан.
   const encumbered = money(rows.reduce((a,r)=>a+Math.max(r.cost,r.cap ?? 0),0));
-  return { ...(week ? { week } : { month }), from, to, end, future, ...p, own, manualOwn:p.own, autoWeek, activeLimit, inactiveSpent, ownSource:p.own!=null?'manual':autoTotal!=null?(relevant.some(r=>r.capSource==='manual')?'mixed':'direct'):null, evidence, rows, spent, allocated, encumbered,
+  return { ...(week ? { week } : { month }), from, to, end, future, ...p, own, manualOwn:p.own, autoWeek, activeLimit, activeApiLimit, inactiveSpent, ownSource:p.own!=null?'manual':autoTotal!=null?(relevant.some(r=>r.capSource==='manual')?'mixed':'direct'):null, evidence, rows, spent, allocated, encumbered,
     remaining: evidence.ready && own != null ? money(own-spent) : null,
     reserve: evidence.ready && p.own != null ? money(p.own-encumbered) : null,
     overallocated: p.own != null && allocated > p.own,
