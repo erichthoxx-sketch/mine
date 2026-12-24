@@ -1,6 +1,6 @@
 import { esc, acts, forms, changes, openSheet, opt, toast, N, ask } from '../ui.js';
 import { rub, pct, num, fmtDate, fmtShort, fmtMonth, fmtMonthShort } from '../format.js';
-import { bookPlatformObservations, priceAt, bookIdFor, inferPriceChanges, bookMonthStats, bookInsights, monthKey, monthEnd, monthsBetween, movingAverage, daysInMonth } from '../calc.js';
+import { platformCatalogCheck, bookPlatformObservations, priceAt, bookIdFor, inferPriceChanges, bookMonthStats, bookInsights, monthKey, monthEnd, monthsBetween, movingAverage, daysInMonth } from '../calc.js';
 import { dailyChart, EVENT_TYPES } from '../charts.js';
 import { cyclePath } from '../insights.js';
 import { loadSite, sameTitle } from '../sitepub.js';
@@ -170,17 +170,16 @@ acts['book.catalog'] = (d) => {
     <label>Статус на площадке</label><select name="status"><option value="">Не проверен</option><option>Платная подписка</option><option>Завершена, продается</option><option>Бесплатная</option><option>Черновик / скрыта</option><option>Снята с продажи</option></select>
     <label>Дата проверки</label><input type="date" name="checkedAt" value="${a.ctx().today}" max="${a.ctx().today}" required>
     <label>Источник (например, карточка / коммерческий кабинет)</label><input name="source" placeholder="где проверено" required>`, async fd=>{
-      const platform=fd.get('platform'), field=platform==='litnet'?'platformMetaLitnet':platform==='litgorod'?'platformMetaLitgorod':null;
-      const price=N(fd.get('price')),checkedAt=String(fd.get('checkedAt')||''),source=String(fd.get('source')||'').trim();
-      const status=String(fd.get('status')||'');
-      if(!field||!source||!/^\\d{4}-\\d{2}-\\d{2}$/.test(checkedAt)||checkedAt>a.ctx().today||price!=null&&(!Number.isFinite(price)||price<0)){
-        toast('Проверь цену, дату и источник.');return false;
-      }
+      let check;
+      try {
+        check=platformCatalogCheck({platform:fd.get('platform'),price:N(fd.get('price')),checkedAt:String(fd.get('checkedAt')||''),status:String(fd.get('status')||''),source:fd.get('source')},a.ctx().today);
+      } catch(error) {toast(error.message);return false;}
+      const {field,record}=check;
       if(a.store.mode==='firebase'&&!navigator.onLine){toast('Нет связи — проверка не сохранена.');return false;}
       const fresh=a.ctx().booksById[d.id];
       if(!fresh)return false;
-      if(fresh[field]?.checkedAt>checkedAt){toast('Уже записана более свежая проверка этой площадки.');return false;}
-      await a.store.patch('books',d.id,{[field]:{price,status:status||null,checkedAt,source}});
+      if(fresh[field]?.checkedAt>record.checkedAt){toast('Уже записана более свежая проверка этой площадки.');return false;}
+      await a.store.patch('books',d.id,{[field]:record});
       toast('Проверенная витрина сохранена отдельно от истории цен.');
     },{submitText:'Сохранить проверку'});
 };
