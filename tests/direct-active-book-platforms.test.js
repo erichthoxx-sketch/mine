@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { bookPlatformObservations } from '../js/calc.js';
+import { platformCatalogCheck, bookPlatformObservations } from '../js/calc.js';
+import { N } from '../js/ui.js';
 import { weeklyPortfolioSummary } from '../direct/js/portfolio.js';
 const row=(date,platform,royalty,price=100)=>({date,bookId:'b',book:'Тест',platform,royalty,qty:1,kind:'sale',price});
 test('Цена сделки не подменяет цену витрины, источники независимы',()=>{
@@ -27,7 +28,17 @@ test('Draft and stopped plans do not inflate active API limits; prior spend is c
 test('Витрина записывается отдельным полем и не заменяет историю или другую площадку',()=>{
  const source=readFileSync(new URL('../js/views/books.js',import.meta.url),'utf8');
  const fn=source.slice(source.indexOf("acts['book.catalog']"),source.indexOf("acts['book.new']"));
- assert.match(fn,/platformMetaLitnet/);assert.match(fn,/platformMetaLitgorod/);
+ assert.match(fn,/platformCatalogCheck/);
  assert.match(fn,/store\.patch\('books',d\.id,\{\[field\]/);
- assert.doesNotMatch(fn,/store\.put/);assert.match(fn,/checkedAt>checkedAt/);
+ assert.doesNotMatch(fn,/store\.put/);assert.match(fn,/checkedAt>record\.checkedAt/);
+});
+
+test('Проверка витрины принимает реальную дату и пустую цену, отклоняет мусор и невозможные даты',()=>{
+ const base={platform:'litnet',price:N('189,50'),checkedAt:'2026-12-24',status:'Завершена, продается',source:'кабинет'};
+ const check=platformCatalogCheck(base,'2026-12-24');
+ assert.equal(check.record.price,189.5);assert.equal(check.field,'platformMetaLitnet');
+ assert.equal(platformCatalogCheck({...base,price:N('')},'2026-12-24').record.price,null);
+ assert.throws(()=>platformCatalogCheck({...base,price:N('мусор')},'2026-12-24'),/Проверь/);
+ assert.throws(()=>platformCatalogCheck({...base,checkedAt:'2026-02-31'},'2026-12-24'),/Проверь/);
+ assert.throws(()=>platformCatalogCheck({...base,checkedAt:'2026-12-25'},'2026-12-24'),/Проверь/);
 });
