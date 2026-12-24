@@ -1,7 +1,7 @@
 import { esc, acts, forms, openSheet, opt, toast, N, changes, copyRich } from '../ui.js';
 import { npdStatusOf, npdBlock } from '../npd.js';
 import { rub, fmtMonth, fmtMonthCap, fmtMonthShort, fmtMonthIn, pct, num } from '../format.js';
-import { directSpendConflicts, monthOutages, paceForecast, monthFinance, monthKey, monthsBetween, byMonth, buildPlan, planOverridesOf, goalRows, daysInMonth, taxRows, monthEnd, npdDeadline, rocketRows, monthCash, addMonths, DISCOUNT_NOTE, taxByPlatform, bookMonthForecast } from '../calc.js';
+import { observedDashboardStats, monthSpendEvidence, directSpendConflicts, monthOutages, paceForecast, monthFinance, monthKey, monthsBetween, byMonth, addDays, buildPlan, planOverridesOf, goalRows, daysInMonth, taxRows, monthEnd, npdDeadline, rocketRows, monthCash, addMonths, DISCOUNT_NOTE, taxByPlatform, bookMonthForecast } from '../calc.js';
 import { fmtDate } from '../format.js';
 import { goalChart } from '../charts.js';
 import { budgetCard } from './ads.js';
@@ -20,15 +20,18 @@ export function money(a) {
   // выбранный вручную месяц помним только до конца календарного месяца: с 1-го числа снова открывается текущий
   const sel = ui.month && keys.includes(ui.month) && ui.monthAt === monthKey(c.today) ? ui.month : cur;
   const f = fin(c, sel), dsc = c.discounts[sel], cash = cashOf(c, sel);
+  const e = monthSpendEvidence(sel,c.campaigns,c.data.reports,c.monthsMap,c.today);
+  const expenseIncomplete = e.estimated !== 0 || e.missingDirectDays > 0;
   const conflicts=directSpendConflicts(c.campaigns,c.data.reports,sel+'-01',monthEnd(sel));
   const s = c.settings;
   const plan = buildPlan({ startMonth: s.goalStart, startAmount: Number(s.goalAmount), growth: Number(s.goalGrowth) / 100, count: Number(s.goalMonths) || 13, overrides: planOverridesOf(s) });
-  const factBy = Object.fromEntries(byMonth(c.series).map((g) => [g.key, g.royalty]));
-  const rows = goalRows(plan, factBy, cur).map((r) => ({ ...r, label: fmtMonth(r.month), short: fmtMonthShort(r.month) }));
+  const observedMonths = new Set((c.observation ? [...c.observation.days] : []).map(monthKey));
+  const factBy = Object.fromEntries(byMonth(c.series).filter(g=>observedMonths.has(g.key)).map((g) => [g.key, g.royalty]));
+  const rows = goalRows(plan, factBy, monthKey(c.today), {observedOnly:true}).map((r) => ({ ...r, label: fmtMonth(r.month), short: fmtMonthShort(r.month) }));
   const curRow = rows.find((r) => r.partial);
   const dom = Number(c.dataEnd.slice(8, 10));
   const outM = monthOutages(c.sales, c.legacyDays, c.dataEnd, c.outages);
-  const forecast = curRow && monthKey(c.dataEnd) === cur && dom ? paceForecast(curRow.fact, dom, daysInMonth(cur), outM) : null;
+  const forecast = observedDashboardStats(c.sales,c.legacyDays,c.today,c.outages).forecast;
 
   // три вкладки тонкой линией: Месяц (итоги и все месяцы) · Налог · Цели (план, большая цель, бюджет рекламы на следующий месяц)
   const MT = [['month', 'Месяц'], ['tax', 'Налог'], ['goals', 'Цели']];
@@ -38,11 +41,11 @@ export function money(a) {
   <div class="card"><div class="row between"><h2>Цели</h2><button class="primary" data-act="goal.all">Изменить цели</button></div>
     <p class="small muted">${s.planPath && Object.keys(s.planPath).length ? `По пути к большой цели: ${fmtMonth(Object.keys(s.planPath)[0])} — ${rub(Object.values(s.planPath)[0], 0)}, дальше ≈ +${s.goalGrowth}% в месяц (с учётом налога)` : `Старт: ${fmtMonth(s.goalStart)} — ${rub(s.goalAmount, 0)}, дальше +${s.goalGrowth}% в месяц`}; свои цели по месяцам — кнопка «Изменить цели». План и факт — до вычетов (роялти).</p>
     <div class="chart" id="goalChart"></div>
-    <div class="legend"><span><i style="background:var(--bar)"></i>факт (светлый — месяц ещё идёт)</span><span><i class="ln"></i>план</span><span><i class="ln3"></i>среднее за 3 месяца</span></div>
-    ${forecast != null ? `<div class="alert ${forecast >= curRow.plan ? 'ok' : ''}">${fmtMonthCap(cur)}: пока ${rub(curRow.fact, 0)}, при таком темпе к концу месяца ≈ ${rub(forecast, 0)} (план ${rub(curRow.plan, 0)}).${outM.days || outM.ahead ? `<div class="small muted" style="margin-top:4px">${outageNote(outM)}</div>` : ''}</div>` : ''}
+    <div class="legend"><span><i style="background:var(--bar)"></i>учтенные роялти (светлый — текущий месяц)</span><span><i class="ln"></i>план</span><span><i class="ln3"></i>среднее за 3 месяца</span></div>
+    ${forecast != null ? `<div class="alert ${forecast >= curRow.plan ? 'ok' : ''}">${fmtMonthCap(cur)}: пока ${rub(curRow.fact, 0)}, сценарий по 7 закрытым дням ≈ ${rub(forecast, 0)} (план ${rub(curRow.plan, 0)}).${outM.days || outM.ahead ? `<div class="small muted" style="margin-top:4px">${outageNote(outM)}</div>` : ''}</div>` : ''}
     <div class="scroll"><table><tr><th>Месяц</th><th>План</th><th>Факт</th><th>±</th><th>Среднее 3 мес.</th><th></th></tr>
     ${rows.map((r) => `<tr><td>${fmtMonthShort(r.month)}</td><td>${rub(r.plan, 0)}${s.planOverrides?.[r.month] != null && s.planOverrides[r.month] !== '' ? '*' : ''}</td><td>${r.fact == null ? '—' : rub(r.fact, 0)}</td><td class="${r.diff == null ? '' : r.diff >= 0 ? 'up' : 'down'}">${r.diff == null ? '' : rub(r.diff, 0)}</td><td>${r.ma3 == null ? '—' : rub(r.ma3, 0)}</td><td><button class="link" data-act="goal.edit" data-m="${r.month}">✎</button></td></tr>`).join('')}</table></div>
-    <div class="hint">* план изменён вручную. Среднее за 3 месяца считается по полным и текущему месяцам.</div></div>
+    <div class="hint">* план изменён вручную. Среднее за 3 календарных месяца исключает текущий; рассчитывается только при наличии чисел за все три месяца. Полнота исторических отчетов не подтверждена.</div></div>
   ${bigGoalCard(bigGoalOf(c))}
   ${budgetCard(c)}` : `${sel === cur ? bookForecastCard(c, curRow) : ''}
   <div class="card"><div class="row between"><h2 style="margin:0">Итоги месяца</h2><select id="mSel" data-chg="money.month" style="width:auto">${keys.map((k) => opt(k, fmtMonth(k), sel)).join('')}</select></div>
@@ -51,10 +54,11 @@ export function money(a) {
       <tr><td><b>Доход до вычетов</b> <span class="muted small">(роялти)</span></td><td><b>${rub(f.royalty)}</b></td></tr>
       <tr><td>− Комиссия Rocket <span class="muted small">${f.rocketIndex != null ? 'индекс ' + num(f.rocketIndex, 1) + ' · записано вручную' : 'нет цифр'}</span>${f.rocketFee || f.rocketIndex != null ? ` <button class="link" data-act="rocket.edit" data-m="${sel}">изменить</button>` : ''}</td><td>${rub(f.rocketFee)}</td></tr>
       <tr><td>+ Скидка от Литнета <span class="muted small">${dsc && dsc.forecastDiscount != null && dsc.qualified ? `на сегодня · прогноз на месяц ≈ ${rub(dsc.forecastDiscount, 0)}, в чистый не входит` : dsc && dsc.discount > 0 ? `«Литнет платит», придёт с выплатой за ${fmtMonth(dsc.payoutMonth)}` : 'нет'}</span></td><td>${rub(f.litnetDiscount)}</td></tr>
-      <tr><td>− Реклама за месяц <span class="muted small">сколько открутилось${f.ownSpend ? ` · своя ${rub(f.ownSpend)}` : ''}</span></td><td>${rub(f.adSpend)}</td></tr>
+      <tr><td>− Реклама за месяц <span class="muted small">${expenseIncomplete ? "расчет, не полный факт" : "учтенные расходы"}${f.ownSpend ? ` · своя ${rub(f.ownSpend)}` : ''}</span></td><td>${rub(f.adSpend)}</td></tr>
       <tr><td>− Налог <span class="muted small">${s.taxRate}% от ${s.taxBase === 'royalty' ? 'роялти' : 'полной цены книг'} (${rub(f.taxBase)})</span></td><td>${rub(f.tax)}</td></tr>
-      <tr class="total"><td>Чистый доход</td><td class="${f.net >= 0 ? 'up' : 'down'}">${rub(f.net)}</td></tr>
+      <tr class="total"><td>Расчетный чистый доход</td><td class="${f.net >= 0 ? 'up' : 'down'}">${rub(f.net)}</td></tr>
     </table>
+    <div class="hint">Реклама: по отчетам ${rub(e.reported)}, вручную ${rub(e.manual)}, оценка по бюджету ${rub(e.estimated)}.${e.missingDirectDays ? ` Не хватает расхода Директа за ${e.missingDirectDays} кампаний-дней; итог неполный.` : ""}</div>
     <h3>Выплата от Литнета за ${fmtMonth(sel)}</h3>
     <table>
       <tr><td>Роялти − Rocket + скидка <span class="muted small">придёт в ${fmtMonthIn(addMonths(sel, 1))}</span></td><td>${f.payoutActual != null ? rub(f.payoutActual) : '≈ ' + rub(f.payoutExpected)}</td></tr>
@@ -77,7 +81,7 @@ export function money(a) {
       <td class="${x.net >= 0 ? '' : 'down'}"><b>${rub(x.net, 0)}</b></td>
       <td>${x.payoutActual != null ? rub(x.payoutActual, 0) : `≈ ${rub(x.payoutExpected, 0)}`}</td>
       <td>${h.cash == null ? '—' : `≈ ${rub(h.cash, 0)}`}</td></tr>`; }).join('')}</table></div>
-    <div class="hint">Всё считается само. Реклама — сколько открутилось за месяц. Скидка — от Литнета по программе «Литнет платит». Выплата — сколько Литнет перечислит за продажи месяца. На руках — пришедшая выплата за прошлый месяц минус оплаты рекламы и налог.</div></div>
+    <div class="hint">Всё считается само. Реклама — учтенные расходы и оценка по бюджету там, где нет отчета; неполные данные могут изменить чистый доход. Скидка — от Литнета по программе «Литнет платит». Выплата — сколько Литнет перечислит за продажи месяца. На руках — пришедшая выплата за прошлый месяц минус оплаты рекламы и налог.</div></div>
 `);
   return { html, after: () => { const el = document.getElementById('goalChart'); if (el) goalChart(el, { rows, fmtVal: (v) => rub(v, 0) }); } };
 }
@@ -231,14 +235,17 @@ acts['rocket.clear'] = async (d) => {
 
 // Прогноз месяца по книгам: кто сколько принесёт к концу месяца и хватает ли до цели
 function bookForecastCard(c, curRow) {
-  const F = bookMonthForecast(c.sales, c.dataEnd, { titles: Object.fromEntries((c.books || []).map((b) => [b.id, b.title])), plan: curRow?.plan ?? null });
+  const lastClosed=addDays(c.today,-1);
+  if(monthKey(lastClosed)!==monthKey(c.today))return '';
+  const end=c.dataEnd<lastClosed?c.dataEnd:lastClosed;
+  const F = bookMonthForecast(c.sales, end, { titles: Object.fromEntries((c.books || []).map((b) => [b.id, b.title])), plan: curRow?.plan ?? null });
   if (!F || !F.rows.length || F.rem <= 0) return '';
   const goal = F.plan == null ? '' : F.gap <= 0
-    ? `<p class="up" style="margin:10px 0 0">Цель ${rub(F.plan, 0)} будет выполнена с запасом ≈ ${rub(-F.gap, 0)}.</p>`
+    ? `<p class="up" style="margin:10px 0 0">По этому сценарию цель ${rub(F.plan, 0)} с запасом ≈ ${rub(-F.gap, 0)}.</p>`
     : `<p style="margin:10px 0 0">До цели ${rub(F.plan, 0)} не хватает ≈ <b>${rub(F.gap, 0)}</b>: нужно ${rub(F.needPerDay, 0)} в день вместо нынешних ${rub(F.pace, 0)} — на ${Math.round((F.needPerDay / Math.max(1, F.pace) - 1) * 100)} % больше.</p>`;
-  return `<div class="card"><div class="row between"><h2 style="margin:0">К концу месяца</h2><span class="small muted">осталось ${F.rem} ${F.rem % 10 === 1 && F.rem !== 11 ? 'день' : [2, 3, 4].includes(F.rem % 10) && ![12, 13, 14].includes(F.rem) ? 'дня' : 'дней'}</span></div>
-    <p class="small muted" style="margin:6px 0 4px">Заработано с 1-го числа + темп последних 14 дней на оставшиеся дни. Роялти.</p>
+  return `<div class="card"><div class="row between"><h2 style="margin:0">Сценарий до конца месяца</h2><span class="small muted">осталось ${F.rem} ${F.rem % 10 === 1 && F.rem !== 11 ? 'день' : [2, 3, 4].includes(F.rem % 10) && ![12, 13, 14].includes(F.rem) ? 'дня' : 'дней'}</span></div>
+    <p class="small muted" style="margin:6px 0 4px">Сценарий по последним закрытым дням: учтенные роялти до ${fmtDate(F.month+'-'+String(F.dom).padStart(2,'0'))} и темп 14 календарных дней. Сегодняшний неполный день в темп не включен. Дни без записей могут занижать оценку.</p>
     <div class="list">${F.rows.slice(0, 8).map((b) => `<div class="item"><div class="row between" style="gap:12px"><b style="min-width:0">${esc(b.title)}</b><span style="white-space:nowrap">≈ <b>${rub(b.forecast, 0)}</b></span></div>
-      <div class="small muted">сейчас ${rub(b.fact, 0)} · в день ${rub(b.pace, 0)}${b.fresh ? ' (продаётся недавно)' : ''} · ${Math.round(b.share * 100)} % месяца</div><div class="progress"><i style="width:${(b.share * 100).toFixed(1)}%"></i></div></div>`).join('')}</div>
+      <div class="small muted">за закрытые дни ${rub(b.fact, 0)} · в день ${rub(b.pace, 0)}${b.fresh ? ' (продаётся недавно)' : ''} · ${Math.round(b.share * 100)} % месяца</div><div class="progress"><i style="width:${(b.share * 100).toFixed(1)}%"></i></div></div>`).join('')}</div>
     <div class="row between" style="margin-top:10px"><b>Всего к концу месяца</b><b>≈ ${rub(F.total, 0)}</b></div>${goal}</div>`;
 }
