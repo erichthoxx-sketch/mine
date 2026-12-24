@@ -2,14 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshRestSalesSnapshot } from '../js/firestore-import-snapshot.js';
 const now=()=>Date.parse('2026-12-24T21:00:00Z'),time='2026-12-24T21:00:00.123456Z',otherTime='2026-12-24T21:00:00.123457Z';
-const project='test-finance',uid='fakeUid',token='test-placeholder-token',tx='fake-read-only-tx';
+const project='test-finance',uid='fakeUid',token='test-placeholder-token',tx='ZmFrZS1yZWFkLW9ubHktdHg=';
 const parent='projects/'+project+'/databases/(default)/documents/users/'+uid;
 const doc=(name,id,fields={})=>({document:{name:parent+'/'+name+'/'+id,fields},readTime:time});
 function storeMock(){
   const user={uid,getIdToken:async()=>token};
   return {mode:'firebase',user:{uid},auth:{currentUser:user},pending:{sales:false,books:false},db:{},F:{waitForPendingWrites:async()=>{}}};
 }
-const response=payload=>({ok:true,status:200,text:async()=>JSON.stringify(payload)});
+const responseText=text=>({ok:true,status:200,body:new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode(text));controller.close();}})});
+const response=payload=>responseText(JSON.stringify(payload));
 function transport(...payloads){
  const calls=[];
  const fetchImpl=async(url,params)=>{calls.push({url,params});const payload=payloads.shift();if(typeof payload==='function')return payload(url,params);return response(payload);};
@@ -52,9 +53,9 @@ test('Reject out-of-owner documents, duplicate IDs, truncated/error streams, ski
   assert.equal(t.calls.length,2);assert.ok(t.calls[1].url.endsWith('/documents:rollback'));
  }
  const different=transport(sales,[{...doc('books','b1'),readTime:otherTime}],{});
- await assert.rejects(freshRestSalesSnapshot(storeMock(),project,options(different.fetchImpl)),/время/);
+ await assert.rejects(freshRestSalesSnapshot(storeMock(),project,options(different.fetchImpl)),/времени|время/);
  assert.equal(different.calls.length,3);
- const partial=transport(()=>({ok:true,text:async()=>'[{"transaction":"fake-read-only-tx"},'}));
+ const partial=transport(()=>responseText('[{"transaction":"'+tx+'"},'));
  await assert.rejects(freshRestSalesSnapshot(storeMock(),project,options(partial.fetchImpl)),/полный JSON/);assert.equal(partial.calls.length,1);
 });
 test('Reject unsupported/lossy field types, mismatched document id, stale time and prototype names',async()=>{
@@ -120,4 +121,51 @@ test('Account change during read-only cleanup cannot return a snapshot for the n
  const t=transport(sales,books,async()=>{x.auth.currentUser={uid:'another'};x.user={uid:'another'};return response({});});
  await assert.rejects(freshRestSalesSnapshot(x,project,options(t.fetchImpl)),/Аккаунт изменился/);
  assert.equal(t.calls.length,3);
+});
+
+test('Reject a streamed response exceeding byte cap before reading the rest; cancel its reader',async()=>{
+ const x=storeMock();let reads=0,cancels=0,textCalls=0;
+ const chunk=new Uint8Array(80).fill(65);
+ const oversized={ok:true,status:200,text:async()=>{textCalls++;return 'never';},body:{getReader:()=>({
+  read:async()=>{reads++;return {done:false,value:chunk};},
+  cancel:()=>{cancels++;},releaseLock:()=>{}
+ })}};
+ const t=transport(()=>oversized);
+ await assert.rejects(freshRestSalesSnapshot(x,project,options(t.fetchImpl,{maxResponseBytes:100})),/размер/);
+ assert.equal(reads,2);assert.equal(cancels,1);assert.equal(textCalls,0);assert.equal(t.calls.length,1);
+ let opened=0;
+ const pre=transport(()=>({ok:true,headers:{get:()=> '1000'},body:{getReader:()=>{opened++;throw Error('must not open');}}}));
+ await assert.rejects(freshRestSalesSnapshot(storeMock(),project,options(pre.fetchImpl,{maxResponseBytes:100})),/размер/);
+ assert.equal(opened,0);
+});
+test('Legitimate progressing readTime is conservatively rejected with precise non-network reason',async()=>{
+ const raw=[{transaction:tx},doc('sales','s1'),{...doc('sales','s2'),readTime:otherTime},{readTime:otherTime,done:true}];
+ const t=transport(raw,{});
+ await assert.rejects(freshRestSalesSnapshot(storeMock(),project,options(t.fetchImpl)),/разные отметки времени.*не ошибка связи/);
+ assert.equal(t.calls.length,2);assert.ok(t.calls[1].url.endsWith('/documents:rollback'));
+});
+test('Missing, malformed or misplaced transaction handles never trigger the second data query',async()=>{
+ for(const raw of [[doc('sales','s1')],[{transaction:'?bad!'},{readTime:time}],[{transaction:'A'},{readTime:time}],[{readTime:time},{transaction:tx}]]){
+ const t=transport(raw,{});
+ await assert.rejects(freshRestSalesSnapshot(storeMock(),project,options(t.fetchImpl)),/транзакц|снимок/);
+ assert.equal(t.calls.length,1);
+ }
+});
+test('Asynchronous local-write queue is not an edit lock: new pending write during wait stops before token or HTTP',async()=>{
+ const x=storeMock();let finish,tokenCalls=0;
+ x.F.waitForPendingWrites=()=>new Promise(resolve=>{finish=resolve;});
+ x.auth.currentUser.getIdToken=async()=>{tokenCalls++;return token;};
+ const t=transport(sales,books,{});
+ const p=freshRestSalesSnapshot(x,project,options(t.fetchImpl));
+ await Promise.resolve();assert.equal(typeof finish,'function');
+ x.pending.books=true;finish();
+ await assert.rejects(p,/локальных незаписанных/);assert.equal(tokenCalls,0);assert.equal(t.calls.length,0);
+});
+test('A pending stream body read is cancelled at deadline without reading another collection',async()=>{
+ let cancelCalls=0,resolveRead;
+ const t=transport(()=>({ok:true,body:{getReader:()=>({
+  read:()=>new Promise(resolve=>{resolveRead=resolve;}),cancel:()=>{cancelCalls++;resolveRead?.({done:true});},releaseLock:()=>{}
+ })}}));
+ await assert.rejects(freshRestSalesSnapshot(storeMock(),project,options(t.fetchImpl,{timeoutMs:8})),/истекло время|отменена/);
+ assert.equal(cancelCalls,1);assert.equal(t.calls.length,1);
 });
