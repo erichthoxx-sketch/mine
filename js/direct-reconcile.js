@@ -1,5 +1,5 @@
 // Узкая сверка расходов по официальному CSV Яндекс Директа. Только план, без записи.
-import { parseCsv, reportId } from './parse.js';
+import { reportId } from './parse.js';
 import { parseDateRu } from './format.js';
 import { addDays, eachDay, weekStart } from './calc.js';
 const header=['День','Название кампании','№ Кампании','Расход, ₽','Клики','Конверсии','CR, %','CPA, ₽','Показы'];
@@ -11,11 +11,37 @@ const sum=(rows,k)=>rows.reduce((n,x)=>n+x[k],0);
 const overlap=(a,b)=>a.start<=b.end&&b.start<=a.end;
 const fail=msg=>{throw Error(msg);};
 const sameDaily=(a,b)=>JSON.stringify(Object.entries(a||{}).sort())===JSON.stringify(Object.entries(b||{}).sort());
+// Строгий CSV: кавычки только целиком вокруг поля; двойная кавычка внутри — экранирование.
+function strictCsv(text) {
+  const rows=[];let row=[],field='',state='start';
+  const pushField=()=>{row.push(field);field='';state='start';};
+  const pushRow=()=>{pushField();if(row.some(Boolean))rows.push(row);row=[];};
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(state==='quoted'){
+      if(ch==='"'){if(text[i+1]==='"'){field+='"';i++;}else state='closed';}
+      else field+=ch;
+      continue;
+    }
+    if(ch===',' ){pushField();continue;}
+    if(ch==='\n'){pushRow();continue;}
+    if(ch==='\r'){if(text[i+1]!=='\n')fail('Некорректный перевод строки CSV.');i++;pushRow();continue;}
+    if(state==='closed')fail('Лишние символы после закрывающей кавычки CSV.');
+    if(ch==='"'){
+      if(state!=='start')fail('Кавычка внутри неэкранированного поля CSV.');
+      state='quoted';continue;
+    }
+    field+=ch;state='plain';
+  }
+  if(state==='quoted')fail('Незакрытая кавычка CSV.');
+  if(row.length||field!==''||state!=='start')pushRow();
+  return rows;
+}
 export function parseOfficialDirectReport(csv,{directId,account,accountConfirmed,from,to,exVat,vatPercent,today}={}){
   directId=String(directId||'');account=String(account||'').trim();
   if(!/^\d+$/.test(directId)||!account||account.length>100||accountConfirmed!==true)fail('Подтвердите аккаунт и номер выбранной кампании по кабинету.');
   if(!isoDate(today)||!isoDate(from)||!isoDate(to)||from>to||to>today||from.slice(0,7)!=='2026-12'||to.slice(0,7)!=='2026-12'||vatPercent!==22||exVat!==true)fail('Для этого импорта требуется период декабря 2026 года, подтвержденный расход без НДС и ставка 22%.');
-  const table=parseCsv(String(csv||'').replace(/^\uFEFF/,''),',').filter(r=>r.some(Boolean));
+  const table=strictCsv(String(csv||'').replace(/^\uFEFF/,''));
   if(table.length<2||JSON.stringify(table[0])!==JSON.stringify(header))fail('Неизвестный формат или заголовок официального CSV.');
   const rows=[], dates=new Set();let total=null;
   for(const [i,r] of table.slice(1).entries()){
@@ -44,7 +70,7 @@ export function prepareDirectReconcile({csv,attestation,campaign,reports=[],link
   const relevant=reports.filter(r=>r.campaignId===incomeId);
   const weeks=new Map();
   for(const row of source.rows){const w=weekStart(row.date);if(!weeks.has(w))weeks.set(w,[]);weeks.get(w).push(row);}
-  const plans=[],blocked=[];
+  const plans=[],blocked=[],included=[];
   for(const [week,rows] of weeks){
     const id=reportId(incomeId,week), matches=relevant.filter(r=>r.id===id);
     const previous=matches[0]||null, last=rows.at(-1).date, end=previous?.end>last?previous.end:last;
@@ -55,16 +81,20 @@ export function prepareDirectReconcile({csv,attestation,campaign,reports=[],link
     const old=previous?.dailySpend||{}, oldEntries=Object.entries(old);
     if(oldEntries.some(([date,v])=>!isoDate(date)||date<week||date>previous.end||storedCents(v)==null)||previous&&oldEntries.reduce((n,[,v])=>n+storedCents(v),0)!==storedCents(previous.spend)){reject('Сумма и дневные строки старого отчета не сходятся');continue;}
     const incoming=new Map(rows.map(r=>[r.date,r]));
-    const needed=eachDay(previous?addDays(previous.end,1):week,end);
-    if(needed.some(d=>!incoming.has(d))){reject('Нет явных строк за новый день периода (отсутствие не равно нулю)');continue;}
     const dailySpend={...old};
     for(const row of rows)dailySpend[row.date]=row.incl/100;
+    const dates=eachDay(week,end);
+    if(dates.some(d=>!Object.hasOwn(dailySpend,d))){reject('Нет явных строк за один или несколько дней периода (отсутствие не равно нулю)');continue;}
     const spend=Object.values(dailySpend).reduce((n,v)=>n+storedCents(v),0)/100;
-    const full=eachDay(week,end).every(d=>incoming.has(d));
-    const after={...(previous||{}),id,campaignId:incomeId,start:week,end,spend,dailySpend,src:'direct',directCampaignId:directId,sourceAccount:source.account,sourceVatPercent:source.vatPercent};
+    const full=dates.every(d=>incoming.has(d));
+    if(previous?.sourceVatPercent!=null&&previous.sourceVatPercent!==source.vatPercent&&!full){reject('Ставка НДС прежнего отчета отличается; для замены нужен полный период');continue;}
+    const after={...(previous||{}),id,campaignId:incomeId,start:week,end,spend,dailySpend,src:'direct',directCampaignId:directId,sourceAccount:source.account};
+    if(full||previous?.sourceVatPercent===source.vatPercent)after.sourceVatPercent=source.vatPercent;
     if(full){after.clicks=sum(rows,'clicks');after.impressions=sum(rows,'impr');}
-    const changed=!previous||previous.end!==end||previous.spend!==spend||!sameDaily(old,dailySpend);
-    if(changed)plans.push({before:previous,after,delta:(storedCents(spend)-(storedCents(previous?.spend)||0))/100,metricsComplete:full});
+    const metricsChanged=full&&(!previous||previous.clicks!==after.clicks||previous.impressions!==after.impressions);
+    const changed=!previous||previous.end!==end||previous.spend!==spend||!sameDaily(old,dailySpend)||metricsChanged||(full&&previous?.sourceVatPercent!==source.vatPercent);
+    included.push(...rows);
+    if(changed)plans.push({before:previous,after,delta:(storedCents(spend)-(storedCents(previous?.spend)||0))/100,metricsComplete:full,metricsChanged});
   }
-  return {source,plans,blocked,delta:plans.reduce((n,p)=>n+Math.round(p.delta*100),0)/100,previewOnly:true};
+  return {source,plans,blocked,reconciled:{rows:included.length,weeks:weeks.size-blocked.length,costExVat:sum(included,'cost')/100,costIncVat:sum(included,'incl')/100},delta:plans.reduce((n,p)=>n+Math.round(p.delta*100),0)/100,previewOnly:true};
 }
