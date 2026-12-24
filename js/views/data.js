@@ -73,7 +73,7 @@ async function salesReady() {
     return true;
   } catch (e) {
     console.error('Не удалось сверить данные перед импортом', e);
-    toast(e?.message || 'Не удалось получить сохраненные продажи из Firebase.');
+    openSheet('Импорт не выполнен', `<div class="alert bad" role="alert"><p>${esc(e?.message || 'Не удалось получить сохраненные продажи из Firebase.')}</p><p>Данные не изменены. Закрой окно и попробуй загрузить файл еще раз.</p></div>`);
     return false;
   }
 }
