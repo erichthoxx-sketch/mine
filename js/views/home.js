@@ -4,7 +4,7 @@ import { ic } from '../icons.js';
 import { ownTasks, isMoneyTask, isImportant, byDue, tdText } from '../tdtasks.js';
 import { bigGoalOf, bigGoalLine } from '../biggoal.js';
 import { rub, pct, fmtDate, fmtShort, fmtMonth, num } from '../format.js';
-import { addDays, dashboardStats, booksBreakdown, byWeek, byMonth, movingAverage, incomeSeries, buildPlan, planOverridesOf, monthGoalStatus, monthOutages, outageLoss, monthKey, monthsBetween, taxRows, monthFinance } from '../calc.js';
+import { addDays, observedDashboardStats, booksBreakdown, byWeek, byMonth, movingAverage, incomeSeries, buildPlan, planOverridesOf, monthGoalStatus, monthOutages, outageLoss, monthKey, monthsBetween, taxRows, monthFinance } from '../calc.js';
 import { dailyChart, EVENT_TYPES } from '../charts.js';
 import { acts, openSheet, toast } from '../ui.js';
 import { activeAlerts } from './ads.js';
@@ -33,9 +33,9 @@ export function home(app) {
   if (!c.hasData) {
     return { html: `<div class="card"><h2>Пока нет данных</h2><p>Начните с импорта выгрузки продаж из кабинета Литнета.</p><a class="btn primary" href="#" data-act="go" data-to="/data">Загрузить Statistic.csv</a></div>` };
   }
-  const st = dashboardStats(c.sales, c.legacyDays, c.today, c.outages);
+  const st = observedDashboardStats(c.sales, c.legacyDays, c.today, c.outages);
   const last = c.series[c.series.length - 1];
-  const dayLabel = c.dataEnd === c.today ? 'Сегодня' : `Последний день · ${fmtShort(c.dataEnd)}`;
+  const dayLabel = c.dataEnd === c.today ? 'Сегодня · пока' : `Последний день · ${fmtShort(c.dataEnd)}`;
   const from = ui.range ? (addDays(c.dataEnd, -(ui.range - 1)) < c.firstDate ? c.firstDate : addDays(c.dataEnd, -(ui.range - 1))) : c.firstDate;
   const inp = chartInputs(c, from, c.dataEnd);
   // «По книгам» — только текущий месяц
@@ -48,26 +48,27 @@ export function home(app) {
   const html = `
   <div class="grid4">
     <a class="stat tap" href="#" data-act="go" data-to="/day" data-day="${c.dataEnd}" style="color:inherit;text-decoration:none" title="Открыть день: события, заметка, продажи по книгам"><div class="k">${dayLabel} →</div><div class="v">${rub(last.royalty)}</div><div class="s">${last.qty} шт.: продажи ${last.saleQty}, подписки ${last.subQty}</div></a>
-    <div class="stat"><div class="k">Среднее за 7 дней</div><div class="v">${rub(st.avg7)}</div><div class="s">по ${fmtShort(addDays(st.dataEnd, -6))}–${fmtShort(st.dataEnd)}</div></div>
-    <div class="stat"><div class="k">Этот месяц</div><div class="v">${rub(st.mtd)}</div><div class="s ${vs == null ? '' : vs >= 0 ? 'up' : 'down'}">${vs == null ? 'нет прошлого месяца' : (vs >= 0 ? '▲ ' : '▼ ') + pct(Math.abs(vs)) + ' к тому же сроку прошлого'}</div></div>
-    <div class="stat"><div class="k">Прошлый месяц</div><div class="v">${rub(st.prevTotal)}</div><div class="s">за тот же срок: ${rub(st.prevSame)}</div></div>
+    <div class="stat"><div class="k">Среднее за закрытые 7 дней</div><div class="v">${rub(st.avg7)}</div><div class="s">${fmtShort(st.weekFrom)}–${fmtShort(st.closed)} · учтено ${st.avg7Days}/7 дней</div></div>
+    <div class="stat"><div class="k">Этот месяц</div><div class="v">${rub(st.mtd)}</div><div class="s ${vs == null ? '' : vs >= 0 ? 'up' : 'down'}">${vs == null ? 'сопоставимость не подтверждена' : (vs >= 0 ? '▲ ' : '▼ ') + pct(Math.abs(vs)) + ' к тем же закрытым дням'}</div></div>
+    <div class="stat"><div class="k">Прошлый месяц</div><div class="v">${rub(st.prevTotal)}</div><div class="s">за ${st.comparableDays} закрытых дн.: ${rub(st.prevSame)}</div></div>
   </div>
+  <div class="hint">Последняя учтенная запись: ${st.sources.map(src=>`${esc(src.name)} ${fmtDate(src.last)}`).join(" · ") || "старый трекер"}. Это не дата полного отчета. Сегодняшние продажи могут измениться; дни без записей не включаю в среднее.</div>
   ${activeAlerts(c).map((a) => `<div class="card row between"><span>⚠︎ Таргет «${esc(a.name)}» просел — запросите отчёт у таргетологов</span><button class="link" data-act="go" data-to="/ads">открыть</button></div>`).join('')}
   ${outageNow(c)}${npdReminder(c)}${moneyTasks(c)}${taxReminder(c)}
   ${goalCard(c, st, bigGoalLine(bigGoalOf(c)))}
   <div class="card">
     <div class="chips">${rangeBtn(30, '30 дней')}${rangeBtn(90, '90 дней')}${rangeBtn(180, '180 дней')}${rangeBtn(0, 'Всё время')}</div>
     <div class="chart" id="chart"></div>${chartLegend(inp)}
-    <div class="hint">Данные до ${fmtDate(c.dataEnd)}. Светлые столбцы — дни до начала данных выгрузки.</div>
+    <div class="hint">Последняя запись ${fmtDate(c.dataEnd)}. Светлые столбцы — дни без записей, а не подтвержденный ноль.</div>
   </div>
   <div class="card"><h2>По книгам · ${fmtMonth(monthKey(c.today))}</h2>
     ${bb.length ? '' : `<p class="muted">За ${fmtMonth(monthKey(c.today))} продаж пока нет — загрузите свежую выгрузку на вкладке «Данные».</p>`}
     ${bb.map((b) => `<a class="item book-link" href="#" data-act="book.open" data-id="${esc(b.bookId)}" style="padding:8px 0"><div class="row between"><span>${esc(b.title)}</span><b>${rub(b.royalty)}</b></div><div class="small muted">${[b.saleQty ? `продажи ${b.saleQty} шт. · ${rub(b.saleRoyalty, 0)}` : '', b.subQty ? `подписки ${b.subQty} шт. · ${rub(b.subRoyalty, 0)}` : ''].filter(Boolean).join(' · ')}</div><div class="bar-share"><i style="width:${(b.share * 100).toFixed(1)}%"></i></div></a>`).join('')}
   </div>
   <div class="card"><div class="row between"><h2>Таблица</h2><div class="chips"><button class="chip${ui.table !== 'months' ? ' on' : ''}" data-act="home.table" data-v="weeks">Недели</button><button class="chip${ui.table === 'months' ? ' on' : ''}" data-act="home.table" data-v="months">Месяцы</button></div></div>
-    <div class="scroll"><table><tr><th>Период</th><th>Доход</th><th>Прод./подп.</th><th>В день</th></tr>
+    <div class="scroll"><table><tr><th>Период</th><th>Доход</th><th>Прод./подп.</th><th>В календарный день</th></tr>
     ${rows.map((g) => `<tr><td>${label(g)}</td><td>${rub(g.royalty)}</td><td>${g.saleQty}/${g.subQty}</td><td>${rub(g.avgPerDay, 0)}</td></tr>`).join('')}</table></div>
-    <div class="hint">Доход = ваш гонорар (роялти). Неделя — с понедельника.</div>
+    <div class="hint">Доход = учтенные роялти. Неполные данные могут занижать средний доход за календарный день. Неделя — с понедельника.</div>
   </div>`;
   return { html, after: () => dailyChart(document.getElementById('chart'), inp) };
 }
@@ -84,14 +85,14 @@ export function outageNote(out) {
 function goalCard(c, st, big = '') {
   const s = c.settings;
   const plan = buildPlan({ startMonth: s.goalStart, startAmount: Number(s.goalAmount), growth: Number(s.goalGrowth) / 100, count: Number(s.goalMonths) || 13, overrides: planOverridesOf(s) });
-  const p = plan.find((x) => x.month === monthKey(c.dataEnd));
+  const p = plan.find((x) => x.month === monthKey(c.today));
   if (!p) return big ? `<div class="card">${big}</div>` : '';
-  const out = monthOutages(c.sales, c.legacyDays, c.dataEnd, c.outages);
-  const g = monthGoalStatus(p.plan, st.mtd, c.dataEnd, c.today, out);
+  const g = monthGoalStatus(p.plan, st.mtd ?? 0, c.today, c.today);
+  if (st.mtd == null) return `<div class="card"><h2>Цель: ${fmtMonth(p.month)}</h2><p class="muted">План ${rub(p.plan,0)}. Нет учтенных продаж за этот месяц; результат пока неизвестен.</p>${big}</div>`;
   return `<div class="card"><div class="row between"><h2 style="margin:0">Цель: ${fmtMonth(g.month)}</h2><button class="link" data-act="goal.all" data-m="${g.month}">изменить</button></div>
     <div class="row between small" style="margin-top:8px"><span><b>${rub(g.fact, 0)}</b> из ${rub(g.plan, 0)}</span><span class="muted">${g.share == null ? '' : pct(g.share, 0)}</span></div>
     <div class="progress"><i style="width:${Math.min(100, (g.share || 0) * 100).toFixed(1)}%"></i></div>
-    <div class="small">${g.reached ? '✔︎ Цель месяца достигнута' : g.daysLeft === 0 ? `Месяц закончился: не хватило ${rub(g.plan - g.fact, 0)}` : `прогноз к концу месяца ≈ ${rub(g.forecast, 0)} ${g.onTrack ? '<span class="up">— успеваете</span>' : '<span class="down">— не хватает ' + rub(g.plan - g.forecast, 0) + '</span>'}${g.daysLeft > 0 ? ` · нужно ~${rub(g.needPerDay, 0)} в день` : ''}`}</div>${out.days || out.ahead ? `<div class="small muted" style="margin-top:4px">${outageNote(out)}</div>` : ''}${big}</div>`;
+    <div class="small">${g.reached ? '✔︎ Цель достигнута по учтенным продажам' : `До цели осталось ${rub(g.plan - g.fact, 0)} · нужно ≈ ${rub(g.needPerDay, 0)} в день`}</div><div class="small muted">${st.forecast==null?'Прогноз пока не считаем: недостаточно подтвержденных наблюдений.':`Сценарий ≈ ${rub(st.forecast,0)} при темпе 7 закрытых дней, без прогноза остатка сегодняшнего дня. Не гарантированный доход.`}</div>${big}</div>`;
 }
 
 function moneyTasks(c) {
