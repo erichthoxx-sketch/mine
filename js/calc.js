@@ -270,6 +270,29 @@ export function paceForecast(fact, dom, dim, out = null) {
   return r2(fact + pace * (rem - ahead) + outPace * ahead);
 }
 
+// История цены сделки и цена на витрине — разные вещи: акции и подписки меняют цену сделки.
+export function bookPlatformObservations(book, sales = [], today) {
+  const map = new Map();
+  for (const row of sales) {
+    if(row.bookId!==book.id||!row.date||row.date>today)continue;
+    const label=String(row.platform||'Литнет').trim()||'Литнет', key=label.toLowerCase();
+    let x=map.get(key);
+    if(!x||row.date>x.lastSale)x={platform:label,lastSale:row.date,prices:new Set()};
+    if(row.date===x.lastSale&&Number.isFinite(row.price)&&row.price>=0)x.prices.add(row.price);
+    map.set(key,x);
+  }
+  const catalogs={...(book.platformMeta||{})};
+  if(book.platformMetaLitnet)catalogs['Литнет']=book.platformMetaLitnet;
+  if(book.platformMetaLitgorod)catalogs['Литгород']=book.platformMetaLitgorod;
+  for(const [key,record] of Object.entries(catalogs)) {
+    if(!record||typeof record.checkedAt!=='string'||!/^\d{4}-\d{2}-\d{2}/.test(record.checkedAt)||record.checkedAt.slice(0,10)>today)continue;
+    const id=key.trim().toLowerCase(), x=map.get(id)||{platform:key,lastSale:null,prices:new Set()};
+    x.catalog={checkedAt:record.checkedAt,source:record.source||null,price:Number.isFinite(record.price)&&record.price>=0?record.price:null,status:record.status||null};
+    map.set(id,x);
+  }
+  return [...map.values()].map(x=>({...x,prices:[...x.prices].sort((a,b)=>a-b)})).sort((a,b)=>a.platform.localeCompare(b.platform,'ru'));
+}
+
 // ---------- цены книг ----------
 export function priceAt(book, date) {
   const h = [...(book.priceHistory || [])].sort((a, b) => a.from.localeCompare(b.from));
