@@ -7,7 +7,9 @@ const isoDate=s=>{const d=new Date(String(s)+'T00:00:00Z');return /^\d{4}-\d{2}-
 const integer=s=>/^\d+$/.test(s||'')&&Number.isSafeInteger(Number(s))?Number(s):null;
 const cents=s=>/^\d+(?:\.\d{1,2})?$/.test(s||'')&&Number.isSafeInteger(Math.round(Number(s)*100))?Math.round(Number(s)*100):null;
 const storedCents=n=>Number.isFinite(n)&&n>=0&&Number.isSafeInteger(Math.round(n*100))?Math.round(n*100):null;
-const sum=(rows,k)=>rows.reduce((n,x)=>n+x[k],0);
+const safeTotal=values=>values.reduce((n,v)=>{if(!Number.isSafeInteger(v)||!Number.isSafeInteger(n+v))fail('Суммарные значения отчета вне диапазона.');return n+v;},0);
+const sum=(rows,k)=>safeTotal(rows.map(x=>x[k]));
+const normalizeAccount=value=>typeof value==='string'?value.trim().toLowerCase():null;
 const overlap=(a,b)=>a.start<=b.end&&b.start<=a.end;
 const fail=msg=>{throw Error(msg);};
 const sameDaily=(a,b)=>JSON.stringify(Object.entries(a||{}).sort())===JSON.stringify(Object.entries(b||{}).sort());
@@ -38,7 +40,7 @@ function strictCsv(text) {
   return rows;
 }
 export function parseOfficialDirectReport(csv,{directId,account,accountConfirmed,from,to,exVat,vatPercent,today}={}){
-  directId=String(directId||'');account=String(account||'').trim();
+  directId=String(directId||'');account=typeof account==='string'?account.trim():'';
   if(!/^\d+$/.test(directId)||!account||account.length>100||accountConfirmed!==true)fail('Подтвердите аккаунт и номер выбранной кампании по кабинету.');
   if(!isoDate(today)||!isoDate(from)||!isoDate(to)||from>to||to>today||from.slice(0,7)!=='2026-12'||to.slice(0,7)!=='2026-12'||vatPercent!==22||exVat!==true)fail('Для этого импорта требуется период декабря 2026 года, подтвержденный расход без НДС и ставка 22%.');
   const table=strictCsv(String(csv||'').replace(/^\uFEFF/,''));
@@ -66,7 +68,7 @@ export function prepareDirectReconcile({csv,attestation,campaign,reports=[],link
   const source=parseOfficialDirectReport(csv,attestation);
   const incomeId=campaign?.id,directId=source.directId;
   if(!incomeId||links[directId]!==incomeId||Object.entries(links).filter(([,v])=>v===incomeId).length!==1||!knownCampaignIds.map(String).includes(directId))fail('Нет однозначной связи выбранной кампании с кабинетом.');
-  if(configuredAccount&&String(configuredAccount).trim().toLowerCase()!==source.account.toLowerCase())fail('Указанный аккаунт не совпадает с настройкой Client-Login.');
+  if(configuredAccount&&normalizeAccount(configuredAccount)!==normalizeAccount(source.account))fail('Указанный аккаунт не совпадает с настройкой Client-Login.');
   const relevant=reports.filter(r=>r.campaignId===incomeId);
   const weeks=new Map();
   for(const row of source.rows){const w=weekStart(row.date);if(!weeks.has(w))weeks.set(w,[]);weeks.get(w).push(row);}
@@ -77,15 +79,15 @@ export function prepareDirectReconcile({csv,attestation,campaign,reports=[],link
     const window={start:week,end};
     const reject=reason=>blocked.push({week,reason});
     if(matches.length>1||relevant.some(r=>r.id!==id&&overlap(r,window))){reject('Пересекающийся отчет — нужна ручная сверка');continue;}
-    if(previous&&(previous.src!=='direct'||String(previous.directCampaignId)!==directId||previous.start!==week||!isoDate(previous.end)||previous.end>addDays(week,6)||previous.end<week||!previous.dailySpend||typeof previous.dailySpend!=='object'||Array.isArray(previous.dailySpend)||previous.sourceAccount&&previous.sourceAccount.toLowerCase()!==source.account.toLowerCase())){reject('Сохраненный отчет не подтвержден как точный по этой кампании и аккаунту');continue;}
+    if(previous&&(previous.src!=='direct'||String(previous.directCampaignId)!==directId||previous.start!==week||!isoDate(previous.end)||previous.end>addDays(week,6)||previous.end<week||!previous.dailySpend||typeof previous.dailySpend!=='object'||Array.isArray(previous.dailySpend)||previous.sourceAccount!=null&&previous.sourceAccount!==''&&normalizeAccount(previous.sourceAccount)!==normalizeAccount(source.account))){reject('Сохраненный отчет не подтвержден как точный по этой кампании и аккаунту');continue;}
     const old=previous?.dailySpend||{}, oldEntries=Object.entries(old);
-    if(oldEntries.some(([date,v])=>!isoDate(date)||date<week||date>previous.end||storedCents(v)==null)||previous&&oldEntries.reduce((n,[,v])=>n+storedCents(v),0)!==storedCents(previous.spend)){reject('Сумма и дневные строки старого отчета не сходятся');continue;}
+    if(oldEntries.some(([date,v])=>!isoDate(date)||date<week||date>previous.end||storedCents(v)==null)||previous&&safeTotal(oldEntries.map(([,v])=>storedCents(v)))!==storedCents(previous.spend)){reject('Сумма и дневные строки старого отчета не сходятся');continue;}
     const incoming=new Map(rows.map(r=>[r.date,r]));
     const dailySpend={...old};
     for(const row of rows)dailySpend[row.date]=row.incl/100;
     const dates=eachDay(week,end);
     if(dates.some(d=>!Object.hasOwn(dailySpend,d))){reject('Нет явных строк за один или несколько дней периода (отсутствие не равно нулю)');continue;}
-    const spend=Object.values(dailySpend).reduce((n,v)=>n+storedCents(v),0)/100;
+    const spend=safeTotal(Object.values(dailySpend).map(storedCents))/100;
     const full=dates.every(d=>incoming.has(d));
     if(previous?.sourceVatPercent!=null&&previous.sourceVatPercent!==source.vatPercent&&!full){reject('Ставка НДС прежнего отчета отличается; для замены нужен полный период');continue;}
     const after={...(previous||{}),id,campaignId:incomeId,start:week,end,spend,dailySpend,src:'direct',directCampaignId:directId,sourceAccount:source.account};
@@ -96,5 +98,5 @@ export function prepareDirectReconcile({csv,attestation,campaign,reports=[],link
     included.push(...rows);
     if(changed)plans.push({before:previous,after,delta:(storedCents(spend)-(storedCents(previous?.spend)||0))/100,metricsComplete:full,metricsChanged});
   }
-  return {source,plans,blocked,reconciled:{rows:included.length,weeks:weeks.size-blocked.length,costExVat:sum(included,'cost')/100,costIncVat:sum(included,'incl')/100},delta:plans.reduce((n,p)=>n+Math.round(p.delta*100),0)/100,previewOnly:true};
+  return {source,plans,blocked,reconciled:{rows:included.length,weeks:weeks.size-blocked.length,costExVat:sum(included,'cost')/100,costIncVat:sum(included,'incl')/100},delta:safeTotal(plans.map(p=>Math.round(p.delta*100)))/100,previewOnly:true};
 }
