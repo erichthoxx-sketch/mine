@@ -162,7 +162,7 @@ export function bookPage(a, id) {
 const upd = (b, patch) => app().store.patch('books', b.id, patch);
 
 acts['book.catalog'] = (d) => {
-  const a=app(), b=a.ctx().booksById[d.id];
+  const a=app(), b=a.ctx().booksById[d.id], openedUid=a.store.user?.uid;
   if(!b)return;
   // Независимые поля площадок: изменение витрины не переписывает книгу, историю цен или другую площадку.
   openSheet('Проверенная витрина', `<p class="small muted">Запишите цену и статус, которые видны на самой площадке. Если цена не видна (черновик, не продается), оставьте поле пустым.</p>
@@ -176,12 +176,14 @@ acts['book.catalog'] = (d) => {
         check=platformCatalogCheck({platform:fd.get('platform'),price:N(fd.get('price')),checkedAt:String(fd.get('checkedAt')||''),status:String(fd.get('status')||''),source:fd.get('source')},a.ctx().today);
       } catch(error) {toast(error.message);return false;}
       const {field,record}=check;
+      if(a.store.mode==='firebase'&&a.store.user?.uid!==openedUid){toast('Аккаунт изменился. Открой карточку заново.');return false;}
       if(a.store.mode==='firebase'&&!navigator.onLine){toast('Нет связи — проверка не сохранена.');return false;}
       const fresh=a.ctx().booksById[d.id];
       if(!fresh)return false;
       if(fresh[field]?.checkedAt>record.checkedAt){toast('Уже записана более свежая проверка этой площадки.');return false;}
-      try { await savePlatformCatalog(a.store,d.id,field,record,b[field]); }
+      try { await savePlatformCatalog(a.store,d.id,field,record,b[field],{expectedUid:openedUid}); }
       catch(error) { toast(error.message||'Сохранение не подтверждено');return false; }
+      if(a.store.mode==='firebase'&&a.store.user?.uid!==openedUid){toast('Аккаунт изменился. Проверь результат в исходном аккаунте.');return false;}
       toast('Проверенная витрина сохранена отдельно от истории цен.');
     },{submitText:'Сохранить проверку'});
 };
