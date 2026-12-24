@@ -31,7 +31,7 @@ test('Витрина записывается отдельным полем и �
  const source=readFileSync(new URL('../js/views/books.js',import.meta.url),'utf8');
  const fn=source.slice(source.indexOf("acts['book.catalog']"),source.indexOf("acts['book.new']"));
  assert.match(fn,/platformCatalogCheck/);
- assert.match(fn,/savePlatformCatalog\(a\.store,d\.id,field,record,b\[field\]\)/);
+ assert.match(fn,/savePlatformCatalog\(a\.store,d\.id,field,record,b\[field\],\{expectedUid:openedUid\}\)/);
  assert.doesNotMatch(fn,/store\.put/);assert.match(fn,/checkedAt>record\.checkedAt/);
 });
 
@@ -69,4 +69,18 @@ test('Транзакция Firestore сравнивает ожидаемую в�
  await assert.rejects(savePlatformCatalog(store,'b',field,record,old),/изменилась/);assert.equal(writes,1);
  store.F.runTransaction=()=>new Promise(()=>{});
  await assert.rejects(savePlatformCatalog(store,'b',field,record,current,{timeoutMs:5}),/не подтвердил/);assert.equal(writes,1);
+});
+
+test('Старая открытая форма не пишет другому пользователю, позднее подтверждение старого аккаунта не считается успехом текущего',async()=>{
+ const field='platformMetaLitnet',record={checkedAt:'2026-12-24',price:189};
+ Object.defineProperty(globalThis.navigator,'onLine',{configurable:true,value:true});
+ let writes=0,transactions=0;
+ const store={mode:'firebase',user:{uid:'new'},pending:{},db:{},data:{books:[]},F:{
+  doc:()=>({}),runTransaction:async (_,fn)=>{transactions++;await fn({get:async()=>({exists:()=>true,data:()=>({})}),update:()=>{writes++;}});store.user.uid='new';}
+ }};
+ await assert.rejects(savePlatformCatalog(store,'b',field,record,undefined,{expectedUid:'old'}),/Аккаунт изменился/);
+ assert.equal(writes,0);assert.equal(transactions,0);
+ store.user.uid='old';
+ await assert.rejects(savePlatformCatalog(store,'b',field,record,undefined,{expectedUid:'old'}),/Аккаунт изменился во время сохранения/);
+ assert.equal(writes,1);assert.equal(transactions,1);
 });
