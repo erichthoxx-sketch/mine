@@ -270,6 +270,16 @@ export function paceForecast(fact, dom, dim, out = null) {
   return r2(fact + pace * (rem - ahead) + outPace * ahead);
 }
 
+export function platformCatalogCheck({platform,price,checkedAt,status,source},today){
+  const field=platform==='litnet'?'platformMetaLitnet':platform==='litgorod'?'platformMetaLitgorod':null;
+  const date=new Date(String(checkedAt)+'T00:00:00Z');
+  const validDate=/^\d{4}-\d{2}-\d{2}$/.test(String(checkedAt))&&!Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===checkedAt&&checkedAt<=today;
+  const evidence=String(source||'').trim();
+  const statuses=['','Платная подписка','Завершена, продается','Бесплатная','Черновик / скрыта','Снята с продажи'];
+  if(!field||!validDate||!evidence||!statuses.includes(String(status||''))||price!=null&&(!Number.isFinite(price)||price<0))throw Error('Проверь цену, дату, статус и источник.');
+  return {field,record:{price:price??null,status:status||null,checkedAt,source:evidence}};
+}
+
 // История цены сделки и цена на витрине — разные вещи: акции и подписки меняют цену сделки.
 export function bookPlatformObservations(book, sales = [], today) {
   const map = new Map();
