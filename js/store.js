@@ -141,37 +141,33 @@ class FirebaseStore extends Base {
     const { collection, getDocsFromServer } = this.F;
     const uid = this.user.uid;
     const names = ['sales', 'books'];
-    const request = Promise.all(names.map(name =>
-      getDocsFromServer(collection(this.db, 'users', uid, name))
-    ));
-    // Живая подписка уже получила продажи и книги с сервера и держит их свежими — тогда свежую копию ждём недолго:
-    // при нескольких открытых вкладках (Доходы, Мастерская, Директ) связь с сервером держит одна из них, и если она
-    // в фоне, Chrome её притормаживает — прямой запрос висел, выгрузка не загружалась
-    const synced = () => navigator.onLine && this.sync !== 'error' && names.every((n) => this.loaded?.[n]) && !this.pending?.sales && !this.pending?.books;
-    let timer;
-    const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Не удалось получить данные с Firebase. Проверь интернет и попробуй снова.')), synced() ? 8000 : 30000);
-    });
-    let snapshots;
-    try { snapshots = await Promise.race([request, timeout]); }
-    catch (e) {
-      request.catch(() => {});
-      if (synced() && uid === this.user?.uid) return; // данные подписки сверены с сервером — их и сопоставляем
-      // 19.11.2026: Firebase сразу ответил «Failed to get documents from server» (связь вкладки с сервером на миг пропала —
-      // ноутбук проснулся, сеть переключилась). Ждём до 25 с: живая подписка сама переподключается; заодно повторяем прямой запрос
-      const lost = /server|offline|network|unavailable/i.test(String(e?.message));
-      for (let i = 0; lost && i < 50 && uid === this.user?.uid; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        if (synced()) return;
-        if (i % 10 === 9) {
-          try { snapshots = await Promise.all(names.map((name) => getDocsFromServer(collection(this.db, 'users', uid, name)))); break; }
-          catch { /* ещё нет связи — ждём дальше */ }
-        }
-      }
-      if (!snapshots) throw new Error(lost ?'Нет связи с Firebase — выгрузка не загружена, данные не тронуты. Обновите страницу и загрузите файл ещё раз.' : e.message);
+    // Каждый запрос ограничен по времени, включая повторные. Не используем
+    // ранее загруженный кеш как доказательство актуальности базы.
+    let snapshots, lastError;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (uid !== this.user?.uid) throw new Error('Аккаунт изменился во время загрузки');
+      if (this.pending?.sales || this.pending?.books)
+        throw new Error('Есть продажи или книги, которые еще сохраняются. Повтори импорт после сохранения.');
+      let timer;
+      try {
+        snapshots = await Promise.race([
+          Promise.all(names.map(name => getDocsFromServer(collection(this.db, 'users', uid, name)))),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Firebase не ответил за 8 секунд')), 8000);
+          }),
+        ]);
+        if (snapshots.some(s => s.metadata?.fromCache || s.metadata?.hasPendingWrites))
+          throw new Error('Firebase вернул неподтвержденные данные');
+        break;
+      } catch (e) {
+        snapshots = null;
+        lastError = e;
+        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500));
+      } finally { clearTimeout(timer); }
     }
-    finally { clearTimeout(timer); }
     if (uid !== this.user?.uid) throw new Error('Аккаунт изменился во время загрузки');
+    if (!snapshots)
+      throw new Error('Не удалось сверить продажи и книги с Firebase. Данные не изменены. Повтори импорт после восстановления связи. (' + (lastError?.message || 'нет ответа сервера') + ')');
     // Не затираем локальные неподтвержденные изменения серверной копией.
     if (this.pending?.sales || this.pending?.books)
       throw new Error('Есть продажи или книги, которые еще сохраняются. Повтори импорт после сохранения.');
