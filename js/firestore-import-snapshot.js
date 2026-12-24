@@ -2,9 +2,12 @@
 // Uses the active Firebase user, exact owner-scoped paths, existing Security Rules;
 // never uses IAM, a service account, a proxy, stored credentials or a token in a URL.
 const names=['sales','books'];
+const MAX_RESPONSE_BYTES=24*1024*1024;
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const own=(x,k)=>Object.hasOwn(x,k);
 const fail=message=>{throw Error(message);};
+// Opaque API handles are bytes encoded in base64. Do not retain or use malformed handles.
+const transactionHandle=x=>typeof x==='string'&&x.length>0&&x.length<=8192&&/^[A-Za-z0-9+/_-]+={0,2}$/.test(x)&&x.replace(/=+$/,'').length%4!==1&&(!x.endsWith('=')||x.length%4===0);
 const freezeDeep=x=>{
   if(x&&typeof x==='object'&&!Object.isFrozen(x)){for(const v of Object.values(x))freezeDeep(v);Object.freeze(x);}
   return x;
@@ -48,13 +51,17 @@ function queryRows(raw,{prefix,transactionFirst,expectedTime=null,started,now}) 
   for(const [index,entry] of raw.entries()){
     if(!object(entry)||done||own(entry,'error')||Object.keys(entry).some(k=>!['transaction','document','readTime','skippedResults','done'].includes(k)))fail('Некорректный или неполный поток серверного ответа.');
     if(own(entry,'transaction')){
-      if(!transactionFirst||index!==0||Object.keys(entry).length!==1||typeof entry.transaction!=='string'||!entry.transaction)fail('Не подтверждена серверная транзакция чтения.');
+      if(!transactionFirst||index!==0||Object.keys(entry).length!==1||!transactionHandle(entry.transaction))fail('Не подтверждена серверная транзакция чтения.');
       transaction=entry.transaction;continue;
     }
     if(own(entry,'skippedResults')&&entry.skippedResults!==0)fail('Сервер пропустил часть записей.');
     if(own(entry,'readTime')){
       const time=normalizeTime(entry.readTime);
-      if(!time||Date.parse(time)<started-120000||Date.parse(time)>now()+120000||readTime&&time!==readTime||expectedTime&&time!==expectedTime)fail('Не совпадает время свежего серверного снимка.');
+      if(!time||Date.parse(time)<started-120000||Date.parse(time)>now()+120000)fail('Серверное время снимка не подтверждено.');
+      // General RunQuery may report increasing readTime values. The candidate
+      // deliberately rejects that valid shape rather than guessing a common instant.
+      // A failure here is not evidence that the network or service is down.
+      if(readTime&&time!==readTime||expectedTime&&time!==expectedTime)fail('Сервер вернул разные отметки времени чтения. Единая точка снимка не подтверждена; это не ошибка связи.');
       readTime=time;
     }
     if(own(entry,'document')){
@@ -72,6 +79,41 @@ function queryRows(raw,{prefix,transactionFirst,expectedTime=null,started,now}) 
   if(!readTime||transactionFirst&&!transaction)fail('Не подтвержден полный серверный снимок.');
   return {rows,readTime,transaction};
 }
+// Limit decoded HTTP bytes while streaming, not after response.text() has allocated
+// an arbitrarily large body. The browser may deliver one large chunk; never decode
+// or append bytes beyond the configured cap. A missing stream is fail-closed.
+async function readLimitedJson(response,signal,maxBytes) {
+  const size=response.headers?.get?.('Content-Length');
+  if(typeof size==='string'&&/^\d+$/.test(size)&&Number(size)>maxBytes)fail('Серверный ответ превышает допустимый размер.');
+  if(!response.body||typeof response.body.getReader!=='function')fail('Нет подтвержденного потока JSON-ответа Firebase.');
+  const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true}),chunks=[];
+  let bytes=0,complete=false,cancelled=false;
+  const cancel=()=>{
+    if(cancelled)return;cancelled=true;
+    try{Promise.resolve(reader.cancel()).catch(()=>{});}catch{/* cleanup only */}
+  };
+  signal?.addEventListener('abort',cancel,{once:true});
+  try{
+    while(true){
+      if(signal?.aborted)fail('Сверка отменена.');
+      let part;
+      try{part=await reader.read();}catch{fail('Не получен полный поток JSON-ответа Firebase.');}
+      if(signal?.aborted)fail('Сверка отменена.');
+      if(part.done){complete=true;break;}
+      if(!(part.value instanceof Uint8Array))fail('Некорректный поток JSON-ответа Firebase.');
+      bytes+=part.value.byteLength;
+      if(bytes>maxBytes)fail('Серверный ответ превышает допустимый размер.');
+      try{chunks.push(decoder.decode(part.value,{stream:true}));}catch{fail('Некорректная кодировка JSON-ответа Firebase.');}
+    }
+    try{chunks.push(decoder.decode());return JSON.parse(chunks.join(''));}
+    catch{fail('Не получен полный JSON-ответ Firebase.');}
+  }finally{
+    signal?.removeEventListener('abort',cancel);
+    if(!complete)cancel();
+    try{reader.releaseLock();}catch{/* pending cancellation */}
+  }
+}
+
 function deadline(work,timeoutMs,signal) {
   const controller=new AbortController();
   const cancel=()=>controller.abort();
@@ -89,7 +131,8 @@ function deadline(work,timeoutMs,signal) {
 }
 // For review only. Caller must use the returned immutable pair directly, not the
 // mutable SDK listener cache. No code in this module writes sales or books.
-export async function freshRestSalesSnapshot(store,projectId,{timeoutMs=25000,cleanupMs=1500,signal,fetchImpl=globalThis.fetch,now=Date.now}={}) {
+export async function freshRestSalesSnapshot(store,projectId,{timeoutMs=25000,cleanupMs=1500,maxResponseBytes=MAX_RESPONSE_BYTES,signal,fetchImpl=globalThis.fetch,now=Date.now}={}) {
+  if(!Number.isSafeInteger(maxResponseBytes)||maxResponseBytes<=0||maxResponseBytes>MAX_RESPONSE_BYTES)fail('Некорректный предел серверного ответа.');
   if(typeof projectId!=='string'||!/^[a-z][a-z0-9-]{3,62}$/.test(projectId))fail('Некорректный проект Firebase.');
   if(store?.mode!=='firebase'||!store.user?.uid||typeof store.F?.waitForPendingWrites!=='function'||typeof fetchImpl!=='function')fail('Нет подтвержденной сессии Firebase.');
   const user=store.auth?.currentUser,uid=store.user.uid;
@@ -119,15 +162,10 @@ export async function freshRestSalesSnapshot(store,projectId,{timeoutMs=25000,cl
       fail('Сервер Firebase не подтвердил запрос.');
     }
     if(rollback)return;
-    let payload;
-    try{
-      const bodyText=await response.text();
-      if(typeof bodyText!=='string'||bodyText.length>24e6)fail('Ответ вне допустимого размера.');
-      payload=JSON.parse(bodyText);
-    }catch{fail('Не получен полный JSON-ответ Firebase.');}
+    const payload=await readLimitedJson(response,activeSignal,maxResponseBytes);
     // Save only the opaque cleanup handle before a possible pending-write/account
     // check fails after the HTTP read. No use of the response data before check.
-    if(captureTransaction&&!activeSignal?.aborted&&sameUser()&&Array.isArray(payload)&&typeof payload[0]?.transaction==='string'&&payload[0].transaction)tx=payload[0].transaction;
+    if(captureTransaction&&!activeSignal?.aborted&&sameUser()&&Array.isArray(payload)&&transactionHandle(payload[0]?.transaction))tx=payload[0].transaction;
     check(activeSignal);return payload;
   }
   let result;
