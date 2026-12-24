@@ -47,12 +47,12 @@ test('Недельный остаток не выдается при непол�
 });
 
 test('current week uses API budgets without storing duplicate plans',()=>{
- const camps=[{id:1,state:'ON',name:'A',budget:{kind:'week',amount:2500}},{id:2,state:'ON',name:'B',budget:{kind:'week',amount:5000}}];
+ const camps=[{id:1,state:'ON',status:'ACCEPTED',name:'A',budget:{kind:'week',amount:2500}},{id:2,state:'ON',status:'ACCEPTED',name:'B',budget:{kind:'week',amount:5000}}];
  const x=weeklyPortfolioSummary({...args,week:'2026-12-07',campaigns:camps,plan:{},stats:{...stats,daily:[]}});
  assert.equal(x.own,9150);assert.equal(x.manualOwn,null);assert.equal(x.rows.find(r=>r.id==='1').cap,3050);assert.equal(x.ownSource,'direct');assert.equal(x.remaining,9150);
  const y=weeklyPortfolioSummary({...args,week:'2026-12-14',campaigns:camps,plan:{}});
  assert.equal(y.own,null);assert.equal(y.rows[0].cap,null);
- const z=weeklyPortfolioSummary({...args,week:'2026-12-07',campaigns:[...camps,{id:3,state:'ON'}],plan:{},stats:{...stats,daily:[]}});
+ const z=weeklyPortfolioSummary({...args,week:'2026-12-07',campaigns:[...camps,{id:3,state:'ON',status:'ACCEPTED'}],plan:{},stats:{...stats,daily:[]}});
  assert.equal(z.own,null);
  const m=weeklyPortfolioSummary({...args,week:'2026-12-07',campaigns:camps,plan:{own:8000,allocations:{1:2000}},stats:{...stats,daily:[]}});
  assert.equal(m.own,8000);assert.equal(m.rows.find(r=>r.id==='1').cap,2000);assert.equal(m.rows.find(r=>r.id==='2').cap,6100);
