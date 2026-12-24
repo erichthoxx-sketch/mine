@@ -40,7 +40,7 @@ const app = {
   rerender: () => render(),
   go(path) { setRoute(path); render(); window.scrollTo(0, 0); },
   ctx: () => getCtx(),
-  fin: (m) => { const c = getCtx(); return monthFinance(m, { sales: c.sales, legacyDays: c.legacyDays, spend: c.spend, discounts: c.discounts, months: c.monthsMap, settings: c.settings }); },
+  fin: (m) => { const c = getCtx(); return monthFinance(m, { sales: c.sales, legacyDays: c.legacyDays, spend: c.spend, discounts: c.discounts, months: c.monthsMap, settings: c.settings, litnet: c.litnetMoney }); },
 };
 window.__app = app;
 
