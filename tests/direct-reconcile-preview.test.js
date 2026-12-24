@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { reconcileMetricDiff } from '../js/views/direct-reconcile.js';
 import { parseOfficialDirectReport,prepareDirectReconcile } from '../js/direct-reconcile.js';
 const header='День,Название кампании,№ Кампании,"Расход, ₽",Клики,Конверсии,"CR, %","CPA, ₽",Показы';
 const row=(date,id,cost,clicks=1,impr=10)=>[date,'Тест',id,cost,clicks,3,100,10,impr].join(',');
@@ -68,4 +69,25 @@ test('Reconciled amounts include only unblocked weeks, raw file total remains se
  const manually={id:'manual',campaignId:'own',start:'2026-12-28',end:'2026-12-28',src:'manual',spend:10};
  const x=prepareDirectReconcile({...args,csv:multi,attestation:{...attestation,to:'2026-12-28',today:'2026-12-28'},reports:[manually]});
  assert.equal(x.source.costExVat,120);assert.equal(x.reconciled.weeks,1);assert.equal(x.reconciled.costExVat,110);assert.equal(x.reconciled.costIncVat,134.2);assert.equal(x.blocked.length,1);
+});
+
+test('Hostile prior metrics render as unknown, never injected HTML',()=>{
+ const exact={...prior,end:'2026-12-22',spend:134.2,sourceVatPercent:22,dailySpend:{'2026-12-21':122,'2026-12-22':12.2},clicks:'<img src=x onerror=alert(1)>',impressions:'<script>bad()</script>'};
+ const p=prepareDirectReconcile({...args,reports:[exact]});
+ const html=reconcileMetricDiff(p.plans[0]);
+ assert.equal(html,'<span class="sub">показы: — → 110; клики: — → 11</span>');
+ assert.equal(html.includes('<script>'),false);assert.equal(html.includes('onerror'),false);
+});
+test('Reject unsafe aggregate click or impression totals, despite individually valid integers',()=>{
+ const huge=String(Number.MAX_SAFE_INTEGER);
+ for(const values of [[huge,10],[1,huge]]){
+  const payload=header+'\n'+row('21.12.2026','123','100.00',...values)+'\n'+row('22.12.2026','123','10.00',1,1)+'\nИтого,,,110.00,'+(values[0]===huge?huge:'2')+',6,54.55,18.33,'+(values[1]===huge?huge:'11');
+  assert.throws(()=>prepareDirectReconcile({...args,csv:payload}),/вне диапазона/);
+ }
+});
+test('Prior textual account is compared normalized; malformed account type blocks rather than throws TypeError',()=>{
+ const known=prepareDirectReconcile({...args,reports:[{...prior,sourceAccount:' TEST '}]});
+ assert.equal(known.plans.length,1);
+ const malformed=prepareDirectReconcile({...args,reports:[{...prior,sourceAccount:{name:'test'}}]});
+ assert.equal(malformed.plans.length,0);assert.equal(malformed.blocked.length,1);
 });
