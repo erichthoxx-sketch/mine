@@ -49,7 +49,7 @@ function miniCampaign(c, k, alerts) {
   const st = m.status === 'planned' ? (started ? `<span class="badge good">идёт · ждём данные</span>` : `<span class="badge">с ${fmtShort(k.start)}</span>`) : m.status === 'active' ? `<span class="badge good">день ${p.day}${p.total ? ' из ' + p.total : ''}</span>` : '<span class="badge">завершена</span>';
   return `<a class="item" href="#" data-act="go" data-to="/ad/${k.id}"><div class="row between"><b>${esc(k.name)}</b>${al ? '<span class="badge bad">⚠︎ проверить</span>' : st}</div>
     <div class="small muted">${esc(k.bookId ? c.titleOf(k.bookId, '') : 'все книги')}${k.budget ? ` · ${rub(k.budget, 0)}` : ''} · ${fmtDate(k.start)}–${fmtDate(k.end) || '…'}</div>
-    ${m.status === 'planned' ? (started ? '<div class="small muted">окупаемость появится, когда загрузите выгрузку Литнета за эти дни</div>' : '') : `<div class="small">оценочный результат в день ${payTxt(m.payback)}${m.costPerSale != null ? ` · расход / все продажи ≈ ${rub(m.costPerSale, 0)} (не рекламный CPA)` : ''}</div>`}
+    ${m.status === 'planned' ? (started ? '<div class="small muted">оценка динамики появится после выгрузки продаж</div>' : '') : `<div class="small">оценочный результат в день ${payTxt(m.payback)}${m.costPerSale != null ? ` · расход / все продажи ≈ ${rub(m.costPerSale, 0)} (не рекламный CPA)` : ''}</div>`}
     ${m.status !== 'planned' && !k.oneOff ? (() => { const v = campaignVerdict(m, p); return v.kind === 'wait' ? '' : `<div class="small ${VK[v.kind]}">${esc(v.text.charAt(0).toUpperCase() + v.text.slice(1))} — ${esc(v.todo)}${v.est ? ' <span class="muted">(расход — оценка)</span>' : ''}</div>`; })() : ''}
     ${m.overlaps?.length ? `<div class="small warnc">⚠︎ пересекается: ${m.overlaps.map((o) => `${esc(o.name)} (${fmtShort(o.from)}–${fmtShort(o.to)})`).join(', ')}</div>` : ''}
     ${al ? `<div class="small down">${esc(alertText(al))}</div>` : ''}</a>`;
@@ -108,7 +108,7 @@ export function budgetCard(c) {
   // свой общий бюджет на месяц: тогда приложение не предлагает сумму сверху, а сверяет её с нужной для цели
   const mine = `<div class="row" style="margin:4px 0 10px;gap:10px;align-items:center;flex-wrap:wrap"><label for="adbud" class="small" style="margin:0">Мой бюджет на ${fmtMonth(b.month).replace(/ \d{4}$/, "")}, вся реклама</label><input id="adbud" type="number" inputmode="numeric" min="0" step="1000" placeholder="не задан" value="${b.plannedSet || ''}" data-chg="ads.mbudget" data-m="${b.month}" style="width:130px"></div>`;
   const old = b.organicOld ? `<div class="alert alert-thin">Дни без рекламы были давно (последний — ${fmtDate(b.organicLast)}). Сейчас без рекламы вы, скорее всего, зарабатываете больше, а реклама приносит меньше, чем здесь посчитано — отдача, вероятно, завышена.</div>` : '';
-  const hint = `<div class="hint">Обычный доход — средний за ${b.organicDays} дн. без рекламы (${rub(b.organicPerDay, 0)} в день). Отдача — сколько дохода сверх обычного приносил 1 ₽ в прошлых кампаниях. Это оценка: с ростом бюджета отдача обычно немного падает.</div>`;
+  const hint = `<div class="hint">Обычный доход — средний за ${b.organicDays} дн. без рекламы (${rub(b.organicPerDay, 0)} в день). Расчетный прирост основан на всех продажах книг; он не доказывает причинную связь с рекламой. Это сценарий, а не гарантированная отдача.</div>`;
   const bookedTxt = b.booked ? `<p class="small" style="margin:0 0 6px">Уже заведено на ${fmtMonth(b.month)}: ${b.bookedList.map((x) => `«${esc(x.name)}» ${rub(x.spend, 0)}`).join(', ')}${b.bookedIncome != null ? ` — принесут ≈ ${rub(b.bookedIncome, 0)} сверх обычного` : ''}.</p>` : '';
   let body;
   if (b.status === 'planned') body = `<p style="margin:0 0 6px">До цели не хватает ≈ <b>${rub(b.gap, 0)}</b>. Реклама приносила ≈ <b>${rub(b.roi, 2)}</b> дохода на каждый 1 ₽ — по этой отдаче на цель нужно ≈ <b>${rub(b.need, 0)}</b> рекламы за месяц.</p>${bookedTxt}
@@ -189,7 +189,7 @@ export function ads(a) {
     ${summaryBody(c, all, { past })}
     <p class="small" style="margin:10px 0 0">В ${fmtMonthIn(mk)}: использовано ≈ ${rub(monthNow, 0)}${past ? '' : ' по сегодня'}${!past && c.forecast?.total ? `, прогноз на месяц ≈ ${rub(c.forecast.total, 0)}` : ''}${discTxt}</p>
     ${open.map((x) => `<div class="alert" style="margin-top:10px">⚠︎ «${esc(x.name)}»: ${esc(alertText(x))}. Запросите отчёт у таргетологов.<div class="row" style="margin-top:8px"><button class="primary" data-act="note.new" data-id="${x.campaignId}">Добавить отчёт</button><button data-act="ai.prompt" data-id="${x.campaignId}">Скопировать отчёт</button></div></div>`).join('')}
-    <div class="hint">Расход по дням — бюджет ÷ дни кампании (оценка). «Доход сверх обычного» — сколько книга зарабатывает больше, чем в дни без рекламы.</div>
+    <div class="hint">Расход из отчетов: фактическая сумма, но недельные отчеты распределяются по дням. Без отчета — оценка по бюджету. «Доход сверх обычного» сравнивает все продажи книги, а не покупки, атрибутированные рекламе.</div>
   </div>
   ${externalTargetSection(c)}
   <div class="card"><div class="row between"><h2 style="margin:0">Таргет «Литнет платит»</h2><button class="primary" data-act="ad.new" data-ch="litnet">+ Кампания</button></div>
@@ -274,17 +274,17 @@ export function adPage(a, id) {
   const metricsHtml = m.status === 'planned' ? '<p class="muted">Кампания ещё не началась (или нет данных продаж за её период).</p>' : `
     <dl class="dl">
       ${m.overlaps?.length ? `<dd class="alert">⚠︎ Пересекается с ${m.overlaps.map((o) => `«${esc(o.name)}» ${fmtDate(o.from)}–${fmtDate(o.to)}`).join(', ')}. В эти дни прирост дохода делится между кампаниями пропорционально расходу в день — доход не считается дважды.</dd>` : ''}
-      <dt>Расход в день ${m.spendSource === 'incomplete' ? '(неполные фактические данные; без подстановки бюджета)' : m.spendSource === 'reports' ? '(факт из отчётов)' : m.spendSource === 'mixed' ? '(факт из отчётов + бюджет ÷ дни)' : '(бюджет ÷ дни)'}</dt><dd>${rub(m.spendPerDay)}</dd>
+      <dt>Расход в день ${m.spendSource === 'incomplete' ? '(неполные фактические данные; без подстановки бюджета)' : m.spendSource === 'reports' ? (m.proratedDays ? '(сумма из отчетов, распределена по дням)' : '(факт по дням)') : m.spendSource === 'mixed' ? '(отчеты + оценка по бюджету)' : '(бюджет ÷ дни)'}</dt><dd>${rub(m.spendPerDay)}</dd>
       <dt>База: средний доход в день ${m.baseSource === 'manual' ? '(вручную)' : m.baseFrom ? `(${m.baseDaysUsed} дн. с данными, ${fmtDate(m.baseFrom)}–${fmtDate(m.baseTo)}${m.baseSource === 'auto' ? ', без дней другой рекламы' : m.baseSource === 'range' ? ', свой период' : ''})` : ''}</dt><dd>${m.baseline == null ? '<span class="muted">нет данных до старта — загрузите выгрузку за прошлые дни</span>' : rub(m.baseline)}</dd>
       ${wi ? `<dd class="alert">Вы примеряете свою базу — это только на экране. <button class="link" data-act="base.reset">Вернуть автоматическую</button></dd>` : ''}
       ${m.baseNotes?.includes('overlap') ? '<dd class="alert">⚠︎ В выбранном периоде базы шла другая реклама — база может быть завышена, а окупаемость занижена.</dd>' : ''}
       ${m.baseNotes?.includes('few') ? `<dd class="alert">⚠︎ Чистых дней для базы ${m.baseDaysUsed} (меньше 5): до старта мало дней без другой рекламы или нет данных. Можно примерить свою базу ниже.</dd>` : ''}
       <dt>Средний доход в день во время кампании (${m.days} дн.)</dt><dd>${rub(m.avgDuring)}</dd>
       <dt>Прирост к базе</dt><dd class="${m.uplift == null ? '' : m.uplift >= 0 ? 'up' : 'down'}">${m.uplift == null ? '—' : rub(m.uplift)}</dd>
-      <dt>Окупаемость в день (прирост − расход)</dt><dd class="${m.payback == null ? '' : m.payback >= 0 ? 'up' : 'down'}">${m.payback == null ? '—' : (m.payback >= 0 ? '▲ ' : '▼ ') + rub(m.payback)}</dd>
-      <dt>Порог окупаемости: доход в день должен быть не ниже</dt><dd>${m.threshold == null ? '—' : rub(m.threshold)}</dd>
-      <dt>Итог за период ${fmtDate(m.from)}–${fmtDate(m.to)}</dt><dd class="${m.paybackTotal == null ? '' : m.paybackTotal >= 0 ? 'up' : 'down'}">${m.paybackTotal == null ? '—' : rub(m.paybackTotal)} <span class="muted small">(расход ${rub(m.spendTotal)})</span></dd>
-      <dt>Стоимость одной продажи</dt><dd>${m.costPerSale == null ? '—' : rub(m.costPerSale)} <span class="muted small">(расход ÷ все ${m.qtyDuring} шт. за период)</span></dd>
+      <dt>Оценка в день (прирост общего дохода − расход)</dt><dd class="${m.payback == null ? '' : m.payback >= 0 ? 'up' : 'down'}">${m.payback == null ? '—' : (m.payback >= 0 ? '▲ ' : '▼ ') + rub(m.payback)}</dd>
+      <dt>Расчетный порог: общий доход в день не ниже</dt><dd>${m.threshold == null ? '—' : rub(m.threshold)}</dd>
+      <dt>Оценка за период ${fmtDate(m.from)}–${fmtDate(m.to)}</dt><dd class="${m.paybackTotal == null ? '' : m.paybackTotal >= 0 ? 'up' : 'down'}">${m.paybackTotal == null ? '—' : rub(m.paybackTotal)} <span class="muted small">(расход ${rub(m.spendTotal)})</span></dd>
+      <dt>Расход на одну продажу книги (не CPA)</dt><dd>${m.costPerSale == null ? '—' : rub(m.costPerSale)} <span class="muted small">(расход ÷ все ${m.qtyDuring} шт. за период)</span></dd>
       <dt>Стоимость одной «лишней» продажи</dt><dd>${m.costPerExtraSale == null ? '<span class="muted">продаж не больше, чем в базе</span>' : rub(m.costPerExtraSale)}</dd>
     </dl>`;
   const html = `<p><a class="btn back" href="#" data-act="go" data-to="/ads">← Вся реклама</a></p>
