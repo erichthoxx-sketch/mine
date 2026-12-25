@@ -4,6 +4,7 @@ import { widgetShows, widgetProgram, addMonths, campaignMetrics, litnetPace, ctr
 import { rocketCard } from './money.js';
 import { isOwnDirect, targetAlert, campaignProgress, adGroupSummary, budgetPlan } from '../calc.js';
 import { buildTargetPrompt } from '../report.js';
+import { directReconcilePreview } from './direct-reconcile.js';
 import { widgetCardHtml } from '../widgetcard.js';
 import { resizeImage } from '../img.js';
 import { parseTargetReport, parseReportMessage, reportId } from '../parse.js';
@@ -295,6 +296,7 @@ export function adPage(a, id) {
     <p class="small muted">${isOwnDirect(k)?'Для связанной кампании расход загружается из Яндекса автоматически. Если данных нет, обновите Директ.':'Не обязательно. Без этих цифр расход считается как бюджет ÷ дни кампании. Если таргетологи пришлют фактический расход, впишите его.'}</p>
     ${reps.length ? `<div class="scroll"><table><tr><th>Неделя</th><th>Расход</th><th>Показы</th><th>Клики</th><th>CPC</th><th>CTR</th><th></th></tr>${reps.map((r) => `<tr><td>${fmtShort(r.start)}–${fmtDate(r.end)}</td><td>${rub(r.spend)}</td><td>${r.impressions == null ? '—' : num(r.impressions)}</td><td>${r.clicks == null ? '—' : num(r.clicks)}</td><td>${r.clicks ? rub(cpc(r)) : '—'}</td><td>${r.impressions ? pct(ctr(r), 2) : '—'}</td><td><button class="link danger" data-act="rep.del" data-id="${r.id}">убрать</button></td></tr>`).join('')}</table></div>` : '<p class="muted">Отчётов пока нет.</p>'}
     ${isOwnDirect(k)?'<p><a class="btn" href="./direct/">Открыть Директ</a></p>':`<div class="row" style="margin-top:10px"><button class="primary" data-act="rep.new" data-id="${k.id}">+ Отчёт</button><button data-act="rep.paste" data-id="${k.id}">Вставить отчёт</button></div>`}
+    ${Object.values(c.settings.direct?.links||{}).includes(k.id)?`<button data-act="rep.directCheck" data-id="${esc(k.id)}">Сверить официальный CSV (без записи)</button>`:''}
     ${chronological.length ? `<h3>Цена клика (CPC), ₽</h3><div class="chart" id="cpc"></div><h3>CTR, %</h3><div class="chart" id="ctr"></div>` : ''}
   </details>
   <details class="card"${wi ? ' open' : ''}><summary>Примерить свою базу</summary>
@@ -359,6 +361,7 @@ acts['ad.del'] = async (d) => {
   await app().store.remove('campaigns', d.id);
   app().go('/ads');
 };
+acts['rep.directCheck'] = d => directReconcilePreview(app(),d.id);
 acts['rep.del'] = (d) => app().store.remove('reports', d.id);
 acts['rep.new'] = (d) => {
   const c = app().ctx();
