@@ -1,9 +1,9 @@
 name: Freitag AI · stream BotHub chapter
 on:
   pull_request:
-    branches: [fix/freitag-bothub-streamed-chapters]
+    branches: [fix/freitag-bothub-streamed-chapters, fix/freitag-issue-23-chapter-delivery, codex/freitag-aitunnel]
   push:
-    branches: [fix/freitag-bothub-streamed-chapters]
+    branches: [fix/freitag-bothub-streamed-chapters, fix/freitag-browser-continuation-20261201]
     paths:
       - "proxy/freitag-modelproxy-worker.js"
       - "ai/**"
