@@ -12,10 +12,10 @@ test('Official CSV strict single campaign and totals, exact VAT once; mixed conv
  const x=prepareDirectReconcile(args);assert.equal(x.previewOnly,true);assert.equal(x.source.costExVat,110);assert.equal(x.source.costIncVat,134.2);assert.equal(x.plans[0].after.spend,134.2);
  assert.equal(x.plans[0].after.dailySpend['2026-12-21'],122);assert.equal(x.plans[0].after.clicks,11);assert.equal(Object.hasOwn(x.plans[0].after,'conversions'),false);
 });
-test('Reject incorrect account, unconfirmed VAT, foreign campaign, edited totals and duplicate mappings',()=>{
+test('Reject incorrect account, unconfirmed VAT, malformed campaign, edited totals and duplicate mappings',()=>{
  assert.throws(()=>prepareDirectReconcile({...args,configuredAccount:'different'}),/аккаунт/);
  assert.throws(()=>prepareDirectReconcile({...args,attestation:{...attestation,exVat:false}}),/НДС/);
- assert.throws(()=>prepareDirectReconcile({...args,csv:csv.replace('22.12.2026,Тест,123','22.12.2026,Тест,456')}),/строка/);
+ assert.throws(()=>prepareDirectReconcile({...args,csv:csv.replace('22.12.2026,Тест,123','22.12.2026,Тест,wrong')}),/строка/);
  assert.throws(()=>prepareDirectReconcile({...args,csv:csv.replace('Итого,,,110.00','Итого,,,111.00')}),/итогом/);
  assert.throws(()=>prepareDirectReconcile({...args,links:{123:'own',456:'own'}}),/однозначной/);
 });
@@ -90,4 +90,31 @@ test('Prior textual account is compared normalized; malformed account type block
  assert.equal(known.plans.length,1);
  const malformed=prepareDirectReconcile({...args,reports:[{...prior,sourceAccount:{name:'test'}}]});
  assert.equal(malformed.plans.length,0);assert.equal(malformed.blocked.length,1);
+});
+
+test('Report Wizard exact schema: grand total first, three campaigns (one explicit zero); select exact ID after validating all',()=>{
+ const first='Итого,,,125.00,14,9,64.29,13.89,140';
+ const three=[row('21.12.2026','123','100.00',10,100),row('21.12.2026','456','15.00',3,30),row('22.12.2026','123','10.00'),row('22.12.2026','789','0.00',0,0).replace(',0,3,100,10,0',',0,0,0,0,0')];
+ const payload=[header,first,...three].join('\n');
+ const x=prepareDirectReconcile({...args,csv:payload});
+ assert.deepEqual(x.source.fileTotal,{campaigns:3,rows:4,costExVat:125,costIncVat:152.5});
+ assert.equal(x.source.costExVat,110); assert.equal(x.source.costIncVat,134.2);
+ assert.deepEqual(x.source.rows.map(r=>r.date),['2026-12-21','2026-12-22']);
+ assert.equal(x.plans[0].after.spend,134.2);
+ assert.equal(JSON.stringify(x).includes('conversions'),false);
+ const trailing=[header,...three,first].join('\n');
+ assert.deepEqual(prepareDirectReconcile({...args,csv:trailing}),x);
+ const other=prepareDirectReconcile({...args,csv:payload,attestation:{...attestation,directId:'789'},links:{789:'own'},knownCampaignIds:[789]});
+ assert.equal(other.source.costExVat,0); assert.deepEqual(other.source.missingDates,['2026-12-21']);
+ assert.equal(other.blocked.length,1); // no zero inferred for the missing date
+ assert.throws(()=>prepareDirectReconcile({...args,csv:payload,attestation:{...attestation,directId:'999'}}),/нет строк выбранной/);
+});
+test('Reject duplicate or middle grand total and mismatches outside selected campaign, including conversion checksum',()=>{
+ const three=[row('21.12.2026','123','100.00',10,100),row('22.12.2026','456','10.00',1,10)];
+ const total='Итого,,,110.00,11,6,54.55,18.33,110';
+ const good=[header,total,...three].join('\n');
+ for (const bad of [good+'\n'+total,[header,three[0],total,three[1]].join('\n')]) assert.throws(()=>prepareDirectReconcile({...args,csv:bad}),/итоговая строка/);
+ for (const bad of [good.replace('110.00,11,6','111.00,11,6'),good.replace('110.00,11,6','110.00,12,6'),good.replace('110.00,11,6','110.00,11,7'),good.replace(',18.33,110',',18.33,111'),good.replace('456,10.00','456,11.00')]) assert.throws(()=>prepareDirectReconcile({...args,csv:bad}),/итогом/);
+ assert.throws(()=>prepareDirectReconcile({...args,csv:good+'\n'+three[1]}),/строка/);
+ assert.throws(()=>prepareDirectReconcile({...args,csv:good.replace('22.12.2026,Тест,456','23.12.2026,Тест,456')}),/строка/);
 });

@@ -45,24 +45,35 @@ export function parseOfficialDirectReport(csv,{directId,account,accountConfirmed
   if(!isoDate(today)||!isoDate(from)||!isoDate(to)||from>to||to>today||from.slice(0,7)!=='2026-12'||to.slice(0,7)!=='2026-12'||vatPercent!==22||exVat!==true)fail('Для этого импорта требуется период декабря 2026 года, подтвержденный расход без НДС и ставка 22%.');
   const table=strictCsv(String(csv||'').replace(/^\uFEFF/,''));
   if(table.length<2||JSON.stringify(table[0])!==JSON.stringify(header))fail('Неизвестный формат или заголовок официального CSV.');
-  const rows=[], dates=new Set();let total=null;
+  // Report Wizard can export multiple campaigns with a single leading or trailing
+  // grand total. Validate the entire unmodified file before selecting by exact ID.
+  const all=[], keys=new Set(), campaignIds=new Set();let total=null;
   for(const [i,r] of table.slice(1).entries()){
     if(r.length!==header.length)fail('Неверное количество колонок: '+(i+2));
     if(r[0]==='Итого'){
-      if(total||i!==table.length-2||r[1]||r[2])fail('Некорректная итоговая строка.');
-      total={cost:cents(r[3]),clicks:integer(r[4]),impr:integer(r[8])};
+      if(total||(i!==0&&i!==table.length-2)||r[1]||r[2])fail('Некорректная итоговая строка.');
+      total={cost:cents(r[3]),clicks:integer(r[4]),conversions:integer(r[5]),impr:integer(r[8])};
       if(Object.values(total).some(v=>v==null))fail('Некорректный итог.');
       continue;
     }
-    const date=parseDateRu(r[0]),cost=cents(r[3]),clicks=integer(r[4]),impr=integer(r[8]);
-    if(!date||date<from||date>to||dates.has(date)||r[2]!==directId||!r[1]||cost==null||cost>10000000000||clicks==null||impr==null)fail('Неоднозначная или неподходящая строка '+(i+2)+': проверьте даты, кампанию и суммы.');
-    dates.add(date);
+    const date=parseDateRu(r[0]),id=r[2],cost=cents(r[3]),clicks=integer(r[4]),conversions=integer(r[5]),impr=integer(r[8]);
+    const key=id+'|'+date;
+    if(!date||date<from||date>to||keys.has(key)||!/^\d+$/.test(id)||!r[1].trim()||cost==null||cost>10000000000||clicks==null||conversions==null||impr==null)fail('Неоднозначная или неподходящая строка '+(i+2)+': проверьте даты, кампанию и суммы.');
+    keys.add(key); campaignIds.add(id);
     const incl=Math.round(cost*(100+vatPercent)/100);
     if(!Number.isSafeInteger(incl))fail('Сумма вне диапазона.');
-    rows.push({date,cost, incl,clicks,impr});
+    all.push({id,date,cost,incl,clicks,conversions,impr});
   }
-  if(!rows.length||!total||sum(rows,'cost')!==total.cost||sum(rows,'clicks')!==total.clicks||sum(rows,'impr')!==total.impr)fail('Строки CSV не сходятся с итогом. Ничего не меняем.');
-  return {directId,account,from,to,vatPercent,rows:rows.sort((a,b)=>a.date.localeCompare(b.date)),costExVat:total.cost/100,costIncVat:sum(rows,'incl')/100,missingDates:eachDay(from,to).filter(d=>!dates.has(d))};
+  // The historical aggregate conversions are validated ONLY as a CSV checksum.
+  // Never expose or feed them into purchase or income calculations.
+  if(!all.length||!total||['cost','clicks','conversions','impr'].some(k=>sum(all,k)!==total[k]))fail('Строки CSV не сходятся с итогом. Ничего не меняем.');
+  const rows=all.filter(r=>r.id===directId).map(({date,cost,incl,clicks,impr})=>({date,cost,incl,clicks,impr}));
+  if(!rows.length)fail('В файле нет строк выбранной кампании. Данные не изменены.');
+  const dates=new Set(rows.map(r=>r.date));
+  return {directId,account,from,to,vatPercent,rows:rows.sort((a,b)=>a.date.localeCompare(b.date)),
+    costExVat:sum(rows,'cost')/100,costIncVat:sum(rows,'incl')/100,
+    fileTotal:{campaigns:campaignIds.size,rows:all.length,costExVat:total.cost/100,costIncVat:sum(all,'incl')/100},
+    missingDates:eachDay(from,to).filter(d=>!dates.has(d))};
 }
 export function prepareDirectReconcile({csv,attestation,campaign,reports=[],links={},configuredAccount='',knownCampaignIds=[]}={}){
   const source=parseOfficialDirectReport(csv,attestation);
