@@ -140,6 +140,7 @@ export function piracyView(a) {
   const books = [...new Map(rows.filter(f=>f.bookId).map(f=>[f.bookId,plainTitle(f.title||'Книга')])).entries()];
   if(queueBook && !books.some(([id])=>id===queueBook))queueBook='';
   const groups = queueGroups(rows,c.today,{filter:queueFilter,book:queueBook});
+  const visibleCount = groups.reduce((n,g)=>n+g.rows.length,0);
   const svc = mailSvc(), send = svc.ready && svc.v >= 5;
   const due = all.filter((f) => { const x = nextStep(f, c.today); return claimAllowed(f) && x && !x.wait && ['site', 'host'].includes(x.k) && !f.goneMaybe; }).length;
   const state = scanState.busy ? esc(scanState.step || 'Ищу…') : cfg.at ? `${cfg.srv ? 'Ищу круглосуточно · последняя проверка' : 'Проверено'} ${when(cfg.at)}: ${cfg.books || 0} ${plural(cfg.books || 0, ['книга', 'книги', 'книг'])}${cfg.engine && !cfg.srv ? ` · ${esc(cfg.engine)}` : ''}${cfg.err ? ` · ${esc(cfg.err)}` : ''}${String(cfg.ya || '').startsWith('ok') ? ` · Яндекс ищет по ночам${cfg.ya.length > 3 ? ` (последний раз ${when(cfg.ya.slice(3))})` : ''}` : String(cfg.ya || '').startsWith('err:') ? ` · Яндекс: ${esc(cfg.ya.slice(4))}` : ''}` : 'Ещё не проверяла — первая проверка начнётся сама';
@@ -154,7 +155,7 @@ export function piracyView(a) {
     ${svc.ready && svc.v >= 6 ? '' : `<p class="small" style="margin:12px 0 0">${svc.ready ? `Чтобы поиск шёл круглосуточно, даже когда Мастерская закрыта, а претензии уходили отсюда одной кнопкой, обновите программу сервиса писем: Сайт → Почта → «Скопировать программу» → Яндекс Облако → Cloud Functions → lana-mail → Редактор → index.js → вставить → «Сохранить изменения». И там же в настройках функции поставьте «Таймаут» 60 секунд.` : 'Круглосуточный поиск и отправка одной кнопкой работают через сервис писем — подключите его в разделе Сайт → Почта.'} Пока ищу сама, когда Мастерская открыта${send ? '' : ', а письма открываются в вашей почте'}.</p>`}
   </div>
   <div class="card">
-    <div class="row between"><h2 style="margin:0">Очередь по адресам</h2><span class="small muted">${groups.reduce((n,g)=>n+g.rows.length,0)} адресов</span></div>
+    <div class="row between"><h2 style="margin:0">Очередь по адресам</h2><span class="small muted">${visibleCount} ${plural(visibleCount,['адрес','адреса','адресов'])}</span></div>
     <div class="pr-filters">
       <label>Статус<select aria-label="Статус находки" data-chg="pr.queueFilter">${QUEUE_FILTERS.map(([id,label])=>`<option value="${id}"${queueFilter===id?' selected':''}>${esc(label)}</option>`).join('')}</select></label>
       <label>Книга<select aria-label="Книга" data-chg="pr.queueBook"><option value="">Все книги</option>${books.map(([id,title])=>`<option value="${esc(id)}"${queueBook===id?' selected':''}>${esc(title)}</option>`).join('')}</select></label>

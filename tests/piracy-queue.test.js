@@ -69,5 +69,9 @@ test('Marketing -> Pirates route renders actual queue UI, filters and isolated m
     assert.match(h,/Не удалось проверить выдачу/);
     assert.doesNotMatch(h,/Отмечено удаленным/);
     assert.match(h,/data-act="pr.mine" data-id="mirror"/);
+    for (const [count,word] of [[1,'адрес'],[2,'адреса'],[5,'адресов']]) {
+      c.data.w_piracy=Array.from({length:count},(_,i)=>f('example-'+i));
+      assert.ok(marketingView({ctx:()=>c},'piracy').html.includes('Очередь по адресам</h2><span class="small muted">'+count+' '+word+'</span>'));
+    }
   } finally {globalThis.setInterval=realInterval;delete globalThis.window;delete globalThis.document;delete globalThis.location;delete globalThis.localStorage;}
 });
