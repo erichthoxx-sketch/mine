@@ -9,6 +9,9 @@ import { mailSvc } from './mail.js';
 import { activeCue, makeCueConfig } from '../piracy-public-cue.js';
 import { publicEvidenceUrl, exactEvidenceKey, makeEvidence, claimAllowed, groupEvidence, evidencePriority, evidenceLabel, mergeObservation } from '../piracy-evidence.js';
 
+import { queueFacts, queueGroups, QUEUE_FILTERS } from '../piracy-queue.js';
+
+let queueFilter = 'active', queueBook = '';
 const app = () => window.__app;
 const P = { contacts: {} }; // почты, которые сейчас ищутся: id → true
 const bookOf = (c, f) => { const b = (c.wbooks || []).find((x) => x.id === f.bookId); return { title: b?.title || f.title, link: publicEvidenceUrl(b?.direct?.link)||'' }; };
@@ -95,18 +98,26 @@ export async function autoSend() { return null; }
 const when = (iso) => (iso ? fmtDate(iso.slice(0, 10)) : '');
 
 function row(c, f) {
-  const st = nextStep(f, c.today), done = f.status === 'gone';
+  let st; try { st = nextStep(f,c.today); } catch { st = null; }
+  const done = f.status === 'gone' || f.status === 'skip', q = queueFacts(f,c.today);
   const act = !claimAllowed(f) && !done ? `<button class="primary" data-act="pr.mine" data-id="${esc(f.id)}">Проверить находку</button>`
     : !st ? '' : st.k === 'site' ? `<button class="primary" data-act="pr.write" data-id="${f.id}" data-k="site">Написать сайту</button>`
     : st.k === 'host' && !st.wait ? `<button class="primary" data-act="pr.write" data-id="${f.id}" data-k="host">Проверить оператора IP</button>`
     : st.k === 'search' && !st.wait ? `<button class="primary" data-act="pr.search" data-id="${f.id}">Убрать из поиска</button>`
     : st.k === 'litnet' ? `<button class="primary" data-act="pr.litnet" data-id="${f.id}">В Литнет</button>`
     : st.k === 'confirm' ? `<div class="pr-yn"><button class="primary" data-act="pr.gone" data-id="${f.id}">Да, удалили</button><button class="small-btn" data-act="pr.still" data-id="${f.id}">Нет, висит</button></div>` : '';
-  const trail = [f.sentAt ? `сайту — ${when(f.sentAt)}` : '', f.hostAt ? `хостингу — ${when(f.hostAt)}` : '', f.searchAt ? `в поисковики — ${when(f.searchAt)}` : '', f.litnetAt ? `Литнету — ${when(f.litnetAt)}` : ''].filter(Boolean).join(' · ');
+  const last = q.last ? `Последнее обращение: ${q.last.to} · ${when(q.last.at)}` : 'Обращения не отмечены';
+  const time = done ? (f.status==='gone' ? (f.goneAt ? `Отмечено ${when(f.goneAt)}`:'Дата удаления не указана') : 'Ложное совпадение / не пират по отметке владельца') :
+    q.responseDue ? `${q.overdue?'Просрочено с':'Срок ответа'} ${when(q.responseDue)}` :
+    !q.dateKnown ? 'Дата обращения неизвестна' : st?.k==='done' ? 'Ждем результата · срок ответа не указан' :
+    st?.k==='confirm' ? 'Нужна повторная проверка' : '';
+  const check = ({'uncheckable':'Не удалось проверить выдачу','not-observed':'В выдаче не найдено · удаление не подтверждено','search-hit':'Адрес найден в выдаче'})[q.checkState] || (f.checkedAt?'Последнее наблюдение в поиске':'Проверка выдачи не отмечена');
   return `<div class="item pr-item">
-    <div class="row between" style="gap:12px;align-items:flex-start">
+    <div class="row between pr-row-main" style="gap:12px;align-items:flex-start">
       <div style="min-width:0"><b>${esc(f.host)}</b> <span class="small muted">· ${esc(f.title)}</span>
-        <div class="small muted" style="margin-top:2px">${done ? `удалено ${when(f.goneAt)}` : [esc(evidenceLabel(f)),esc(st?.wait || st?.k === 'confirm' ? st.text : f.why || ''), trail ? `писала: ${esc(trail)}` : ''].filter(Boolean).join(' · ')}</div></div>
+        <div class="pr-evidence"><span class="badge">${esc(q.label)}</span>${q.overdue?'<span class="badge pr-overdue">Просрочено</span>':''}</div>
+        <div class="small muted pr-facts">${esc([last,time].filter(Boolean).join(' · '))}</div>
+        <div class="small muted pr-facts">${esc([check,q.checkAt?when(q.checkAt):'',q.eligible?(q.recheckFrom?'Повторная проверка выдачи не ранее '+when(q.recheckFrom):'Повторная проверка: дата не известна'):''].filter(Boolean).join(' · '))}</div></div>
       ${act}
     </div>
     <div class="row small" style="gap:14px;margin-top:6px;flex-wrap:wrap">
@@ -121,28 +132,36 @@ function row(c, f) {
 }
 
 export function piracyView(a) {
-  const c = a.ctx(), all = (c.data.w_piracy || []).filter((f) => f.status !== 'skip'), cfg = c.settings.piracy || {};
+  const c = a.ctx(), rows = c.data.w_piracy || [], all = rows.filter((f) => f.status !== 'skip'), cfg = c.settings.piracy || {};
   const by = (ks) => all.filter((f) => ks.includes(f.status || 'new')).sort((x, y) => evidencePriority(x)-evidencePriority(y)||(y.foundAt||'').localeCompare(x.foundAt||''));
   const fresh = by(['new']), work = by(['sent', 'host', 'search']), gone = by(['gone']);
-  const ask0=fresh.filter(f=>!claimAllowed(f)),sureNew=fresh.filter(claimAllowed); // сомнительные — на её ручную проверку
+  const overdue = all.filter(f=>queueFacts(f,c.today).overdue).length;
+  const ask0=fresh.filter(f=>queueFacts(f,c.today).needsReview);
+  const books = [...new Map(rows.filter(f=>f.bookId).map(f=>[f.bookId,plainTitle(f.title||'Книга')])).entries()];
+  if(queueBook && !books.some(([id])=>id===queueBook))queueBook='';
+  const groups = queueGroups(rows,c.today,{filter:queueFilter,book:queueBook});
   const svc = mailSvc(), send = svc.ready && svc.v >= 5;
   const due = all.filter((f) => { const x = nextStep(f, c.today); return claimAllowed(f) && x && !x.wait && ['site', 'host'].includes(x.k) && !f.goneMaybe; }).length;
   const state = scanState.busy ? esc(scanState.step || 'Ищу…') : cfg.at ? `${cfg.srv ? 'Ищу круглосуточно · последняя проверка' : 'Проверено'} ${when(cfg.at)}: ${cfg.books || 0} ${plural(cfg.books || 0, ['книга', 'книги', 'книг'])}${cfg.engine && !cfg.srv ? ` · ${esc(cfg.engine)}` : ''}${cfg.err ? ` · ${esc(cfg.err)}` : ''}${String(cfg.ya || '').startsWith('ok') ? ` · Яндекс ищет по ночам${cfg.ya.length > 3 ? ` (последний раз ${when(cfg.ya.slice(3))})` : ''}` : String(cfg.ya || '').startsWith('err:') ? ` · Яндекс: ${esc(cfg.ya.slice(4))}` : ''}` : 'Ещё не проверяла — первая проверка начнётся сама';
   return `<div class="card" style="margin-top:14px">
-    <div class="row between"><h2 style="margin:0">Пиратские копии</h2><button class="small-btn" data-act="pr.scan"${scanState.busy ? ' disabled' : ''}>${scanState.busy ? 'Ищу…' : 'Проверить сейчас'}</button></div>
+    <div class="row between"><h2 style="margin:0">Поиск пиратских копий</h2><button class="small-btn" data-act="pr.scan"${scanState.busy ? ' disabled' : ''}>${scanState.busy ? 'Ищу…' : 'Проверить сейчас'}</button></div>
     <p class="small muted" style="margin:6px 0 12px" id="pr-state">${state}</p>
     ${cuePanel(c,cfg)}
-    <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><div class="k">Новые</div><div class="v">${groupEvidence(fresh).length}</div><div class="s">${ask0.length ? `из них проверить: ${ask0.length}` : 'нужно письмо'}</div></div>
-      <div><div class="k">В работе</div><div class="v">${groupEvidence(work).length}</div><div class="s">ждём ответа</div></div>
-      <div><div class="k">Удалено</div><div class="v">${groupEvidence(gone).length}</div><div class="s">за всё время</div></div></div>
+    <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><div class="k">Новые</div><div class="v">${fresh.length}</div><div class="s">${ask0.length ? `из них проверить: ${ask0.length}` : 'проверить действия'}</div></div>
+      <div><div class="k">В работе</div><div class="v">${work.length}</div><div class="s">${overdue?overdue+' просрочено':'без просрочек'}</div></div>
+      <div><div class="k">Удалено</div><div class="v">${gone.length}</div><div class="s">за всё время</div></div></div>
     ${send?`<p class="small muted">Поиск идёт сам. Письма и жалобы — только после подтверждения.</p>${due?`<button class="primary" data-act="pr.sendAll">Проверить отправку · ${due}</button>`:''}`:''}
     ${svc.ready && svc.v >= 6 ? '' : `<p class="small" style="margin:12px 0 0">${svc.ready ? `Чтобы поиск шёл круглосуточно, даже когда Мастерская закрыта, а претензии уходили отсюда одной кнопкой, обновите программу сервиса писем: Сайт → Почта → «Скопировать программу» → Яндекс Облако → Cloud Functions → lana-mail → Редактор → index.js → вставить → «Сохранить изменения». И там же в настройках функции поставьте «Таймаут» 60 секунд.` : 'Круглосуточный поиск и отправка одной кнопкой работают через сервис писем — подключите его в разделе Сайт → Почта.'} Пока ищу сама, когда Мастерская открыта${send ? '' : ', а письма открываются в вашей почте'}.</p>`}
   </div>
-  ${sureNew.length ? `<div class="card"><h2 style="margin:0 0 4px">Подтверждено · в приоритете</h2><div class="list">${groupedRows(c,sureNew)}</div></div>` : ''}
-  ${ask0.length ? fold('pr-review', 'На проверку', `<p class="small muted" style="margin:0 0 6px">Название или текст выдачи не доказывают нарушение. Отметьте только то, что проверили сами.</p><div class="list">${groupedRows(c,ask0)}</div>`, { sub: String(ask0.length), open: !sureNew.length }) : ''}
-  ${work.length ? `<div class="card"><h2 style="margin:0 0 4px">В работе</h2><div class="list">${groupedRows(c,work)}</div></div>` : ''}
-  ${!all.length && cfg.at ? `<div class="card"><p class="muted" style="margin:0">Копий не найдено. Проверяю сама каждый день, пока открыта Мастерская, — найду, появится дело в Планере.</p></div>` : ''}
-  ${gone.length ? fold('pr-gone', 'Удалено', `<div class="list">${groupedRows(c,gone)}</div>`, { sub: String(gone.length) }) : ''}
+  <div class="card">
+    <div class="row between"><h2 style="margin:0">Очередь по адресам</h2><span class="small muted">${groups.reduce((n,g)=>n+g.rows.length,0)} адресов</span></div>
+    <div class="pr-filters">
+      <label>Статус<select aria-label="Статус находки" data-chg="pr.queueFilter">${QUEUE_FILTERS.map(([id,label])=>`<option value="${id}"${queueFilter===id?' selected':''}>${esc(label)}</option>`).join('')}</select></label>
+      <label>Книга<select aria-label="Книга" data-chg="pr.queueBook"><option value="">Все книги</option>${books.map(([id,title])=>`<option value="${esc(id)}"${queueBook===id?' selected':''}>${esc(title)}</option>`).join('')}</select></label>
+    </div>
+    <p class="small muted">Сначала просроченные обращения, затем свежие платные главы и полные копии. Выдача не доказывает нарушение. Дата повторной проверки означает только возможность проверки в очереди поиска.</p>
+    <div class="list">${groups.length ? groupedRows(c,groups) : '<p class="muted">Нет адресов по этому фильтру.</p>'}</div>
+  </div>
   ${fold('pr-how', 'Как это работает', `<div class="small" style="line-height:1.7">
     <p style="margin:0 0 8px">Каждый день каждая книга ищется в поисковиках («читать онлайн бесплатно», «скачать fb2») и показывает чужие сайты с вашим текстом. Ваши площадки и магазины не считаются.</p>
     <p style="margin:0 0 8px"><b>1. Досудебная претензия сайту</b> — от имени автора (псевдоним), без ваших личных данных. Почту сайта и его хостинга нахожу сама. Срок — 24 часа (ст. 15.7 закона № 149-ФЗ, ст. 1253.1 ГК РФ). Перед письмом откройте «Доказательства» и при необходимости приложите свой снимок. Он остаётся в вашем аккаунте.</p>
@@ -334,9 +353,11 @@ acts['pr.skip'] = async (d) => {
   toast('Эту страницу больше не показываю. Другие страницы этого сайта буду находить, как обычно', { undo: () => patch(get(d.id), { status: f.status || 'new' }) });
 };
 
-function groupedRows(c,list){
-  return groupEvidence(list).map(group=>group.length===1?row(c,group[0]):`<div class="pr-group"><div class="small muted" style="padding:8px">Подтверждённые зеркала · ${group.length} адреса. У каждого адреса свой статус.</div>${group.map(f=>row(c,f)).join('')}</div>`).join('');
+function groupedRows(c,groups){
+  return groups.map(({rows,total})=>total===1?row(c,rows[0]):`<div class="pr-group"><div class="small muted" style="padding:8px">Связанные владельцем адреса · ${rows.length} из ${total}. Статусы проверяются отдельно.</div>${rows.map(f=>row(c,f)).join('')}</div>`).join('');
 }
+changes['pr.queueFilter'] = v => { if(QUEUE_FILTERS.some(([id])=>id===v))queueFilter=v; app().rerender(); };
+changes['pr.queueBook'] = v => { queueBook=v; app().rerender(); };
 const attachmentValid=v=>typeof v==='string'&&v.length<=615000&&/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(v);
 acts['pr.evidence']=(d)=>{
   const f=get(d.id);if(!f)return false;
