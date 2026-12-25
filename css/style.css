@@ -3843,3 +3843,14 @@ circle.mk-q-d:hover { fill: var(--text-2); }
   .app-writer .studio-focus .studio-track { grid-template-columns:repeat(auto-fit, minmax(31px, 1fr)); }
   .app-writer main .studio-focus .studio-track button.studio-part:not(.primary) { height:36px; }
 }
+
+/* Workshop / piracy queue */
+.pr-filters { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:12px; margin:14px 0 8px; }
+.pr-filters label { font-size:13px; color:var(--text-2); min-width:0; }
+.pr-filters select { display:block; margin-top:4px; font-size:14px; }
+.pr-evidence { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }
+.pr-overdue { border-color:currentColor; font-weight:600; }
+.pr-facts { margin-top:4px; line-height:1.55; overflow-wrap:anywhere; }
+.pr-group { border-left:2px solid var(--line); padding-left:12px; }
+.pr-row-main > div:first-child { overflow-wrap:anywhere; }
+@media (max-width: 720px) { .pr-row-main { flex-wrap:wrap; } .pr-filters { gap:8px; } }
