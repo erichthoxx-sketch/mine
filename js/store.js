@@ -42,6 +42,14 @@ class Base {
     if (!previous) throw new Error('Запись не найдена — изменения не сохранены');
     return this.put(coll, { ...previous, ...clean(fields), id: previous.id });
   }
+  // Private piracy journal: append an exact event without changing any workflow or evidence fields.
+  async appendPiracyHistory(id, entry) {
+    const item = this.data.w_piracy?.find(x => String(x.id) === String(id));
+    if (!item) throw new Error('Находка не найдена');
+    const old = Array.isArray(item.contactHistory) ? item.contactHistory : [];
+    if (old.some(x => JSON.stringify(x) === JSON.stringify(entry))) return;
+    await this.patch('w_piracy', id, { contactHistory: [...old, clean(entry)] });
+  }
   remove(coll, id) { return this.removeMany(coll, [id]); }
   async replaceAll(backup) {
     await this.saveSettings({ ...(backup.settings || {}) });
@@ -224,6 +232,14 @@ class FirebaseStore extends Base {
     const update = { ...clean(fields) };
     delete update.id;
     const p = updateDoc(doc(this.db, 'users', this.user.uid, coll, String(id)), update);
+    p.catch(e => { this.sync = 'error'; this.error = e; this.emit(); });
+    if (navigator.onLine) await p;
+  }
+  async appendPiracyHistory(id, entry) {
+    if (!this.user) throw new Error('Нужно войти в аккаунт');
+    const { updateDoc, doc, arrayUnion } = this.F;
+    // Firebase deduplicates identical objects and preserves entries added in other tabs.
+    const p = updateDoc(doc(this.db, 'users', this.user.uid, 'w_piracy', String(id)), { contactHistory: arrayUnion(clean(entry)) });
     p.catch(e => { this.sync = 'error'; this.error = e; this.emit(); });
     if (navigator.onLine) await p;
   }

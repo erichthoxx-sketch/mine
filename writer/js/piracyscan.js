@@ -1,3 +1,4 @@
+import { historyReview } from './piracy-history.js';
 // «Защита от пиратов»: работа с сетью. Всё бесплатно и без ключей: выдачу поисковиков и страницы читает общедоступная
 // «читалка» r.jina.ai (браузер сам чужой сайт открыть не может), почту хостинга дают открытые сведения RDAP и dns.google.
 // Раз в сутки при открытой Мастерской (autoPiracy) или по кнопке. Найденное — коллекция w_piracy, служебное — settings.piracy.
@@ -88,7 +89,7 @@ export async function scan(app, { onStep } = {}) {
     // Absence from search is not proof of removal; keep independent per-URL action state.
     // Recheck automatically only by exact same URL in later bounded search results.
     const attemptAt=new Date().toISOString();
-    for(const f of [...known.values()].filter(x=>['sent','host','search'].includes(x.status)).slice(0,8)){
+    for(const f of [...known.values()].filter(x=>['sent','host','search'].includes(x.status)||(x.status==='new'&&historyReview(x))).slice(0,8)){
       if(seen.has(`${f.bookId}|${exactEvidenceKey(f.url)}`))continue;
       if(Date.now()-Date.parse(f.checkAttemptAt||0)<3*864e5)continue;
       const latest=(app.ctx().data.w_piracy||[]).find(x=>x.id===f.id)||f;
@@ -148,7 +149,7 @@ export async function recheckFromSearch(app,{lookup=search,now=()=>Date.now(),si
   const checkDate=f=>f.checkAttemptAt||f.skipCheckAt||f.checkedAt;
   const cueRow=pilot&&all.filter(f=>f.bookId===pilot.bookId&&!isLegit(hostOf(f.url))&&['new','skip','gone','sent','host','search'].includes(f.status||'new')&&oldEnough(f.cueAttemptAt))
     .sort((a,b)=>age(a.cueAttemptAt)-age(b.cueAttemptAt)||(b.foundAt||'').localeCompare(a.foundAt||''))[0];
-  const ordinary=signalOnly?[]:all.filter(f=>f.id!==cueRow?.id&&['skip','sent','host','search'].includes(f.status)&&oldEnough(checkDate(f)))
+  const ordinary=signalOnly?[]:all.filter(f=>f.id!==cueRow?.id&&(['skip','sent','host','search'].includes(f.status)||(f.status==='new'&&historyReview(f)))&&oldEnough(checkDate(f)))
     .sort((a,b)=>age(checkDate(a))-age(checkDate(b))).slice(0,cueRow?1:2);
   if(cueRow)ordinary.unshift(cueRow);
   for(const f of ordinary){
