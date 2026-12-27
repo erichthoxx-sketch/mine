@@ -10,6 +10,7 @@ import { activeCue, makeCueConfig } from '../piracy-public-cue.js';
 import { publicEvidenceUrl, exactEvidenceKey, makeEvidence, claimAllowed, groupEvidence, evidencePriority, evidenceLabel, mergeObservation } from '../piracy-evidence.js';
 
 import { queueFacts, queueGroups, QUEUE_FILTERS } from '../piracy-queue.js';
+import { HISTORY_TYPES, HISTORY_CHANNELS, historyEntry, historyOf, legacyHistory, hasRecordedContact, historyReview } from '../piracy-history.js';
 
 let queueFilter = 'active', queueBook = '';
 const app = () => window.__app;
@@ -27,6 +28,7 @@ export async function sendClaim(a, id) {
   if (!st || st.wait || !['site', 'host'].includes(st.k)) return '';
   if (!f.contacts || f.contacts.v !== 2) { const ct = await findContacts(f); await patch(get(id) || f, { contacts: ct }); f = { ...(get(id) || f), contacts: ct }; }
   if (!claimAllowed(get(id))) return '';
+  if (historyReview(get(id))) return '';
   const ct = f.contacts, route = hostContactRoute(ct);
   // Никогда не объединяем с адресами регистратора: он не может удалить файлы сайта.
   const hostTo = route.to;
@@ -110,22 +112,26 @@ function row(c, f) {
   const time = done ? (f.status==='gone' ? (f.goneAt ? `Отмечено ${when(f.goneAt)}`:'Дата удаления не указана') : 'Ложное совпадение / не пират по отметке владельца') :
     q.responseDue ? `${q.overdue?'Просрочено с':'Срок ответа'} ${when(q.responseDue)}` :
     !q.dateKnown ? 'Дата обращения неизвестна' : st?.k==='done' ? 'Ждем результата · срок ответа не указан' :
-    st?.k==='confirm' ? 'Нужна повторная проверка' : '';
+    st?.k==='confirm' ? 'Нужна повторная проверка' : st?.k==='history' ? 'Проверить историю перед следующим обращением' : '';
   const check = ({'uncheckable':'Не удалось проверить выдачу','not-observed':'В выдаче не найдено · удаление не подтверждено','search-hit':'Адрес найден в выдаче'})[q.checkState] || (f.checkedAt?'Последнее наблюдение в поиске':'Проверка выдачи не отмечена');
   return `<div class="item pr-item">
     <div class="row between pr-row-main" style="gap:12px;align-items:flex-start">
       <div style="min-width:0"><b>${esc(f.host)}</b> <span class="small muted">· ${esc(f.title)}</span>
         <div class="pr-evidence"><span class="badge">${esc(q.label)}</span>${q.overdue?'<span class="badge pr-overdue">Просрочено</span>':''}</div>
         <div class="small muted pr-facts">${esc([last,time].filter(Boolean).join(' · '))}</div>
+        ${q.reply?`<div class="small pr-facts">Ответ · ${esc(when(q.reply.day))}: ${esc(q.reply.note.slice(0,160))}${q.reply.note.length>160?'…':''}</div>`:''}
+        ${q.manualCheck?`<div class="small muted pr-facts">Проверка · ${esc(when(q.manualCheck.day))}: ${esc(q.manualCheck.note.slice(0,160))}${q.manualCheck.note.length>160?'…':''}</div>`:''}
         <div class="small muted pr-facts">${esc([check,q.checkAt?when(q.checkAt):'',q.eligible?(q.recheckFrom?'Повторная проверка выдачи не ранее '+when(q.recheckFrom):'Повторная проверка: дата не известна'):''].filter(Boolean).join(' · '))}</div></div>
       ${act}
     </div>
     <div class="row small" style="gap:14px;margin-top:6px;flex-wrap:wrap">
       ${publicEvidenceUrl(f.url)?`<a href="${esc(publicEvidenceUrl(f.url))}" target="_blank" rel="noopener noreferrer">Открыть страницу</a>`:''}
       <button class="link" data-act="pr.evidence" data-id="${esc(f.id)}">Доказательства</button>
+      <button class="link" data-act="pr.history" data-id="${esc(f.id)}">История обращений${historyOf(f).length?` · ${historyOf(f).length}`:''}</button>
       ${done ? '' : `
-      ${st?.k !== 'litnet' && !f.litnetAt && claimAllowed(f) ? `<button class="link" data-act="pr.litnet" data-id="${f.id}">В Литнет</button>` : ''}
+      ${st?.k !== 'litnet' && !f.litnetAt && !hasRecordedContact(f,'litnet') && !historyReview(f) && claimAllowed(f) ? `<button class="link" data-act="pr.litnet" data-id="${f.id}">В Литнет</button>` : ''}
       ${f.status && f.status !== 'new' ? `<button class="link" data-act="pr.write" data-id="${f.id}" data-k="formal">Официальное заявление</button>${st?.k !== 'confirm' ? `<button class="link" data-act="pr.gone" data-id="${f.id}">Удалили</button>` : ''}` : ''}
+      ${f.status==='new'&&historyReview(f)?`<button class="link" data-act="pr.gone" data-id="${esc(f.id)}">Удалили</button>`:''}
       ${st?.k === 'done' ? `<button class="link" data-act="pr.more" data-id="${f.id}">Что ещё можно</button>` : ''}
       <button class="link" data-act="pr.skip" data-id="${f.id}">Это не пират</button>`}
     </div></div>`;
@@ -134,7 +140,7 @@ function row(c, f) {
 export function piracyView(a) {
   const c = a.ctx(), rows = c.data.w_piracy || [], all = rows.filter((f) => f.status !== 'skip'), cfg = c.settings.piracy || {};
   const by = (ks) => all.filter((f) => ks.includes(f.status || 'new')).sort((x, y) => evidencePriority(x)-evidencePriority(y)||(y.foundAt||'').localeCompare(x.foundAt||''));
-  const fresh = by(['new']), work = by(['sent', 'host', 'search']), gone = by(['gone']);
+  const fresh = by(['new']).filter(f=>!historyReview(f)), work = [...by(['sent','host','search']),...by(['new']).filter(historyReview)], gone = by(['gone']);
   const overdue = all.filter(f=>queueFacts(f,c.today).overdue).length;
   const ask0=fresh.filter(f=>queueFacts(f,c.today).needsReview);
   const books = [...new Map(rows.filter(f=>f.bookId).map(f=>[f.bookId,plainTitle(f.title||'Книга')])).entries()];
@@ -222,6 +228,8 @@ acts['pr.write'] = (d) => {
   const a = app(), c = a.ctx(), f = get(d.id);
   if (!claimAllowed(f)) {toast('Сначала подтвердите, что именно выложено.');return false;}
   const k = d.k;
+  const reviewed = d.reviewed === true ? JSON.stringify(historyOf(f)) : '';
+  if (k !== 'formal' && historyReview(f) && !reviewed) {toast('Обращение уже записано. Проверьте историю, прежде чем отправлять новое.');return false;}
   const letter = (verifiedHost = false) => k === 'host'
     ? letterHost(f, bookOf(c, f), meOf(c), c.today, { verifiedHost })
     : (k === 'formal' ? letterFormal : letterSite)(f, bookOf(c, f), meOf(c), c.today);
@@ -252,7 +260,7 @@ acts['pr.write'] = (d) => {
     ${k === 'formal' ? '<p class="small muted" style="margin:8px 0 0">По закону в заявлении указывают паспортные данные и телефон — впишите их сами вместо квадратных скобок.</p>' :
       '<label class="d-check small"><input type="checkbox" id="pr-manual-confirm"> Я уже отправила письмо самостоятельно или подала жалобу через форму (повторно не отправлять)</label>'}`,
   k === 'formal' ? null : async () => {
-    if(!claimAllowed(get(f.id))){toast('Находка больше не подтверждена.');return false;}
+    if(!claimAllowed(get(f.id))||(historyReview(get(f.id))&&reviewed!==JSON.stringify(historyOf(get(f.id))))){toast('Находка требует проверки или обращение уже записано.');return false;}
     const ct = (get(f.id) || f).contacts;
     const override = (document.getElementById('pr-manual-email')?.value || '').trim().toLowerCase();
     if (override && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(override)) { toast('Укажите корректный email проверенного хостинга'); return false; }
@@ -300,12 +308,13 @@ acts['pr.refresh'] = async (d) => {
 acts['pr.copy'] = () => { copyRich(document.getElementById('pr-body')?.value || ''); toast('Письмо скопировано'); return false; };
 acts['pr.search'] = (d) => {
   const f = get(d.id);
-  if (!claimAllowed(f)) return false;
+  if (!claimAllowed(f)||(historyReview(f)&&d.reviewed!==true)) return false;
+  const reviewed=JSON.stringify(historyOf(f));
   openSheet(`Убрать из поиска · ${f.host}`, `<p class="small">Поисковики убирают страницу из выдачи по заявке автора. В форме понадобятся: ссылка на пиратскую страницу, ссылка на вашу книгу и ваше имя.</p>
     <label>Пиратская страница</label><input value="${esc(f.url)}" readonly onclick="this.select()">
     <label>Ваша книга</label><input value="${esc(bookOf(app().ctx(), f).link || 'ссылка на книгу на Литнете')}" readonly onclick="this.select()">
     <p style="margin:12px 0 0;display:flex;gap:10px;flex-wrap:wrap">${SEARCH_FORMS.map(([t, u]) => `<a class="small-btn" href="${u}" target="_blank" rel="noopener">${esc(t)}</a>`).join('')}</p>`,
-  async () => { await patch(get(f.id) || f, { status: 'search', searchAt: new Date().toISOString() }); }, { submitText: 'Подала заявки' });
+  async () => { const latest=get(f.id);if(!claimAllowed(latest)||reviewed!==JSON.stringify(historyOf(latest))){toast('История изменилась. Проверьте карточку еще раз.');return false;} await patch(latest, { status: 'search', searchAt: new Date().toISOString() }); }, { submitText: 'Подала заявки' });
   return false;
 };
 // «Нет, висит»: проверка ошиблась — цепочка идёт дальше, неделю не спрашиваем снова
@@ -313,8 +322,10 @@ acts['pr.still'] = async (d) => { const f = get(d.id); if (!f) return false; awa
   const s = nextStep({ ...f, goneMaybe: false, stillAt: new Date().toISOString() }, app().ctx().today); toast(`Поняла — давим дальше${s && !s.wait ? `: ${s.text.charAt(0).toLowerCase() + s.text.slice(1)}` : ''}`); };
 // Литнет: форма «Пиратские ресурсы» уже заполнена — ID автора, книга, псевдоним, все живые пиратские ссылки на эту книгу
 acts['pr.litnet'] = (d) => {
-  const a = app(), c = a.ctx(), f = get(d.id); if (!claimAllowed(f)) return false;
-  const live = (c.data.w_piracy || []).filter((x) => x.bookId === f.bookId && !['gone', 'skip'].includes(x.status) && claimAllowed(x));
+  const a = app(), c = a.ctx(), f = get(d.id); if (!claimAllowed(f)||(historyReview(f)&&d.reviewed!==true)) return false;
+  const reviewed=JSON.stringify(historyOf(f));
+  const live = d.reviewed===true?[f]:(c.data.w_piracy || []).filter((x) => x.bookId === f.bookId && !['gone', 'skip'].includes(x.status) && claimAllowed(x) && !x.litnetAt && !historyReview(x));
+  if(!live.length){toast('Все обращения уже отмечены или требуют проверки.');return false;}
   const urls = [...new Set(live.map((x) => x.url))], pen = c.settings.pseudonym || '', title = bookOf(c, f).title;
   let id = authorIdOf(c.settings.piracy?.litnetId || '', pen) || knownLitnetAuthorId(pen);
   const href = () => litnetFormUrl({ authorId: id, title, pen, urls });
@@ -325,6 +336,8 @@ acts['pr.litnet'] = (d) => {
     <p class="small muted" style="margin:10px 0 0">Литнет принимает жалобы на платные книги, выложенные целиком.</p>`,
   async () => {
     if (!id) { toast('Нужен ваш ID на Литнете'); return false; }
+    if(!claimAllowed(get(f.id))||reviewed!==JSON.stringify(historyOf(get(f.id)))){toast('История изменилась. Проверьте карточку еще раз.');return false;}
+    if(d.reviewed!==true&&live.some(x=>{const current=get(x.id);return !claimAllowed(current)||current.litnetAt||historyReview(current);})){toast('Состав обращений изменился. Откройте форму заново.');return false;}
     const now = new Date().toISOString(), st = a.ctx().settings.piracy || {};
     if (st.litnetId !== id) await a.store.saveSettings({ piracy: { ...st, litnetId: id } });
     for (const x of live) await patch(get(x.id) || x, { litnetAt: now });
@@ -335,11 +348,12 @@ acts['pr.litnet'] = (d) => {
   inp?.addEventListener('input', upd);
   return false;
 };
+acts['pr.litnetAgain']=d=>acts['pr.litnet']({...d,reviewed:true});
 // Всё отправлено, а копия висит: последние рычаги
 acts['pr.more'] = (d) => {
   const f = get(d.id); if (!f) return false;
   openSheet(`Если ${f.host} не удаляет`, `<div class="pr-more">
-    <p><b>Литнет.</b> ${f.litnetAt ? `Жалоба подана ${when(f.litnetAt)}. Если с тех пор прошло больше двух недель — подайте ещё раз.` : 'Жалоба ещё не подана.'} <button class="link" data-act="pr.litnet" data-id="${f.id}">Открыть форму</button></p>
+    <p><b>Литнет.</b> ${f.litnetAt ? `Жалоба подана ${when(f.litnetAt)}. Если с тех пор прошло больше двух недель — подайте ещё раз.` : 'Жалоба ещё не подана.'} <button class="link" data-act="pr.litnetAgain" data-id="${f.id}">Открыть форму</button></p>
     <p><b>Cloudflare.</b> Если сайт за Cloudflare, жалоба через <a href="${CF_FORM}" target="_blank" rel="noopener">abuse.cloudflare.com</a> — Cloudflare передаёт её настоящему хостингу.</p>
     <p><b>Поисковики — повторно.</b> Если страница снова в выдаче, подайте заявки ещё раз: ${SEARCH_FORMS.map(([t, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(t.split(' — ')[0])}</a>`).join(', ')}.</p>
     <p><b>Блокировка сайта.</b> По заявлению правообладателя Московский городской суд принимает предварительные обеспечительные меры (ст. 144.1 ГПК РФ), и доступ к сайту ограничивают; при повторном нарушении — навсегда (ст. 15.6 закона № 149-ФЗ). Это делают через юриста; сохранённые доказательства и отправленные претензии пригодятся.</p></div>`, null);
@@ -395,6 +409,35 @@ acts['pr.evidence']=(d)=>{
     await patch(latest,{ownerScreenshot:image,mirrorOf:mirror||null,evidence:{...(latest.evidence||{}),original:norm}});
   },{submitText:'Сохранить доказательства'});
   return false;
+};
+// Record only facts already observed. No sending, proof mutation or removal status.
+acts['pr.history']=(d)=>{
+  const f=get(d.id);if(!f)return false;
+  const entries=[...historyOf(f),...legacyHistory(f)].sort((a,b)=>b.day.localeCompare(a.day));
+  const list=entries.map(e=>`<div class="item"><b>${esc(HISTORY_TYPES[e.type])} · ${esc(when(e.day))}</b><div class="small muted">${esc(HISTORY_CHANNELS[e.channel])}</div>${e.note?`<p class="small" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0">${esc(e.note)}</p>`:''}</div>`).join('');
+  const sheet=openSheet(`История обращений · ${f.host}`,`<p class="small muted">Только фактические действия и наблюдения. Запись не отправляет письма, не подтверждает нарушение и не отмечает удаление. Если обращение уже состоялось, автоэскалация ждет ручной проверки.</p>
+    <div class="list">${list||'<p class="small muted">Истории пока нет.</p>'}</div>
+    ${historyReview(f)&&claimAllowed(f)&&!['gone','skip'].includes(f.status)?`<p class="small muted">Подготовить новое обращение после проверки истории:</p><div class="row small" style="gap:12px;flex-wrap:wrap">${[['site','Сайту'],['host','Хостингу'],['search','В поисковики'],['litnet','Литнету']].map(([k,label])=>`<button type="button" class="link" data-act="pr.followUp" data-id="${esc(f.id)}" data-k="${k}">${label}</button>`).join('')}</div>`:''}
+    <h3>Добавить запись</h3>
+    <label for="pr-history-type">Событие</label><select id="pr-history-type" name="type" required>${Object.entries(HISTORY_TYPES).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}</select>
+    <label for="pr-history-channel">Куда / источник</label><select id="pr-history-channel" name="channel" required>${Object.entries(HISTORY_CHANNELS).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}</select>
+    <label for="pr-history-day">Дата фактического события</label><input id="pr-history-day" name="day" type="date" required max="${esc(app().ctx().today)}" value="${esc(app().ctx().today)}">
+    <label for="pr-history-note">Результат, подтверждение или краткая заметка</label><textarea id="pr-history-note" name="note" maxlength="1000" rows="4" placeholder="Не добавляйте личные данные, пароли или текст романа"></textarea>`,async fd=>{
+      const current=get(d.id);if(!current)return false;
+      const event=historyEntry({type:fd.get('type'),channel:fd.get('channel'),day:fd.get('day'),note:fd.get('note')},app().ctx().today);
+      if(!event){toast('Проверьте дату, источник и заметку. Для ответа и проверки нужна заметка.');return false;}
+      if(historyOf(current).some(e=>JSON.stringify(e)===JSON.stringify(event))){toast('Такая запись уже есть.');return false;}
+      try{await app().store.appendPiracyHistory(current.id,event);}catch(e){toast('Не удалось сохранить историю: '+e.message);return false;}
+      toast('Запись сохранена. Ничего не отправлено.');app().rerender();
+    },{submitText:'Записать в историю'});
+  const type=sheet.querySelector('[name=type]'), channel=sheet.querySelector('[name=channel]');
+  type.addEventListener('change',()=>{if(type.value==='check')channel.value='page';else if(channel.value==='page')channel.value='site';});
+  return false;
+};
+acts['pr.followUp']=d=>{
+  const f=get(d.id);if(!claimAllowed(f)||!historyReview(f)||['gone','skip'].includes(f.status)||!['site','host','search','litnet'].includes(d.k))return false;
+  // Explicit choice prepares a draft/form; sending remains a separate step.
+  return acts[d.k==='search'?'pr.search':d.k==='litnet'?'pr.litnet':'pr.write']({...d,reviewed:true});
 };
 acts['pr.mine']=(d)=>{
   const f=get(d.id);if(!f||!publicEvidenceUrl(f.url))return false;

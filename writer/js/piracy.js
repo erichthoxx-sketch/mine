@@ -1,3 +1,4 @@
+import { historyReview } from './piracy-history.js';
 import { claimAllowed, groupEvidence, publicEvidenceUrl, exactEvidenceKey } from './piracy-evidence.js';
 // «Защита от пиратов» (11.11.2026, владелица: «автоматический и бесплатный поиск сливов, сразу почта пиратов, досудебка»).
 // Чистые функции: что искать, как разобрать выдачу поисковика, что считать пиратской копией, чьи почты брать,
@@ -249,6 +250,8 @@ export function nextStep(f, today) {
   // «Нет, висит» — неделю не спрашиваем снова, даже если проверка опять решит, что страница пропала
   const still = f.stillAt && addDays(f.stillAt.slice(0, 10), 7) > today;
   if (f.goneMaybe && f.status !== 'new' && !still) return { k: 'confirm', text: 'Похоже, удалили — проверьте и отметьте', due: today };
+  // An independently recorded contact or reply needs explicit review, never automatic escalation.
+  if (historyReview(f)) return { k: 'history', text: 'Обращение уже зарегистрировано — проверить историю', due: '', wait: true };
   if (!f.status || f.status === 'new') return { k: 'site', text: 'Написать сайту', due: (f.foundAt || today).slice(0, 10) };
   if (f.status === 'sent') { const d = addDays((f.sentAt || today).slice(0, 10), WAIT_SITE); return { k: 'host', text: d <= today ? 'Сайт не ответил — написать хостингу' : `Ждём ответа сайта до ${dmy(d).slice(0, 5)}`, due: d, wait: d > today }; }
   if (f.status === 'host') { const d = addDays((f.hostAt || today).slice(0, 10), WAIT_HOST); return { k: 'search', text: d <= today ? 'Хостинг не ответил — убрать из поиска' : `Ждём хостинг до ${dmy(d).slice(0, 5)}`, due: d, wait: d > today }; }
@@ -301,7 +304,7 @@ export function piracyTodos(finds = [], today) {
   const fresh = live.filter((f) => !f.status || f.status === 'new');
   const doubt=groupEvidence(fresh.filter(f=>!claimAllowed(f)));
   if(doubt.length)out.push({id:'piracy-ask',date:today,text:`Пираты: проверить находки — ${doubt.length}`,sub:[...new Set(doubt.flat().map(f=>f.host))].slice(0,4).join(', ')});
-  const ready=groupEvidence(fresh.filter(claimAllowed));
+  const ready=groupEvidence(fresh.filter(f=>claimAllowed(f)&&!historyReview(f)));
   if(ready.length)out.push({id:'piracy-new',date:today,text:`Пираты: ${ready.length} ${ready.length===1?'новая копия':ready.length<5?'новые копии':'новых копий'} — проверить перед отправкой`,sub:[...new Set(ready.flat().map(f=>f.host))].slice(0,4).join(', ')});
   for (const f of live) {
     const s = nextStep(f, today);
@@ -311,7 +314,8 @@ export function piracyTodos(finds = [], today) {
 }
 export function piracySummary(finds = []) {
   const n = (k) => finds.filter((f) => (f.status || 'new') === k).length;
-  return { fresh: n('new'), work: n('sent') + n('host') + n('search'), gone: n('gone'), all: finds.filter((f) => f.status !== 'skip').length };
+  const logged = finds.filter(f => (f.status || 'new') === 'new' && historyReview(f)).length;
+  return { fresh: n('new')-logged, work: n('sent') + n('host') + n('search') + logged, gone: n('gone'), all: finds.filter((f) => f.status !== 'skip').length };
 }
 
 // «Это не пират» не навсегда (12.11.2026, её правило: «даже если найдёт снова полный текст на той же странице — сообщать»):

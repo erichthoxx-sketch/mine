@@ -69,6 +69,18 @@ test('Marketing -> Pirates route renders actual queue UI, filters and isolated m
     assert.match(h,/Не удалось проверить выдачу/);
     assert.doesNotMatch(h,/Отмечено удаленным/);
     assert.match(h,/data-act="pr.mine" data-id="mirror"/);
+    const logged=f('journal',{contactHistory:[{type:'sent',channel:'site',day:'2026-12-24',note:'Отправлено вручную'},{type:'reply',channel:'site',day:'2026-12-25',note:'Ответ <img src=x onerror=alert(1)>'},{type:'check',channel:'page',day:'2026-12-25',note:'Скачивания нет'}]});
+    c.data.w_piracy=[logged];
+    const j=marketingView({ctx:()=>c},'piracy').html;
+    assert.match(j,/История обращений · 3/);
+    assert.match(j,/Обращения отмечены/);
+    assert.match(j,/Последнее обращение: сайту/);
+    assert.match(j,/Ответ &lt;img/);
+    assert.doesNotMatch(j,/<img src=x onerror=/);
+    assert.match(j,/Скачивания нет/);
+    assert.match(j,/data-act="pr.mine" data-id="journal"/);
+    assert.doesNotMatch(j,/data-act="pr.write" data-id="journal"/);
+
     for (const [count,word] of [[1,'адрес'],[2,'адреса'],[5,'адресов']]) {
       c.data.w_piracy=Array.from({length:count},(_,i)=>f('example-'+i));
       assert.ok(marketingView({ctx:()=>c},'piracy').html.includes('Очередь по адресам</h2><span class="small muted">'+count+' '+word+'</span>'));
