@@ -6,7 +6,7 @@ import { startAiAutoSync } from './ai-autosync.js';
 import { installHandlers, esc, toast, acts, forms, changes, watchForUpdates, keepPlace, tidyNums, ecoSwitch } from './ui.js';
 import {
   todayISO, incomeSeries, firstKnownDate, lastSaleDate, movingAverage, spendByMonthChannel, litnetDiscounts, monthFinance, monthSpendForecast, litnetPaymentsByMonth, litnetMoneyByMonth, litnetDiscountBase, monthKey,
-  outageSet,
+  outageSet, classifyIncomeCampaigns,
 } from './calc.js';
 import { fmtDate } from './format.js';
 import { financialLedger, financialReconcile } from './sales-integrity.js';
@@ -52,7 +52,8 @@ function applyTheme() {
 // ---------- общий контекст расчётов (пересчитывается при изменении данных) ----------
 let cache = null, cacheKey = '';
 function getCtx() {
-  const d = store.data;
+  const raw = store.data;
+  const d = { ...raw, campaigns: classifyIncomeCampaigns(raw.campaigns,raw.settings,raw.reports) };
   const ledger = financialLedger(d.sales);
   const financialSales = ledger.sales;
   const today = todayISO();
