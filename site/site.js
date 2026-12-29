@@ -3,6 +3,7 @@ import { housePreviewBooks, houseSlots, renderHousePreview } from './house-previ
 import { reader, readingShelf, remember, readState } from './reading.js';
 // Сайт автора: главная или страница книги (?kniga=адрес). Сначала — сохранённое в браузере (мгновенно), потом свежее.
 import { publicContent } from './public.js';
+import { parseManifest, publishedHref, canonicalBook, seoTitle } from './seo-routes.js';
 import { fmt, readyBooks, raffleLive, renderHouse, houseHomeCard, tone, findBook, renderSite, renderBook, renderPrivacy, renderReader, DEFAULT_CONTENT, normalize, safeUrl, esc, MSG_DONE } from './content.js';
 import { loadPublic, subscribe, sendLetter, checkHouseMail, subscribeHouse, LOCAL } from './data.js';
 
@@ -11,7 +12,9 @@ const $ = (id) => document.getElementById(id);
 const preview = new URLSearchParams(location.search).has('preview');
 // страница книги: ./?kniga=адрес или «настоящий» адрес /kniga/адрес/ (его видят поисковики — scripts/site-seo.mjs)
 let bookKey = new URLSearchParams(location.search).get('kniga') || decodeURIComponent((/^\/kniga\/([^/]+)/.exec(location.pathname) || [])[1] || '');
-const privacyPage = new URLSearchParams(location.search).has('privacy');
+const privacyPage = new URLSearchParams(location.search).has('privacy') || /^\/privacy\/?$/.test(location.pathname);
+const publishedRoutes = parseManifest(document.getElementById('seo-public-routes')?.textContent);
+const staticCanonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
 const seoPage = !!document.querySelector('script[type="application/ld+json"]');
 let readKey = new URLSearchParams(location.search).get('chitat') || '';
 // окно подписки: переменные — здесь, в самом начале (иначе show() из памяти браузера падал, и свежие тексты не загружались)
@@ -85,6 +88,7 @@ function show(content, imgs) {
   }
   if (!r && readKey) r = renderBook(current, imgs || {}, readKey); // фрагмента нет — страница книги
   const isBook = !!r && !!bookKey && !readKey;
+  const visibleBook = (isBook || readKey) && findBook(c, readKey || bookKey);
   if (!r) r = renderSite(content || DEFAULT_CONTENT, imgs || {}); // книги нет (скрыли, сменили адрес) — главная
   if (preview && housePreviewHome && !housePage && !bookKey) {
     const promo = houseHomeCard(c, { preview:true });
@@ -114,8 +118,11 @@ function show(content, imgs) {
   if (preview && episodeArt && (housePreviewHome || housePage)) previewEpisode($('top'),episodeArt);
   if (!preview && !cabPage && !privacyPage && !readKey) mountEpisode($('top'),c,trustedHouse,bookKey,goal);
   // заголовок вкладки, собранный для поисковиков (scripts/site-seo.mjs), не перебиваем — он полнее
-  if (!(seoPage && !readKey && !privacyPage && !cabPage && !housePage)) document.title = r.title;
-  canonical(housePage && c.houseOn ? ('?vysotka=' + encodeURIComponent(qs.get('vysotka') || '')) : isBook ? '/kniga/' + encodeURIComponent(bookKey) + '/' : readKey || privacyPage || cabPage ? '' : '/');
+  const bookCanonical = visibleBook ? canonicalBook(visibleBook, publishedRoutes) : '';
+  const effectiveCanonical = housePage && c.houseOn ? ('?vysotka=' + encodeURIComponent(qs.get('vysotka') || '')) : bookCanonical || (privacyPage && c.privacy ? (publishedRoutes.privacy ? '/privacy/' : '/?privacy') : readKey || privacyPage || cabPage ? '' : '/');
+  const isMatchingStatic = seoPage && !readKey && !privacyPage && !cabPage && !housePage && staticCanonical === location.origin + effectiveCanonical && location.pathname === effectiveCanonical;
+  if (!isMatchingStatic) document.title = isBook && visibleBook && !preview ? seoTitle(visibleBook, c.name || 'Автор') : r.title;
+  canonical(effectiveCanonical);
   try { sessionStorage.removeItem('siteReload'); } catch { /* без хранилища */ }
   watchCta();
   if (cabOn) cab?.after(normalize(current), shownImgs, bookKey, () => show(current, shownImgs));
@@ -133,7 +140,13 @@ function show(content, imgs) {
   if (cabPage && cp && location.hash === '#friday') document.getElementById('friday')?.scrollIntoView();
   setTimeout(popArm, 0);
   const d = document.querySelector('meta[name="description"]');
-  if (d && r.description) d.setAttribute('content', r.description);
+  if (d && r.description && !isMatchingStatic) d.setAttribute('content', r.description);
+  // Only rewrite links for pages actually present in this build. Preview and
+  // books first published since the last build keep legacy working query links.
+  if (!preview && !LOCAL) for (const a of document.querySelectorAll('a[href]')) {
+    const old = a.getAttribute('href'), href = publishedHref(old, publishedRoutes);
+    if (href !== old) a.setAttribute('href', href);
+  }
 }
 
 function enhance(c) {
