@@ -931,7 +931,9 @@ button.hp-card{cursor:pointer}
 
 /* Иллюстрация только у входа с главной; кот в Коморке не меняется. */
 .hp-home-entry{display:inline-flex;align-items:center;gap:clamp(10px,2vw,18px);min-height:44px;max-width:100%;padding:4px 2px;border:0;background:none;font:inherit;text-align:left;vertical-align:middle;cursor:pointer}
-.hp-home-entry img{display:block;width:clamp(43px,5.5vw,67px);height:auto;flex:none;filter:brightness(1.08);mix-blend-mode:multiply}
+.hp-home-entry img{display:block;width:clamp(43px,5.5vw,67px);height:auto;flex:none;filter:none;mix-blend-mode:normal}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .hp-home-entry img{filter:grayscale(1) invert(1);mix-blend-mode:normal}}
+:root[data-theme=dark] .hp-home-entry img{filter:grayscale(1) invert(1);mix-blend-mode:normal}
 .hp-home-entry:hover>span,.hp-home-entry:focus-visible>span{text-decoration:underline;text-underline-offset:.22em}
 .hp-home-entry:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 

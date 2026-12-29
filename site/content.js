@@ -1121,7 +1121,7 @@ export function houseCard(c) {
 
 export function houseHomeCard(c, { preview = false } = {}) {
   if (!preview && !c.houseOn) return '';
-  const cat = '<img src="./house-entry-cat.jpg" width="270" height="365" alt="" decoding="async">';
+  const cat = '<img src="./vysotka-cat.svg" width="42" height="48" alt="" decoding="async">';
   const entry = cat + '<span>В Высотку <span aria-hidden="true">→</span></span>';
   const action = preview
     ? '<button class="lnk hp-home-entry" type="button" data-hp-open>' + entry + '</button>'
