@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildSeo, seoLinks } from '../scripts/site-seo.mjs';
+import { buildSeo, seoLinks, validateSeo } from '../scripts/site-seo.mjs';
 import { DEFAULT_CONTENT, renderBook, renderReader } from '../site/content.js';
 
 test('две подписи у «Звериной тропы» в карточке, фрагменте и поиске, остальные романы с одной подписью', () => {
@@ -74,4 +74,76 @@ test('скрытый цикл не виден в старой копии сай�
   assert.equal(renderBook(c, {}, 'n2'), null);
   assert.equal(renderReader(c, {}, 'n2'), null);
   assert.equal(raw.houseNotes.length, 1);
+});
+
+import { buildManifest, parseManifest, publishedHref, canonicalBook, seoTitle } from '../site/seo-routes.js';
+test('SSR manifest lists exactly the actually emitted public book routes, and both render paths use them', ()=>{
+  const raw=structuredClone(DEFAULT_CONTENT);
+  raw.books.push({...raw.books[0],id:'draft-seo',slug:'draft-seo',url:'draft-seo',title:'NEVER_PUBLIC_SEO',hidden:true});
+  const pages=buildSeo(raw,readFileSync(new URL('../site/index.html',import.meta.url),'utf8'));
+  const manifest=parseManifest(pages['index.html'].match(/<script type="application\/json" id="seo-public-routes">([^<]+)<\/script>/)[1]);
+  assert.ok(manifest.books.length>=3);
+  assert.deepEqual(manifest.books.map(k=>'kniga/'+k+'/index.html').sort(),Object.keys(pages).filter(p=>p.startsWith('kniga/')).sort());
+  assert.doesNotMatch(Object.values(pages).join(''),/NEVER_PUBLIC_SEO|draft-seo/);
+  for(const key of manifest.books) {
+    assert.equal(publishedHref('./?kniga='+key, manifest),'/kniga/'+key+'/');
+    assert.equal(canonicalBook({url:key},manifest),'/kniga/'+key+'/');
+  }
+  assert.equal(publishedHref('./?kniga=new-not-in-build',manifest),'./?kniga=new-not-in-build');
+  assert.equal(canonicalBook({url:'new-not-in-build'},manifest),'/?kniga=new-not-in-build');
+  assert.equal(publishedHref('./?kniga=alpiyskiy-razvod&utm_source=a',manifest),'./?kniga=alpiyskiy-razvod&utm_source=a');
+  assert.equal(publishedHref('./?chitat=alpiyskiy-razvod',manifest),'./?chitat=alpiyskiy-razvod');
+  assert.equal(publishedHref('https://other.example/?kniga=alpiyskiy-razvod',manifest),'https://other.example/?kniga=alpiyskiy-razvod');
+  assert.equal(publishedHref('./?kniga=../../admin',manifest),'./?kniga=../../admin');
+  assert.deepEqual(parseManifest('{bad'),{books:[],privacy:false});
+  assert.throws(()=>buildManifest([{url:'../admin'}],false),/Invalid/);
+  assert.throws(()=>buildManifest([{url:'abc'},{url:'abc'}],false),/duplicate/);
+});
+test('privacy pages are separate: static canonical, approved Pinterest text and no indexing of the latter',()=>{
+  const shell=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+  const pages=buildSeo(DEFAULT_CONTENT,shell);
+  assert.match(pages['privacy/index.html'],/rel="canonical" href="https:\/\/lanafreitag\.ru\/privacy\//);
+  assert.match(pages['index.html'],/href="\/privacy\/"/);
+  assert.match(pages['sitemap.xml'],/<loc>https:\/\/lanafreitag\.ru\/privacy\/<\/loc>/);
+  assert.doesNotMatch(pages['sitemap.xml'],/\?privacy|pinterest-privacy|<lastmod>/);
+  const pin=pages['pinterest-privacy/index.html'];
+  assert.match(pin,/Pinterest не получает адреса подписчиков/);
+  assert.match(pin,/name="robots" content="noindex,follow"/);
+  assert.match(pin,/rel="canonical" href="https:\/\/lanafreitag\.ru\/pinterest-privacy\//);
+  assert.doesNotMatch(pin,/113843691|<script|litnet\.com|litgorod/);
+  assert.equal((pin.match(/<h1>/g)||[]).length,1);
+});
+test('book title and author identity are consistent with static schema',()=>{
+  const shell=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+  const pages=buildSeo(DEFAULT_CONTENT,shell);
+  for(const b of DEFAULT_CONTENT.books){
+    const p=pages['kniga/'+(b.url||b.slug||b.id)+'/index.html'];
+    if(!p) continue;
+    const schema=JSON.parse(p.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)[1]);
+    assert.match(schema['@id'],/#book$/);
+    assert.equal([schema.author].flat()[0]['@id'],'https://lanafreitag.ru/#author');
+    assert.match(p,/<title>[^<]+любовный роман[^<]*читать онлайн<\/title>/);
+  }
+  // Existing reader paths and definitions are intentionally untouched.
+});
+test('client rendering uses manifest and does not overwrite the canonical SEO title on direct pages',()=>{
+  const site=readFileSync(new URL('../site/site.js',import.meta.url),'utf8');
+  assert.match(site,/parseManifest\(document\.getElementById\('seo-public-routes'\)/);
+  assert.match(site,/!preview && !LOCAL/);
+  assert.match(site,/publishedHref\(old, publishedRoutes\)/);
+  assert.match(site,/staticCanonical === location\.origin \+ effectiveCanonical/);
+  assert.match(site,/seoTitle\(visibleBook/);
+  assert.match(site,/canonicalBook\(visibleBook, publishedRoutes\)/);
+});
+
+test('release validation rejects missing public files, bad canonical, or lost Pinterest policy',()=>{
+  const shell=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+  const pages=buildSeo(DEFAULT_CONTENT,shell);
+  const manifest=parseManifest(pages['index.html'].match(/<script type="application\/json" id="seo-public-routes">([^<]+)<\/script>/)[1]);
+  assert.doesNotThrow(()=>validateSeo(pages,manifest));
+  const missing={...pages};delete missing['pinterest-privacy/index.html'];
+  assert.throws(()=>validateSeo(missing,manifest),/Pinterest/);
+  const book='kniga/'+manifest.books[0]+'/index.html';
+  assert.throws(()=>validateSeo({...pages,[book]:pages[book].replace('rel="canonical"','rel="bad"')},manifest),/Missing canonical/);
+  assert.throws(()=>validateSeo({...pages,'sitemap.xml':pages['sitemap.xml'].replace('</urlset>','<url><loc>https://lanafreitag.ru/hidden/</loc></url></urlset>')},manifest),/sitemap/);
 });
