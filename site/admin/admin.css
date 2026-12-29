@@ -252,3 +252,9 @@ h3.sub{margin:28px 0 16px}
 .house-rail-actions{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap}
 .house-rail-actions button{min-height:42px}
 .house-rail-actions label{min-width:0;flex:1 1 180px}
+#vn-admin .vn-status{display:flex;align-items:center;justify-content:space-between;margin:0 0 8px;gap:8px;font-size:16px;font-weight:600}
+#vn-admin .vn-status small{font-weight:400;color:inherit;opacity:.72}
+#vn-admin .links{flex-wrap:wrap;margin:8px 0 16px}
+#vn-admin .btn{min-height:44px}
+#vn-admin .note:empty,#vn-admin [hidden]{display:none}
+#vn-admin .note[role=status]{margin-top:10px}

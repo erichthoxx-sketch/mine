@@ -1,3 +1,4 @@
+import { mountEpisode, clearEpisode, previewEpisode } from './episode.js';
 import { housePreviewBooks, houseSlots, renderHousePreview } from './house-preview.js';
 import { reader, readingShelf, remember, readState } from './reading.js';
 // Сайт автора: главная или страница книги (?kniga=адрес). Сначала — сохранённое в браузере (мгновенно), потом свежее.
@@ -29,7 +30,7 @@ let cabLoading = false;
 const loadCab = () => { if (cab || cabLoading || preview) return; cabLoading = true; import('./cabinet.js' + ((/\?v=[^&]+/.exec(import.meta.url) || [''])[0])).then((m) => { cab = m; if (current) show(current, shownImgs); }).catch(() => { cabLoading = false; if (cabPage) $('top').innerHTML = '<div class="wrap sec">Не удалось открыть библиотеку. <a class="lnk" href="./?kabinet">Повторить</a></div>'; }); };
 let shelfPreview = false;
 let housePage = false;
-let housePreviewHome = false;
+let housePreviewHome = false, episodeArt = null;
 let housePreviewBook = '';
 const housePreviewSlots = houseSlots();
 let trustedHouse = null;
@@ -110,6 +111,8 @@ function show(content, imgs) {
     else $('top').insertAdjacentHTML('beforeend',r.housePromo);
   }
   $('foot').innerHTML = r.foot;
+  if (preview && episodeArt && (housePreviewHome || housePage)) previewEpisode($('top'),episodeArt);
+  if (!preview && !cabPage && !privacyPage && !readKey) mountEpisode($('top'),c,trustedHouse,bookKey,goal);
   // заголовок вкладки, собранный для поисковиков (scripts/site-seo.mjs), не перебиваем — он полнее
   if (!(seoPage && !readKey && !privacyPage && !cabPage && !housePage)) document.title = r.title;
   canonical(housePage && c.houseOn ? ('?vysotka=' + encodeURIComponent(qs.get('vysotka') || '')) : isBook ? '/kniga/' + encodeURIComponent(bookKey) + '/' : readKey || privacyPage || cabPage ? '' : '/');
@@ -380,6 +383,7 @@ if (preview) {
     bookKey = e.data.book || '';
     readKey = e.data.reader ? bookKey : '';
     if (!e.data.house || !housePage) housePreviewBook = '';
+    episodeArt=e.data.episode;
     housePage = !!e.data.house; housePreviewHome = !!e.data.houseHome; shelfPreview = !!e.data.shelf;
     const y = scrollY;
     show(e.data.content, e.data.imgs);
@@ -397,11 +401,11 @@ if (preview) {
     try { localStorage.setItem(CACHE, JSON.stringify({content,imgs:d.imgs})); }
     catch { try { localStorage.setItem(CACHE, JSON.stringify({content,imgs:{}})); } catch { /* нет места */ } }
   };
-  const applyPublic = d => {
+  const applyPublic = (d,force=false) => {
     trustedHouse = d.houseV1 || null;
     currentPublicBase = d.content;
     const visibleContent = publicContent(d.content, trustedHouse);
-    if (!current || JSON.stringify(visibleContent) !== JSON.stringify(current) || JSON.stringify(d.imgs) !== JSON.stringify(shownImgs)) {
+    if (force || !current || JSON.stringify(visibleContent) !== JSON.stringify(current) || JSON.stringify(d.imgs) !== JSON.stringify(shownImgs)) {
       show(d.content,d.imgs);
     }
     savePublicSnapshot(d);
@@ -416,6 +420,12 @@ if (preview) {
     else if (!cached) { show(null, {}); toHash(); }
   });
   fresh(0);
+  const withdraw=()=>{
+    if(!trustedHouse?.visible)return;
+    clearEpisode();trustedHouse=null;show(currentPublicBase,shownImgs);
+  };
+  addEventListener('pagehide',withdraw);
+  addEventListener('pageshow',event=>{if(event.persisted)fresh(0)});
   // вернулась во вкладку сайта (например, после правки в админке) — подтягиваем свежее; страница не прыгает
   let freshAt = Date.now();
   // вышла новая версия сайта — открытая давно вкладка перезагрузится сама (иначе так и показывает старое)
@@ -435,10 +445,10 @@ if (preview) {
     if (await checkVersion()) return;
     loadPublic(shownImgs).then(d => {
       const y = scrollY;
-      applyPublic(d); scrollTo(0,y);
+      applyPublic(d,!!trustedHouse?.visible); scrollTo(0,y);
     }).catch(() => {
       if (!trustedHouse?.visible) return;
-      trustedHouse = null; show(currentPublicBase,shownImgs);
+      withdraw();
     });
   });
 }
@@ -449,7 +459,7 @@ if (preview) {
 // в читалке — только когда дочитала фрагмент до конца; не показываем подписанным, на политике, в предпросмотре и когда форма подписки уже на экране.
 // (переменные окна подписки объявлены в начале файла — show() вызывается раньше, чем код дойдёт сюда)
 function popAllowed(c) {
-  if (preview || privacyPage || cabPage || popEl || c.subOn === false || c.popOn === false) return false;
+  if (document.getElementById('episode-player') || preview || privacyPage || cabPage || popEl || c.subOn === false || c.popOn === false) return false;
   try {
     if (localStorage.getItem(SUBD)) return false;
     const off = Number(localStorage.getItem(POP) || 0);

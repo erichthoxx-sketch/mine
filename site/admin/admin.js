@@ -1,3 +1,5 @@
+import { episodeControls, changeEpisode } from './episode-control.js';
+import { closeEpisode, banner, matches } from '../episode.js';
 import { trialStore } from './trial.js';
 const params = new URLSearchParams(location.search);
 const trial = params.has('demo');
@@ -55,7 +57,7 @@ addEventListener('focus', async () => {
 // ---------- запуск ----------
 (async () => {
   try { const source = await openStore(); S.store = trial ? trialStore(source) : source; } catch { app.innerHTML = '<div class="boot">Нет интернета — обновите страницу.</div>'; return; }
-  S.store.onUser((u) => { S.user = u; if (!u) { S.house = freshHouse(); S.phase = 'login'; render(); } else loadAll(); });
+  S.store.onUser((u) => { S.user = u; if (!u) { closeEpisode(); S.house = freshHouse(); S.phase = 'login'; render(); } else loadAll(); });
 })();
 
 async function loadAll() {
@@ -311,7 +313,10 @@ async function refreshHouse(force = false) {
   h.loading = true;
   if (S.tab === 'house' && S.phase === 'ready') renderEditor();
   try {
+    const ep = S.store.episodes?.read().catch(()=>({error:true}));
     const [settings,notes] = S.store.house ? await Promise.all([S.store.house.getSettings(),S.store.house.listNotes()]) : [h.settings || emptyHouseSettings(),h.notes];
+    h.episode = await ep; h.episodeFeedback='';
+    h.epCover=matches(h.episode?.data)?await banner(h.episode.data).catch(()=>null):null;
     if (S.house !== h) return;
     h.settings = settings; h.announcement = settings.announcement; h.notes = notes; h.ready = true;
     const prior = h.note?.id && notes.find(n => n.id === h.note.id);
@@ -343,6 +348,7 @@ function houseTab() {
       <p class="note">${!h.ready ? (h.loading ? 'Проверяем видимость…' : 'Видимость не удалось проверить.') : visible ? 'Раздел открыт для читательниц.' : 'Раздел скрыт от читательниц. Предпросмотр доступен справа.'}</p>
       <div class="links"><button type="button" class="btn ${visible?'line':''}" data-act="houseVisibility"${disabled || (!h.ready?' disabled':'')}>${visible?'Скрыть раздел':'Открыть раздел'}</button></div>
     </fieldset>
+    ${trial?'':episodeControls(h)}
     <fieldset><legend>Анонс</legend>
       <label class="f"><span>Текст на главной и в «Высотке»</span><textarea data-house-ann rows="3" maxlength="1600"${disabled}>${esc(h.announcement)}</textarea></label>
       <p class="note">Пустое поле оставляет исходный текст. Пока раздел скрыт, сохранённый анонс виден только вам.</p>
@@ -367,11 +373,16 @@ async function saveHouseSettings(openToggle) {
   const h = S.house;
   if (!h.ready || h.busy || h.loading) return false;
   const visible = openToggle ? h.settings.visible !== true : h.settings.visible === true;
-  if (openToggle && !confirm(visible ? 'Открыть «Высотку» читательницам? Станут видны анонс, открытые книги цикла и опубликованные записки. Черновики останутся закрытыми.' : 'Скрыть «Высотку» от читательниц? Книги и записки останутся в админке.')) return false;
+  if (openToggle && !confirm(visible ? 'Открыть «Высотку» читательницам? Станут видны анонс, открытые книги цикла и опубликованные записки. Черновики останутся закрытыми.' : 'Скрыть «Высотку» вместе с игрой? Книги и записки останутся в админке.')) return false;
   h.busy = true; h.feedback = ''; renderEditor();
   try {
     const input = {visible,announcement:openToggle ? h.settings.announcement : h.announcement.trim()};
     h.settings = S.store.house ? await S.store.house.saveSettings(input,{expectedUpdatedAt:h.settings.updatedAt}) : {...input,updatedAt:null};
+    if (!visible && S.store.episodes) {
+      if(S.store.local)await S.store.episodes.toggle(false);
+      h.episode=await S.store.episodes.read().catch(()=>({error:true}));
+      h.episodeFeedback='';
+    }
     if (!openToggle || !h.settingsDirty) h.announcement = h.settings.announcement;
     if (!openToggle) h.settingsDirty = false;
     h.feedback = trial ? 'Изменено только в пробном режиме' : openToggle ? (visible?'Раздел открыт':'Раздел скрыт') : 'Анонс сохранён';
@@ -760,6 +771,8 @@ app.addEventListener('change', async (e) => {
     o[el.dataset.k] = [...kept, ...[...on].filter((id) => !kept.includes(id))];
     document.querySelector(`[data-lab="${o.id}"]`).textContent = blockSummary(o);
     changed();
+  } else if (el.id === 'vn-file' && el.files[0]) {
+    await changeEpisode(S,renderEditor,'file',el.files[0]);preview();
   } else if (el.type === 'file' && el.dataset.k && el.files[0]) {
     await uploadImg(el, el.files);
   } else if (el.type === 'file' && el.dataset.actFile === 'restore' && el.files[0]) {
@@ -816,6 +829,11 @@ const acts = {
   edit: (d) => { S.tab = 'books'; S.term = ''; S.filter = 'all'; S.open = S.pvBook = d.id; S.mode = 'book'; S.jump = d.field; preview(); },
   tab: (d) => { S.toTop = true; S.mode = ({house:'house', cab:'shelf'})[d.t] || 'home'; S.tab = d.t; S.open = null; S.adding = false; S.pasting = false; if (S.pvBook) S.pvBook = ''; if (d.t === 'house') refreshHouse(); preview(d.t === 'sub' ? 'podpiska' : null); },
   pv: (d) => { S.pv = d.v === '1'; },
+  vnImport: () => { document.getElementById('vn-file')?.click();return false; },
+  vnBanner: () => { S.pv=true;choosePage('house-home');preview('vn-title'); },
+  vnMargo: () => changeEpisode(S,renderEditor,'margo'),
+  vnRoman: () => changeEpisode(S,renderEditor,'roman'),
+  vnToggle: () => changeEpisode(S,renderEditor,'toggle'),
   houseVisibility: () => saveHouseSettings(true),
   houseAnnouncement: () => saveHouseSettings(false),
   houseDraftSave: () => saveHouseDraft(),
@@ -1038,10 +1056,15 @@ function preview(goto) {
       const notes = d?.text ? [{ id:d.id || 'draft', title:d.title || 'Черновик', text:d.text }] : [];
       content = { ...content, houseOn:true, houseNotes:notes, houseText:h.announcement.trim() || cabTeaser };
     } else content = { ...content, houseOn:false };
-    f.contentWindow.postMessage({ kind: 'site', content, reader: S.mode === 'reader', house: S.mode === 'house', houseHome: S.mode === 'house-home', shelf: S.mode === 'shelf', imgs: S.imgs, goto: pvGoto, book: book ? book.url : '' }, location.origin);
+    f.contentWindow.postMessage({ kind: 'site', content, episode:S.tab==='house'?S.house.epCover:null, reader: S.mode === 'reader', house: S.mode === 'house', houseHome: S.mode === 'house-home', shelf: S.mode === 'shelf', imgs: S.imgs, goto: pvGoto, book: book ? book.url : '' }, location.origin);
     pvGoto = null;
   }, 120);
 }
+addEventListener('message',e=>{
+  if(e.origin!==location.origin || e.source!==document.getElementById('pv')?.contentWindow ||
+     e.data?.kind!=='vn-preview' || S.tab!=='house' || !S.house.epCover || !['margo','roman','book'].includes(e.data.role))return;
+  changeEpisode(S,renderEditor,e.data.role);
+});
 addEventListener('message', (e) => { if (e.origin === location.origin && e.data?.kind === 'ready') { pvReady = true; preview(); } });
 
 function applyColors() {

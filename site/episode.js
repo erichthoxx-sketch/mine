@@ -1,0 +1,127 @@
+// Материалы на статическом хосте запечатаны. Ссылка сама по себе не дает доступ.
+import { release } from './episode-version.js';
+import { firebaseConfig } from '../js/firebase-config.js';
+import { mountLayout } from './episode-layout.js';
+import { fragBlocks, bookLinks, esc } from './content.js';
+
+const url = new URL(import.meta.url), roles = ['margo','roman','book'];
+const publicPath = 'https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
+  '/databases/(default)/documents/site/episode01?key=' + encodeURIComponent(firebaseConfig.apiKey);
+const decode = s => Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const toHex = a => [...new Uint8Array(a)].map(x=>x.toString(16).padStart(2,'0')).join('');
+const check = async (buf,expected) => {
+  if(toHex(await crypto.subtle.digest('SHA-256',buf))!==expected) throw Error('version');
+};
+export const matches = data => data?.edition===release.edition && /^[a-zA-Z0-9+/]{43}=$/.test(data.key || '');
+async function readKey(){
+  const r=await fetch(publicPath,{cache:'no-store',credentials:'omit'});
+  if(!r.ok)return null;
+  const {fields:f}=await r.json();
+  const data={edition:f?.edition?.stringValue,key:f?.key?.stringValue};
+  return matches(data) ? data : null;
+}
+async function openPart(data,kind){
+  if(!matches(data))throw Error('version');
+  const r=await fetch(new URL('./episode-'+kind+'.js'+url.search,url),{credentials:'omit'});
+  if (!r.ok)throw Error('package');
+  const raw=(await r.text()).trim();
+  if(!raw.startsWith('//'))throw Error('format');
+  const sealed=decode(raw.slice(2));
+  await check(sealed,release.hashes[kind]);
+  const key=await crypto.subtle.importKey('raw',decode(data.key),'AES-GCM',false,['decrypt']);
+  return crypto.subtle.decrypt({name:'AES-GCM',iv:sealed.subarray(0,12),
+    additionalData:new TextEncoder().encode(data.edition+'/'+kind)},key,sealed.subarray(12));
+}
+export async function banner(data){
+  return JSON.parse(new TextDecoder().decode(await openPart(data,'art')));
+}
+export async function readerBlob(data){
+  const payload=await openPart(data,'data');
+  const stream=new Blob([payload]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const bytes=await new Response(stream).arrayBuffer();
+  await check(bytes,release.sha256);
+  return new Blob([bytes],{type:'text/html;charset=utf-8'});
+}
+let player=null, epoch=0, failed=false;
+export function closeEpisode(clear=true) {
+  if(!player)return;
+  const {dialog,objectURL,preview}=player;
+  player=null;
+  dialog.remove();
+  if(objectURL)URL.revokeObjectURL(objectURL);
+  document.documentElement.classList.remove('vn-playing');
+  if(!preview && clear){
+    const path=new URL(location.href);
+    path.searchParams.delete('episode');
+    history.replaceState(null,'',path);
+  }
+}
+export async function playEpisode(data,role,preview=false,source=''){
+  if(player || !roles.includes(role))return;
+  const dialog=document.createElement('dialog');
+  dialog.className='vn-player';
+  dialog.setAttribute('aria-label','Визуальная новелла');
+  dialog.innerHTML='<header><button id="episode-close" type="button"></button><span>Визуальная новелла</span></header><p role="status">Открываем историю…</p>';
+  const job=player={dialog,preview,objectURL:null};
+  document.body.append(dialog);
+  const close=dialog.querySelector('button');
+  close.textContent=preview?'← В админку':'← На сайт';
+  close.onclick=()=>closeEpisode();
+  dialog.oncancel=e=>{e.preventDefault();closeEpisode()};
+  document.documentElement.classList.add('vn-playing');
+  dialog.showModal();
+  try{
+    const blob=await readerBlob(data);
+    if(job!==player)return;
+    if(!preview && (await readKey())?.key!==data.key)throw Error('closed');
+    if(job!==player)return;
+    job.objectURL=URL.createObjectURL(blob);
+    const frame=document.createElement('iframe');
+    frame.id='episode-player';frame.title='Интерактивная история';
+    frame.src=job.objectURL+'#'+role;
+    frame.onload=()=>{frame.focus()};
+    dialog.querySelector('p').replaceWith(frame);
+    if(!preview && source) {
+      const link=()=>{if(frame.contentDocument?.body)frame.contentWindow.dispatchEvent(new frame.contentWindow.CustomEvent('site-book',{detail:source}))};
+      frame.addEventListener('load',link);
+    }
+  }catch{
+    if(job!==player)return;
+    failed=true;
+    dialog.querySelector('p').textContent='Не удалось открыть историю. Проверьте соединение и обновите страницу.';
+  }
+}
+const plain=s=>String(s||'').replaceAll('*','').trim().replace(/\s+/g,' ').toLowerCase();
+export async function mountEpisode(root,c,house,bookKey,goal){
+  const now=++epoch;
+  if(!c.houseOn || house?.visible!==true){closeEpisode(false);return}
+  const role=new URLSearchParams(location.search).get('episode');
+  if(!roles.includes(role) && !root.querySelector('.hp-home-promo,.hp-content>.hp-books,.bk .bk-top'))return;
+  try {
+    const data=await readKey();
+    if(now!==epoch)return;
+    if(!data){closeEpisode(false);return}
+    const {title,photo,hook}=await banner(data);
+    if(now!==epoch)return;
+    const book=c.books.find(b=>!b.hidden && plain(b.series)==='высотка' && plain(b.title)===plain(title));
+    const shop=book && bookLinks(book).find(([,href])=>href.startsWith('https://'));
+    const direct=book?.url && fragBlocks(book.frag).some(row=>row.p) ? './?chitat='+encodeURIComponent(book.url) : '';
+    const read=direct?'<a class="btn btn-dark" href="'+esc(direct)+'">Читать начало</a>':
+      shop?'<a class="btn btn-dark" target="_blank" rel="noopener" href="'+esc(shop[1])+'">Читать · '+esc(shop[0])+'</a>':'';
+    const play=(role,label)=>'<a class="btn '+(role==='book'?'btn-dark':'btn-line')+'" href="./?episode='+role+'" data-vn-pov="'+role+'">'+label+'</a>';
+    mountLayout(root,{book,photo,read,play,goal,title,hook},bookKey);
+    if(roles.includes(role) && !player && !failed) await playEpisode(data,role,false,direct);
+  }catch{if(now===epoch)closeEpisode(false)}
+}
+export function clearEpisode(){
+  epoch++;
+  closeEpisode(false);
+}
+
+// В предпросмотр передается только обложка, без ключа и рукописи.
+export function previewEpisode(root,art){
+  if(typeof art.photo!=='string' || !art.photo.startsWith('data:image/webp;base64,'))return;
+  const play=(role,label)=>'<button type="button" class="btn '+(role==='book'?'btn-dark':'btn-line')+'" data-vn-pov="'+role+'">'+label+'</button>';
+  mountLayout(root,{photo:art.photo,title:art.title,hook:art.hook,play,
+    goal:(_,opt)=>parent.postMessage({kind:'vn-preview',role:opt.pov},location.origin)});
+}

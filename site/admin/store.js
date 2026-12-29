@@ -1,4 +1,5 @@
 // Хранилище админки: Firebase (вход той же почтой, что в «Доходах» и «Мастерской») или пробный режим на localhost.
+import { episodeStore, localEpisodes } from './episode-control.js';
 import { firebaseConfig } from '../../js/firebase-config.js';
 import { LOCAL, LS, loadLocal } from '../data.js';
 import { openHouseStore } from '../house-notes.js';
@@ -7,7 +8,7 @@ const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
 // ---------- пробный режим: всё в этом браузере ----------
 const local = {
-  local: true,
+  local: true, episodes:localEpisodes(),
   onUser(cb) { cb({ email: 'пробный режим' }); },
   async load() { const d = loadLocal(); return { content: d.content, imgs: d.imgs || {}, owner: 'me' }; },
   _put(fn) { const d = loadLocal(); fn(d); d.imgs ||= {}; localStorage.setItem(LS, JSON.stringify(d)); },
@@ -41,7 +42,7 @@ async function firebase() {
   const db = F.getFirestore(app);
   const ref = (c, id) => F.doc(db, c, id);
   return {
-    local: false,
+    local: false, episodes:episodeStore(db,F,auth),
     house: openHouseStore(db,F),
     onUser(cb) { A.onAuthStateChanged(auth, cb); },
     signIn: (email, pw) => A.signInWithEmailAndPassword(auth, email, pw),

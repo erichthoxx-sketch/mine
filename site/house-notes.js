@@ -74,6 +74,8 @@ export function openHouseStore(db, F) {
         checkVersion(await t.get(owner), expectedUpdatedAt);
         t.set(owner, { visible, announcement, updatedAt:F.serverTimestamp() });
         t.set(publicSettings, { visible, announcement:visible ? announcement : '' });
+        // Скрытый Дом не должен автоматически открыть игру при следующем запуске.
+        if (!visible) t.delete(F.doc(db,'site','episode01'));
       });
       return readSettings(await F.getDocFromServer(owner));
     },
