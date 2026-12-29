@@ -85,6 +85,9 @@ export function buildSeo(raw, shell, { origin = ORIGIN, today = new Date().toISO
   // Previously approved scoped Pinterest policy is independent of newsletter policy.
   // Build it every time; it must not disappear during a normal deployment.
   files['pinterest-privacy/index.html'] = pinterestPrivacyPage(origin);
+  // Google Search Console: preserve the exact owner-approved public verification
+  // artifact on every normal site build; it is not an indexable content page.
+  files['google51fb54de2fbd4a1b.html'] = readFileSync(new URL('../site/google51fb54de2fbd4a1b.html', import.meta.url), 'utf8');
   files['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${esc(u.loc)}</loc><priority>${u.pri}</priority></url>`).join('\n')}\n</urlset>\n`;
   files['robots.txt'] = `User-agent: *\nDisallow: /admin/\nDisallow: /*?preview\nDisallow: /*?kabinet\n\nSitemap: ${origin}/sitemap.xml\n`;
   validateSeo(files, manifest, origin);
