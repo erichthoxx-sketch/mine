@@ -3,6 +3,7 @@ import { release } from './episode-version.js';
 import { firebaseConfig } from '../js/firebase-config.js';
 import { mountLayout } from './episode-layout.js';
 import { fragBlocks, bookLinks, esc } from './content.js';
+import { trackedEpisodeBlob, attachEpisodeGoals } from './episode-metrika.js';
 
 const url = new URL(import.meta.url), roles = ['margo','roman','book'];
 const publicPath = 'https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
@@ -45,7 +46,8 @@ export async function readerBlob(data){
 let player=null, epoch=0, failed=false;
 export function closeEpisode(clear=true) {
   if(!player)return;
-  const {dialog,objectURL,preview}=player;
+  const {dialog,objectURL,preview,detachGoals}=player;
+  detachGoals?.();
   player=null;
   dialog.remove();
   if(objectURL)URL.revokeObjectURL(objectURL);
@@ -56,7 +58,7 @@ export function closeEpisode(clear=true) {
     history.replaceState(null,'',path);
   }
 }
-export async function playEpisode(data,role,preview=false,source=''){
+export async function playEpisode(data,role,preview=false,source='',goal){
   if(player || !roles.includes(role))return;
   const dialog=document.createElement('dialog');
   dialog.className='vn-player';
@@ -71,13 +73,17 @@ export async function playEpisode(data,role,preview=false,source=''){
   document.documentElement.classList.add('vn-playing');
   dialog.showModal();
   try{
-    const blob=await readerBlob(data);
+    let blob=await readerBlob(data);
+    if(job!==player)return;
+    if(!preview && typeof goal==='function')blob=await trackedEpisodeBlob(blob).catch(()=>blob);
     if(job!==player)return;
     if(!preview && (await readKey())?.key!==data.key)throw Error('closed');
     if(job!==player)return;
     job.objectURL=URL.createObjectURL(blob);
     const frame=document.createElement('iframe');
     frame.id='episode-player';frame.title='Интерактивная история';
+    frame.classList.add('ym-hide-content','ym-disable-clickmap');
+    if(!preview && typeof goal==='function')job.detachGoals=attachEpisodeGoals(window,frame,goal,()=>job===player);
     frame.src=job.objectURL+'#'+role;
     frame.onload=()=>{frame.focus()};
     dialog.querySelector('p').replaceWith(frame);
@@ -87,6 +93,7 @@ export async function playEpisode(data,role,preview=false,source=''){
     }
   }catch{
     if(job!==player)return;
+    job.detachGoals?.();
     failed=true;
     dialog.querySelector('p').textContent='Не удалось открыть историю. Проверьте соединение и обновите страницу.';
   }
@@ -110,7 +117,7 @@ export async function mountEpisode(root,c,house,bookKey,goal){
       shop?'<a class="btn btn-dark" target="_blank" rel="noopener" href="'+esc(shop[1])+'">Читать · '+esc(shop[0])+'</a>':'';
     const play=(role,label)=>'<a class="btn '+(role==='book'?'btn-dark':'btn-line')+'" href="./?episode='+role+'" data-vn-pov="'+role+'">'+label+'</a>';
     mountLayout(root,{book,photo,read,play,goal,title,hook},bookKey);
-    if(roles.includes(role) && !player && !failed) await playEpisode(data,role,false,direct);
+    if(roles.includes(role) && !player && !failed) await playEpisode(data,role,false,direct,goal);
   }catch{if(now===epoch)closeEpisode(false)}
 }
 export function clearEpisode(){
