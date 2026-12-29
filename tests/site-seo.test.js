@@ -147,3 +147,12 @@ test('release validation rejects missing public files, bad canonical, or lost Pi
   assert.throws(()=>validateSeo({...pages,[book]:pages[book].replace('rel="canonical"','rel="bad"')},manifest),/Missing canonical/);
   assert.throws(()=>validateSeo({...pages,'sitemap.xml':pages['sitemap.xml'].replace('</urlset>','<url><loc>https://lanafreitag.ru/hidden/</loc></url></urlset>')},manifest),/sitemap/);
 });
+
+test('Google Search Console verification file persists through normal SEO build',()=>{
+  const shell=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+  const files=buildSeo(DEFAULT_CONTENT,shell);
+  const name='google51fb54de2fbd4a1b.html';
+  assert.equal(files[name],readFileSync(new URL('../site/'+name,import.meta.url),'utf8'));
+  assert.equal(files[name],'google-site-verification: '+name);
+  assert.ok(!files['sitemap.xml'].includes(name));
+});
