@@ -934,3 +934,7 @@ button.hp-card{cursor:pointer}
 .hp-home-entry img{display:block;width:clamp(43px,5.5vw,67px);height:auto;flex:none;filter:brightness(1.08);mix-blend-mode:multiply}
 .hp-home-entry:hover>span,.hp-home-entry:focus-visible>span{text-decoration:underline;text-underline-offset:.22em}
 .hp-home-entry:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+
+/* Reader overlays: hide the scrollbar chrome, keep wheel/touch/keyboard scrolling. */
+:is(dialog,[role="dialog"]),:is(dialog,[role="dialog"]) *{scrollbar-width:none;scrollbar-gutter:auto}
+:is(dialog,[role="dialog"])::-webkit-scrollbar,:is(dialog,[role="dialog"]) *::-webkit-scrollbar{display:none}
