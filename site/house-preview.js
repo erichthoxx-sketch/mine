@@ -49,7 +49,7 @@ export function renderHousePreview(c, imgs, placement = houseSlots(), {publicVie
   return `<section class="wrap hp"><header id="hp-roof" class="hp-top"><span class="lbl">Авторский цикл</span><h1>Высотка</h1></header>
   <div class="hp-layout"><aside class="hp-building" aria-label="Дом и окна романов">
     <div class="hp-quick">
-      <p class="hp-quick-lead">${items.length?'Загляни в светящиеся окна. За каждым — история.':'В окнах скоро зажжётся свет.'}</p>
+      <p class="hp-quick-lead">${items.length?'Загляните в светящиеся окна. За каждым — история.':'В окнах скоро зажжётся свет.'}</p>
       <div class="hp-quick-art">${quickWindows}</div>
       <div class="hp-actions">
         <a class="hp-door" href="#hp-komorka">${cat}<span>Коморка</span></a>

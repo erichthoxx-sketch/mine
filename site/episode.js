@@ -5,6 +5,7 @@ import { mountLayout } from './episode-layout.js';
 import { fragBlocks, bookLinks, esc } from './content.js';
 import { trackedEpisodeBlob, attachEpisodeGoals } from './episode-metrika.js';
 import { setHeightFavicon } from './height-favicon.js';
+import { formalEpisodeBlob } from './episode-copy.js';
 
 const url = new URL(import.meta.url), roles = ['margo','roman','book'];
 const publicPath = 'https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
@@ -77,6 +78,8 @@ export async function playEpisode(data,role,preview=false,source='',goal){
   setHeightFavicon('player',true);
   try{
     let blob=await readerBlob(data);
+    if(job!==player)return;
+    blob=await formalEpisodeBlob(blob).catch(()=>blob);
     if(job!==player)return;
     if(!preview && typeof goal==='function')blob=await trackedEpisodeBlob(blob).catch(()=>blob);
     if(job!==player)return;

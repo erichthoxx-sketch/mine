@@ -418,3 +418,38 @@ test('Высотка: смена favicon подключена к видимом�
   assert.match(game,/classList\.remove\('vn-playing'\);\s*setHeightFavicon\('player',false\)/);
   assert.match(game,/setHeightFavicon\('player',true,frame\.contentDocument\)/);
 });
+
+test('Высотка: обращения к читательнице на вы, только три известных UI-строки', async () => {
+  const { formalEpisodeBlob } = await import('../site/episode-copy.js');
+  const source = [
+    "if(!ui.saved.childNodes.length)ui.saved.textContent='Здесь будут твои закладки.';",
+    "note('Выбери момент, с которого хочешь пойти другим путем. Новая закладка заменит старую.');",
+    "note('Что Роман мог разглядеть в окне? Попробуй прочитать последнюю строчку.');",
+    "voice.textContent='Здесь будут твои закладки.';",
+    "const sample='Выбери момент, с которого хочешь пойти другим путем. Новая закладка заменит старую.';",
+    "const line='Попробуй прочитать последнюю строчку.';"
+  ].join('\n');
+  const expected = [
+    "if(!ui.saved.childNodes.length)ui.saved.textContent='Здесь будут ваши закладки.';",
+    "note('Выберите момент, с которого хотите пойти другим путем. Новая закладка заменит старую.');",
+    "note('Что Роман мог разглядеть в окне? Попробуйте прочитать последнюю строчку.');",
+    "voice.textContent='Здесь будут твои закладки.';",
+    "const sample='Выбери момент, с которого хочешь пойти другим путем. Новая закладка заменит старую.';",
+    "const line='Попробуй прочитать последнюю строчку.';"
+  ].join('\n');
+  const original = new Blob([source],{type:'text/html;charset=utf-8'});
+  const fixed = await formalEpisodeBlob(original);
+  assert.equal(await fixed.text(),expected);
+  assert.equal(await original.text(),source,'оригинальный Blob не изменен');
+  assert.equal(fixed.type,original.type);
+  assert.equal(await formalEpisodeBlob(fixed),fixed,'повторный запуск ничего не меняет');
+  for (const html of ['unfamiliar',source.split('\n').slice(1).join('\n'),source+'\n'+source]) {
+    const unknown=new Blob([html]);
+    assert.equal(await formalEpisodeBlob(unknown),unknown,'незнакомая или неоднозначная разметка не меняется');
+  }
+  const game=readFileSync(new URL('../site/episode.js',import.meta.url),'utf8');
+  const play=game.slice(game.indexOf('export async function playEpisode'));
+  assert.ok(play.indexOf('await readerBlob(data)') < play.indexOf('await formalEpisodeBlob(blob)'));
+  assert.ok(play.indexOf('await formalEpisodeBlob(blob)') < play.indexOf('URL.createObjectURL(blob)'));
+  assert.ok(play.indexOf('await formalEpisodeBlob(blob)') < play.indexOf('await trackedEpisodeBlob(blob)'));
+});
