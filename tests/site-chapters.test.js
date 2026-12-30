@@ -79,24 +79,43 @@ test('owner queue writes two matching sealed records atomically, refuses duplica
   await store.cancel(2);assert.equal(docs.size,0);
 });
 
-test('existing synthetic reading entry and real catalogue entry render only the due chapter in the ordinary reader',async()=>{
-  const {DEFAULT_CONTENT,renderReader}=await import('../site/content.js');
-  const a=await sealChapter(2,'2026-12-31',text(2));
-  const ready=await loadDueChapters(baseBook,{visible:true},async url=>{
+test('synthetic and real catalogue routes preserve the verified manuscript exactly, navigation and ordinary book behavior',async()=>{
+  const {DEFAULT_CONTENT,renderReader,normalize}=await import('../site/content.js');
+  const literal='Глава 2\nПока история пишется, пока история пишется.\n— пишется сейчас';
+  const a=await sealChapter(2,'2026-12-31',literal);
+  const c={...structuredClone(DEFAULT_CONTENT),houseOn:true};
+  const actual={...baseBook,id:'real-book',url:'roman-s-prozhivaniem'};
+  const visible={...c,books:[...c.books,actual]};
+  const fromServer=async url=>{
     const id=new URL(url).pathname.split('/').at(-1);
     return id===chapterId(2)?{ok:true,json:async()=>({fields:fields(a)})}:{ok:false};
-  });
-  const c={...structuredClone(DEFAULT_CONTENT),houseOn:true};
-  const actual={...ready,id:'real-book',slug:'roman-s-prozhivaniem'};
+  };
+  const ready=await loadDueChapters(baseBook,{visible:true},fromServer);
+  const catalogReady=await loadDueChapters(actual,{visible:true},fromServer);
+  assert.equal(catalogReady.frag,actual.frag+'\n\n'+literal);
   const standalone=renderReader(c,{},'',ready);
-  const catalogue=renderReader({...c,books:[...c.books,actual]}, {},actual.slug);
+  const catalogue=renderReader(visible,{},actual.url,catalogReady,{catalog:true});
   for(const result of [standalone,catalogue]){
     assert.ok(result);
     assert.match(result.main,/<h2>Пролог<\/h2>/);
     assert.match(result.main,/<h2>Глава 1\. Начало<\/h2>/);
     assert.match(result.main,/<h2>Глава 2<\/h2>/);
     assert.doesNotMatch(result.main,/<h2>Глава 3<\/h2>/);
+    assert.match(result.main,/пока история пишется\./);
+    assert.match(result.main,/пишется сейчас/);
+    assert.doesNotMatch(result.main,/пока я ее пишу\.|пишу сейчас/);
   }
+  assert.match(standalone.main,/aria-label="В Высотку" href="\.\/\?vysotka"/);
+  assert.match(standalone.main,/Вернуться в Высотку/);
+  assert.match(catalogue.main,/aria-label="К книге" href="\.\/\?kniga=roman-s-prozhivaniem"/);
+  assert.match(catalogue.main,/Вернуться к книге/);
+  const ordinary={...actual,id:'other',url:'other-book',series:'Другой цикл',title:'Другая книга',frag:literal};
+  const mixed={...visible,books:[...visible.books,ordinary]};
+  const regular=renderReader(mixed,{},ordinary.url);
+  assert.match(regular.main,/Ознакомительный фрагмент/);
+  assert.match(regular.main,/пока я ее пишу\./); // Existing legacy normalization remains unchanged for ordinary books.
+  assert.deepEqual(renderReader(mixed,{},ordinary.url,catalogReady,{catalog:true}),regular);
+  assert.equal(normalize(visible).books.find(b=>b.id===actual.id).frag,actual.frag);
 });
 
 test('author view sets first next release date and daily continuation without displaying keys or text',async()=>{
