@@ -4,6 +4,7 @@ import { firebaseConfig } from '../js/firebase-config.js';
 import { mountLayout } from './episode-layout.js';
 import { fragBlocks, bookLinks, esc } from './content.js';
 import { trackedEpisodeBlob, attachEpisodeGoals } from './episode-metrika.js';
+import { setHeightFavicon } from './height-favicon.js';
 
 const url = new URL(import.meta.url), roles = ['margo','roman','book'];
 const publicPath = 'https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
@@ -52,6 +53,7 @@ export function closeEpisode(clear=true) {
   dialog.remove();
   if(objectURL)URL.revokeObjectURL(objectURL);
   document.documentElement.classList.remove('vn-playing');
+  setHeightFavicon('player',false);
   if(!preview && clear){
     const path=new URL(location.href);
     path.searchParams.delete('episode');
@@ -72,6 +74,7 @@ export async function playEpisode(data,role,preview=false,source='',goal){
   dialog.oncancel=e=>{e.preventDefault();closeEpisode()};
   document.documentElement.classList.add('vn-playing');
   dialog.showModal();
+  setHeightFavicon('player',true);
   try{
     let blob=await readerBlob(data);
     if(job!==player)return;
@@ -85,7 +88,11 @@ export async function playEpisode(data,role,preview=false,source='',goal){
     frame.classList.add('ym-hide-content','ym-disable-clickmap');
     if(!preview && typeof goal==='function')job.detachGoals=attachEpisodeGoals(window,frame,goal,()=>job===player);
     frame.src=job.objectURL+'#'+role;
-    frame.onload=()=>{frame.focus()};
+    frame.onload=()=>{
+      // Не меняем запечатанную HTML: обновляем метаданные загруженного Blob-документа.
+      if (frame.contentDocument) setHeightFavicon('player',true,frame.contentDocument);
+      frame.focus();
+    };
     dialog.querySelector('p').replaceWith(frame);
     if(!preview && source) {
       const link=()=>{if(frame.contentDocument?.body)frame.contentWindow.dispatchEvent(new frame.contentWindow.CustomEvent('site-book',{detail:source}))};
