@@ -27,8 +27,9 @@ test('emulator: owner pair only, anonymous future key denied, exact server-time 
     try{
       await env.clearFirestore();
       await env.withSecurityRulesDisabled(async ctx=>{
-        await setDoc(doc(ctx.firestore(),'site','owner'),{uid:'author'});
-        await setDoc(doc(ctx.firestore(),'site_house_settings','main'),{visible:true,announcement:''});
+        const db=ctx.firestore();
+        await setDoc(doc(db,'site','owner'),{uid:'author'});
+        await setDoc(doc(db,'site_house_settings','main'),{visible:true,announcement:''});
       });
       const owner=env.authenticatedContext('author').firestore(),guest=env.unauthenticatedContext().firestore(),
         stranger=env.authenticatedContext('other').firestore();
