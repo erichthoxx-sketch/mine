@@ -1,0 +1,58 @@
+// The direct-access/server-clock acceptance is opt-in: run against an isolated
+// localhost Firestore emulator, never the production project.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {RULES} from '../site/admin/rules.js';
+import {chapterId,chapterBook,chapterQueue,chapterRelease} from '../site/house-chapters.js';
+
+const rules=readFileSync(new URL('../firestore.rules',import.meta.url),'utf8');
+test('chapter rules mirror, independent collections, owner-only queue, direct server-time gate',()=>{
+  assert.equal(rules,RULES);
+  assert.match(rules,/match \/site_house_roman_queue\/\{id\} \{\s*allow read: if siteOwner\(\);/);
+  assert.match(rules,/match \/site_house_roman_release\/\{id\}[\s\S]*?allow get: if siteOwner\(\) \|\| \(houseOpen\(\) && resource\.data\.approved == true\s*&& resource\.data\.publishAt <= request\.time\);/);
+  assert.match(rules,/allow list: if siteOwner\(\);/);
+  assert.match(rules,/getAfter\(chapterReleasePath\(id\)\)\.data == request\.resource\.data/);
+  assert.match(rules,/getAfter\(chapterOwnerPath\(id\)\)\.data == request\.resource\.data/);
+});
+
+test('emulator: owner pair only, anonymous future key denied, exact server-time release, closed house denied',
+  {skip:!process.env.FIRESTORE_EMULATOR_HOST},async()=>{
+    const endpoint=process.env.FIRESTORE_EMULATOR_HOST;
+    assert.match(endpoint,/^(localhost|127\.0\.0\.1):\d+$/,'isolated local emulator only');
+    const [host,port]=endpoint.split(':');
+    const {initializeTestEnvironment,assertSucceeds,assertFails}=await import('@firebase/rules-unit-testing');
+    const {doc,getDoc,getDocs,collection,setDoc,writeBatch,Timestamp}=await import('firebase/firestore');
+    const env=await initializeTestEnvironment({projectId:'demo-vysotka-chapter-timer',firestore:{host,port:Number(port),rules}});
+    try{
+      await env.clearFirestore();
+      await env.withSecurityRulesDisabled(async ctx=>{
+        await setDoc(doc(ctx.firestore(),'site','owner'),{uid:'author'});
+        await setDoc(doc(ctx.firestore(),'site_house_settings','main'),{visible:true,announcement:''});
+      });
+      const owner=env.authenticatedContext('author').firestore(),guest=env.unauthenticatedContext().firestore(),
+        stranger=env.authenticatedContext('other').firestore();
+      const fixture=(n,at)=>({book:chapterBook,ordinal:n,approved:true,publishAt:Timestamp.fromMillis(at),
+        key:'A'.repeat(43)+'=',iv:'A'.repeat(16),ciphertext:'AAAA',digest:'0'.repeat(64)});
+      const pair=(db,p)=>{const b=writeBatch(db);b.set(doc(db,chapterQueue,chapterId(p.ordinal)),p);
+        b.set(doc(db,chapterRelease,chapterId(p.ordinal)),p);return b.commit()};
+      const first=fixture(2,Date.now()+5000);
+      await assertFails(pair(stranger,first));
+      await assertFails(setDoc(doc(owner,chapterQueue,chapterId(2)),first));
+      await assertFails(pair(owner,{...first,approved:false}));
+      await assertFails(pair(owner,fixture(2,Date.now()-1000)));
+      await assertSucceeds(pair(owner,first));
+      await assertSucceeds(getDoc(doc(owner,chapterRelease,chapterId(2))));
+      await assertFails(getDoc(doc(stranger,chapterQueue,chapterId(2))));
+      await assertFails(getDoc(doc(guest,chapterRelease,chapterId(2))));
+      await assertFails(getDocs(collection(guest,chapterRelease)));
+      await new Promise(resolve=>setTimeout(resolve,Math.max(0,first.publishAt.toMillis()-Date.now()+250)));
+      const released=await assertSucceeds(getDoc(doc(guest,chapterRelease,chapterId(2))));
+      assert.equal(released.data().ciphertext,first.ciphertext);
+      assert.equal(released.data().key,first.key);
+      const cancel=writeBatch(owner);cancel.delete(doc(owner,chapterQueue,chapterId(2)));cancel.delete(doc(owner,chapterRelease,chapterId(2)));
+      await assertFails(cancel.commit());
+      await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),'site_house_settings','main'),{visible:false,announcement:''}));
+      await assertFails(getDoc(doc(guest,chapterRelease,chapterId(2))));
+    }finally{await env.cleanup()}
+});
