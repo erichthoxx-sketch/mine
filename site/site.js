@@ -367,9 +367,9 @@ document.addEventListener('submit', async (e) => {
   btn.disabled = true; message.hidden = false; message.textContent = 'Сохраняем подписку…';
   try {
     const result = await subscribeHouse(current?.mailUrl, {email:String(v.get('email') || '').trim(),site:String(v.get('site') || '')});
-    message.textContent = result.already ? 'Этот адрес уже подписан на записки.' : 'Всё готово: вы подписаны только на записки.';
+    message.textContent = result.already ? 'Этот адрес уже подписан на записки.' : 'Готово: вы подписаны только на записки.';
     form.reset();
-  } catch { message.textContent = 'Не удалось подписаться. Попробуйте ещё раз.'; }
+  } catch { message.textContent = 'Не удалось подписаться. Попробуйте еще раз.'; }
   finally { btn.disabled = false; }
 });
 const SUBD = 'lanaSite.subscribed';
@@ -383,7 +383,7 @@ if (pismo && !preview) {
 }
 function pismoNote(c) {
   if (!pismo || preview || document.querySelector('.pismo')) return;
-  const t = { ok: c.pismoOk || c.subDone || 'Подписка подтверждена.', unsub: c.pismoUnsub || 'Вы отписались — писем больше не будет.', net: c.pismoNet || 'Ссылка устарела. Оставьте почту на сайте ещё раз.' }[pismo];
+  const t = { ok: c.pismoOk || c.subDone || 'Подписка подтверждена.', unsub: c.pismoUnsub || 'Вы отписались — писем больше не будет.', net: c.pismoNet || 'Ссылка устарела. Оставьте почту на сайте еще раз.' }[pismo];
   if (!t) return;
   const n = document.createElement('div');
   n.className = 'pismo'; n.setAttribute('role', 'status'); n.textContent = t;
@@ -413,7 +413,7 @@ document.addEventListener('submit', async (e) => {
   const email = f.email.value.trim(), text = f.text.value.trim();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return say('Проверьте почту — в адресе ошибка, а мне нужно куда-то ответить.', true);
   if (text.length < 5) return say('Напишите хотя бы пару слов.', true);
-  if (!f.ok.checked) return say('Поставьте галочку — без неё не могу сохранить адрес для ответа.', true);
+  if (!f.ok.checked) return say('Поставьте галочку — без нее не могу сохранить адрес для ответа.', true);
   if (preview) return say('Так письмо и уйдёт (в предпросмотре не отправляется).');
   const btn = f.querySelector('button[type="submit"]');
   btn.disabled = true;
@@ -424,7 +424,7 @@ document.addEventListener('submit', async (e) => {
     const done = esc((f.dataset.done || '').trim() || MSG_DONE).split('{почта}').join(esc(email));
     f.innerHTML = `<div class="lbl">Письмо автору</div><p class="letter-done">${done}</p>`;
   } catch {
-    say('Не получилось отправить — проверьте интернет и нажмите ещё раз.', true);
+    say('Не получилось отправить — проверьте интернет и нажмите еще раз.', true);
   } finally { btn.disabled = false; }
 });
 
@@ -436,7 +436,7 @@ document.addEventListener('submit', async (e) => {
   const email = f.email.value.trim();
   const say = (html, bad) => { msg.hidden = false; msg.classList.toggle('bad', !!bad); msg.innerHTML = html; };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return say('Проверьте почту — в адресе ошибка.', true);
-  if (!f.ok.checked) return say('Поставьте галочку согласия — без неё не могу присылать письма.', true);
+  if (!f.ok.checked) return say('Поставьте галочку согласия — без нее не могу присылать письма.', true);
   if (preview) return say(giftHtml(normalize(current)));
   // Не оставляем ложных событий Метрики и не отправляем ловушку с заполненным полем.
   if (f.elements.namedItem('site')?.value) return say(waitHtml(normalize(current)));
@@ -452,7 +452,7 @@ document.addEventListener('submit', async (e) => {
     f.querySelector('.consent').hidden = true;
     say(res.confirm ? waitHtml(normalize(current)) : giftHtml(normalize(current)));
   } catch {
-    say('Не получилось отправить — проверьте интернет и нажмите ещё раз.', true);
+    say('Не получилось отправить — проверьте интернет и нажмите еще раз.', true);
   } finally { btn.disabled = false; }
 });
 

@@ -226,7 +226,7 @@ function cabinet(c, imgs) {
         <div class="cab-rt"><a class="cab-t" href="./?kniga=${esc(b.url)}">${fmt(b.title, false)}</a>
           <div class="cab-s">${T('cabStartLine', 'Старт подписки')} ${dm(st.date)}</div>
           ${st.price ? `<div class="cab-price">${priceLine(st, T)}</div>` : ''}
-          <div class="cab-calw"><span class="cab-calk">${S.remind?.[b.id] ? 'В календаре ✓ · ещё раз:' : T('cabCal', 'Добавить в календарь') + ':'}</span>${calLinks(b, st)}</div></div></div>`).join('')}</section>` : ''}
+          <div class="cab-calw"><span class="cab-calk">${S.remind?.[b.id] ? 'В календаре ✓ · еще раз:' : T('cabCal', 'Добавить в календарь') + ':'}</span>${calLinks(b, st)}</div></div></div>`).join('')}</section>` : ''}
     </div>` : ''}
     ${raffleSec(c, head, T, imgs)}
     <section class="cab-sec">${head(T('cabShelf', 'Моя полка'), `<div class="cab-tabs">${Object.entries({ reading: 'Читаю', done: 'Прочла', want: 'Хочу' }).map(([k, n]) => `<button class="${tab === k ? 'on' : ''}" data-cab="tab" data-v="${k}">${n} <span>${books().filter((b) => S.shelf?.[b.id] === k).length || ''}</span></button>`).join('')}</div>`)}

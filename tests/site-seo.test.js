@@ -108,6 +108,7 @@ test('privacy pages are separate: static canonical, approved Pinterest text and 
   assert.doesNotMatch(pages['sitemap.xml'],/\?privacy|pinterest-privacy|<lastmod>/);
   const pin=pages['pinterest-privacy/index.html'];
   assert.match(pin,/Pinterest не получает адреса подписчиков/);
+  assert.doesNotMatch(pin,/[Ёё]/,'публичная политика использует е');
   assert.match(pin,/name="robots" content="noindex,follow"/);
   assert.match(pin,/rel="canonical" href="https:\/\/lanafreitag\.ru\/pinterest-privacy\//);
   assert.doesNotMatch(pin,/113843691|<script|litnet\.com|litgorod/);

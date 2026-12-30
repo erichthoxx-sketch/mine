@@ -488,3 +488,43 @@ test('Высотка: шапка новеллы — прозрачная под�
   assert.ok(play.indexOf('await transparentEpisodeMarkBlob(blob)') < play.indexOf('URL.createObjectURL(blob)'));
   assert.ok(play.indexOf('await transparentEpisodeMarkBlob(blob)') < play.indexOf('await trackedEpisodeBlob(blob)'));
 });
+
+
+test('Читательские системные подписи используют е, авторский текст и имена не нормализуются', async () => {
+  const { renderHousePreview } = await import('../site/house-preview.js');
+  const { readerError } = await import('../site/readers.js');
+  const c=normalize(structuredClone(DEFAULT_CONTENT));
+  for(const key of ['houseText','subText','privacy']) assert.doesNotMatch(c[key],/[Ёё]/,key);
+  assert.doesNotMatch(renderHousePreview(c,{},undefined,{publicView:true}),/[Ёё]/);
+  assert.equal(readerError({code:'auth/network-request-failed'}),'Нет интернета — попробуйте еще раз.');
+  assert.equal(readerError({code:'other'}),'Не получилось. Попробуйте еще раз.');
+  c.books[0].series='';
+  const book=renderBook(c,{},c.books[0].url);
+  assert.match(book.main,/Еще книги/);
+  assert.doesNotMatch(book.main,/Ещё книги/);
+  const edited={...c,houseText:'Авторский текст: всё ещё.',books:[{...c.books[0],title:'Ёлка',ann:'Реплика: всё ещё.'}]};
+  const preserved=normalize(edited);
+  assert.equal(preserved.houseText,edited.houseText);
+  assert.equal(preserved.books[0].title,'Ёлка');
+  assert.equal(preserved.books[0].ann,'Реплика: всё ещё.');
+});
+
+
+test('Высотка: у бесплатного романа нейтральная читалка, другие книги сохраняют режим фрагмента', async () => {
+  const { renderReader }=await import('../site/content.js');
+  const c=normalize(structuredClone(DEFAULT_CONTENT));
+  const novel={id:'vysotka-01',url:'vysotka-01',slug:'roman-s-prozhivaniem',
+    title:'Роман *с проживанием*',series:'Высотка',frag:'Пролог\nОпубликованный текст.',age:'16+',status:'writing'};
+  for(const r of [renderReader(c,{},'',novel),renderReader({...c,books:[...c.books,novel]}, {},novel.slug)]){
+    assert.match(r.title,/ — роман · /);
+    assert.match(r.main,/<div class="lbl">Роман · 16\+<\/div>/);
+    assert.match(r.main,/Вы дочитали доступный текст/);
+    assert.match(r.main,/Продолжение <span class="it">следует<\/span>/);
+    assert.match(r.main,/<h2>Пролог<\/h2><p>Опубликованный текст\.<\/p>/);
+    assert.doesNotMatch(r.main,/Ознакомительный фрагмент|Конец фрагмента|Конец романа/);
+  }
+  for(const r of [renderReader(c,{},'',{...novel,title:'Другая история'}),renderReader(c,{},'',{...novel,series:'Другой цикл'}),renderReader({...c,houseOn:false},{},'',novel)]){
+    assert.match(r.main,/Ознакомительный фрагмент/);
+    assert.match(r.main,/Конец фрагмента/);
+  }
+});

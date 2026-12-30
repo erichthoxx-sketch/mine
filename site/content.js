@@ -266,7 +266,7 @@ export const DEFAULT_CONTENT = {
  "tone": "wine",
  "localShelf": true,
  "houseOn": true,
- "houseText": "В Москве есть Дом, где у каждого жильца своя история любви. У консьержки — ещё и два незарегистрированных кота.",
+ "houseText": "В Москве есть Дом, где у каждого жильца своя история любви. У консьержки — еще и два незарегистрированных кота.",
  "houseDate": "",
  "houseNotes": [],
  "v": 4,
@@ -283,14 +283,14 @@ export const DEFAULT_CONTENT = {
  "subTitle": "Только о новых романах",
  "subHead": "Торжественно *клянусь*",
  "giftName": "",
- "subText": "Писать вам я буду только тогда, когда выходит мой новый роман. Ни рассылок, ни акций, ни спама — только новая история, в день её выхода.",
+ "subText": "Писать вам я буду только тогда, когда выходит мой новый роман. Ни рассылок, ни акций, ни спама — только новая история, в день ее выхода.",
  "subBtn": "Хочу узнать первой",
  "giftUrl": "",
  "subDone": "Клятва дана. О новом романе вы узнаете в день его выхода.",
  "subWait": "Проверьте почту: в письме — кнопка «Подтвердить».",
  "mailUrl": "",
  "consent": "Соглашаюсь получать письма о выходе новых романов",
- "privacy": "Я собираю только адрес электронной почты — чтобы написать вам в день выхода нового романа.\n\nАдрес не передаётся третьим лицам. Отписаться можно в любой момент: ответьте на любое письмо или напишите мне.",
+ "privacy": "Я собираю только адрес электронной почты — чтобы написать вам в день выхода нового романа.\n\nАдрес не передается третьим лицам. Отписаться можно в любой момент: ответьте на любое письмо или напишите мне.",
  "metrika": "113843691",
  "cabTitle": "Личный *кабинет*",
  "cabText": "",
@@ -607,7 +607,7 @@ export function bonusItems(t) {
   });
 }
 // Владелица пишет от себя: «пишется» → «пишу» в прежних примерных текстах, если они остались на сайте
-const PERSONAL = [['Новинка · пишется сейчас', 'Новинка · пишу сейчас'], ['пока история пишется.', 'пока я её пишу.'], ['— пишется сейчас', '— пишу сейчас'], ['— пишется прямо сейчас.', '— пишу её прямо сейчас.']];
+const PERSONAL = [['Новинка · пишется сейчас', 'Новинка · пишу сейчас'], ['пока история пишется.', 'пока я ее пишу.'], ['— пишется сейчас', '— пишу сейчас'], ['— пишется прямо сейчас.', '— пишу ее прямо сейчас.']];
 const swapText = (v) => (typeof v === 'string' ? PERSONAL.reduce((t, [a, b]) => t.split(a).join(b), v) : v);
 const swapObj = (o) => (o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, swapText(v)])) : o);
 function personal(c) {
@@ -1069,7 +1069,7 @@ export function renderBook(raw, imgs = {}, key = '') {
   if (b.collageOn !== false && photos.length) P.collage = (`<section class="bk-sec collage n${photos.length}" aria-label="Атмосфера книги"><div class="wrap col-in">
       ${photos.map((src) => `<figure><img src="${esc(src)}" alt="" loading="lazy"></figure>`).join('')}</div></section>`);
   if (others.length > (ser ? 1 : 0)) P.cycle = (`<section class="bk-sec"><div class="wrap">
-      <div class="sec-h"><div>${lbl(ser ? 'Цикл' : 'Ещё книги')}<h2>${ser ? (serBlock?.title ? fmt(serBlock.title, false) : esc(ser)) : fmt('Другие *книги*', false)}</h2></div>
+      <div class="sec-h"><div>${lbl(ser ? 'Цикл' : 'Еще книги')}<h2>${ser ? (serBlock?.title ? fmt(serBlock.title, false) : esc(ser)) : fmt('Другие *книги*', false)}</h2></div>
         ${next ? `<a class="lnk" href="${bookHref(next)}">Следующая книга <span class="arrow">→</span></a>` : ''}</div>
       <div class="mini">${others.map((x, i) => `<a class="mini-b${x === b ? ' here' : ''}" href="${bookHref(x)}">
         <div class="mini-c">${cover(x, imgs, name)}</div>
@@ -1164,21 +1164,23 @@ export function renderReader(raw, imgs = {}, key = '', standalone = null) {
   const authors = bookAuthors(b, c.name || 'Автор');
   const shown = new Set(renderSite(c, imgs).shown);
   const links = bookLinks(b);
+  const houseNovel = c.houseOn && plain(b.series).trim().toLowerCase() === 'высотка' &&
+    plain(b.title).trim().replace(/\s+/g, ' ').toLowerCase() === 'роман с проживанием';
   const body = blocks.map((x) => (x.br ? '<p class="rd-br" aria-hidden="true">* * *</p>' : x.h ? `<h2>${esc(x.h)}</h2>` : `<p>${rdType(fmt(x.p, false))}</p>`)).join('');
   return {
-    title: `${plain(b.title)} — фрагмент · ${authors.join(' + ')}`,
+    title: `${plain(b.title)} — ${houseNovel ? 'роман' : 'фрагмент'} · ${authors.join(' + ')}`,
     ...chrome(c, c.blocks.filter((x) => shown.has(x.id))),
     main: `<section class="rd"><div class="wrap rd-in">
       <div class="rd-top"><a class="rd-back" aria-label="${standalone ? 'В Высотку' : 'К книге'}" href="${back}">←</a>
         <span>${esc(plain(b.title))}</span><button data-rd="mark" aria-label="Закладка" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5z"/></svg></button></div>
-      <header class="rd-h"><div class="lbl">Ознакомительный фрагмент${b.age ? ' · ' + esc(b.age) : ''}</div>
+      <header class="rd-h"><div class="lbl">${houseNovel ? 'Роман' : 'Ознакомительный фрагмент'}${b.age ? ' · ' + esc(b.age) : ''}</div>
         ${blocks[0].h ? '' : `<h1>${fmt(b.title, false)}</h1>`}${authors.length > 1 ? `<div class="lbl">${esc(authors.join(' + '))}</div>` : ''}</header>
       <nav class="rd-dock" aria-label="Чтение"><button data-rd="contents">☰　Главы</button><output aria-label="Прочитано">0%</output>
         <button data-rd="night" aria-label="Ночной режим">◐</button><button data-rd="type" aria-label="Оформление текста">Аа</button></nav>
       <dialog class="rd-panel" aria-labelledby="rd-title"><div><h2 id="rd-title"></h2><button aria-label="Закрыть" data-rd="close">×</button></div><section></section></dialog>
       <span class="rd-flash" role="status"></span>
       <article class="rd-txt">${body}</article>
-      <div class="rd-end"><p class="rd-br" aria-hidden="true">* * *</p><div class="lbl">Конец фрагмента</div>
+      <div class="rd-end"><p class="rd-br" aria-hidden="true">* * *</p><div class="lbl">${houseNovel ? 'Вы дочитали доступный текст' : 'Конец фрагмента'}</div>
         <h2>${fmt(links.length ? c.rdTitle || DEFAULT_CONTENT.rdTitle : 'Продолжение *следует*', false)}</h2>
         ${links.length ? `<p>${fmt(rdEndText(c, b, links[0][0]), false)}</p><div class="buy">${links.map(([n, u], i) => `<a class="btn ${i ? 'btn-line' : 'btn-dark'}" href="${esc(u)}"${ext(u)}>${i ? esc(n) : esc(ctaText(b, links))}</a>`).join('')}</div>` : ''}
         <a class="lnk" href="${back}">${standalone ? 'Вернуться в Высотку' : 'Вернуться к книге'}</a>
