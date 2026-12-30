@@ -80,7 +80,8 @@ test('emulator: owner pair only, anonymous future key denied, exact server-time 
         if(performance.now()>deadline)throw Error('emulator clock did not cross release boundary');
         await new Promise(resolve=>setTimeout(resolve,500));
       }
-      const released=await assertSucceeds(getDocFromServer(doc(guest,chapterRelease,chapterId(2))));
+      const afterGuest=env.unauthenticatedContext().firestore();
+      const released=await assertSucceeds(getDocFromServer(doc(afterGuest,chapterRelease,chapterId(2))));
       assert.equal(released.data().ciphertext,first.ciphertext);
       assert.equal(released.data().key,first.key);
       const directReleased=await directGet(chapterId(2));
