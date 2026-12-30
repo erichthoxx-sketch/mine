@@ -1,4 +1,5 @@
 import { sampleKey, storyOf, textAvailable } from './house-reading.js';
+import { scheduledNovel, loadDueChapters } from './house-chapters.js';
 import { mountEpisode, clearEpisode, previewEpisode, publicSample } from './episode.js';
 import { setHeightFavicon } from './height-favicon.js';
 import { housePreviewBooks, houseSlots, renderHousePreview, connectHouse } from './house-preview.js';
@@ -78,7 +79,10 @@ function show(content, imgs, sample) {
   const set = (k, v) => document.documentElement.style.setProperty(k, v);
   set('--day', day); set('--night', night); set('--soft', soft);
   if (!cabPage) metrika(current);
-  let r = readKey ? renderReader(current, imgs || {}, readKey) : bookKey ? renderBook(current, imgs || {}, bookKey) : privacyPage ? renderPrivacy(current, imgs || {}) : null;
+  // Released chapter text lives only in this rendering pass, never in currentPublicBase or the site cache.
+  const readerContent = sample && !samplePage && readKey && scheduledNovel(sample)
+    ? {...c, books:c.books.map(b=>b.id===sample.id?{...b,frag:sample.frag}:b)} : current;
+  let r = readKey ? renderReader(readerContent, imgs || {}, readKey) : bookKey ? renderBook(current, imgs || {}, bookKey) : privacyPage ? renderPrivacy(current, imgs || {}) : null;
   if (samplePage) {
     if (sample) r = renderReader(current, imgs || {}, readKey, sample);
     else {
@@ -154,7 +158,7 @@ function show(content, imgs, sample) {
   if (preview && episodeArt && (housePreviewHome || housePage)) previewEpisode($('top'),episodeArt,c,renderStories);
   if (!preview && !cabPage && !privacyPage && !readKey) mountEpisode($('top'),c,trustedHouse,bookKey,goal,renderStories);
   // заголовок вкладки, собранный для поисковиков (scripts/site-seo.mjs), не перебиваем — он полнее
-  const bookCanonical = visibleBook && !sample ? canonicalBook(visibleBook, publishedRoutes) : '';
+  const bookCanonical = visibleBook && (!sample || !samplePage) ? canonicalBook(visibleBook, publishedRoutes) : '';
   const effectiveCanonical = housePage && c.houseOn ? ('?vysotka=' + encodeURIComponent(qs.get('vysotka') || '')) : bookCanonical || (privacyPage && c.privacy ? (publishedRoutes.privacy ? '/privacy/' : '/?privacy') : readKey || privacyPage || cabPage ? '' : '/');
   const isMatchingStatic = seoPage && !readKey && !privacyPage && !cabPage && !housePage && staticCanonical === location.origin + effectiveCanonical && location.pathname === effectiveCanonical;
   if (!isMatchingStatic) document.title = isBook && visibleBook && !preview ? seoTitle(visibleBook, c.name || 'Автор') : r.title;
@@ -495,18 +499,18 @@ if (preview) {
     trustedHouse = d.houseV1 || null;
     currentPublicBase = d.content;
     const visibleContent = publicContent(d.content, trustedHouse);
-    if (samplePage) {
-      const request = ++readingRequest;
-      const catalog = findBook(visibleContent,readKey);
-      if (textAvailable(catalog)) {
-        show(d.content,d.imgs,catalog);
-        return;
-      }
-      publicSample(visibleContent,trustedHouse).catch(()=>null).then(book => {
+    const catalog = readKey ? findBook(visibleContent,readKey) : null;
+    const timedReader = trustedHouse?.visible === true && scheduledNovel(catalog) && textAvailable(catalog);
+    if (samplePage || timedReader) {
+      const request = ++readingRequest, house = trustedHouse;
+      const baseBook = textAvailable(catalog) ? Promise.resolve(catalog) : publicSample(visibleContent,house).catch(()=>null);
+      baseBook.then(book => book ? loadDueChapters(book,house).catch(()=>book) : book).then(book => {
         if (request === readingRequest) show(d.content,d.imgs,book);
       });
+      if (!samplePage) savePublicSnapshot(d);
       return;
     }
+    readingRequest++;
     if (force || !current || JSON.stringify(visibleContent) !== JSON.stringify(current) || JSON.stringify(d.imgs) !== JSON.stringify(shownImgs)) {
       show(d.content,d.imgs);
     }
