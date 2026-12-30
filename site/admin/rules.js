@@ -85,6 +85,50 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['title', 'text', 'publishAt'])
         && request.resource.data.publishAt is timestamp && projected();
     }
+
+    // Chapters of the first Vysotka novel. The existing site/* wildcard is
+    // public, so no future chapter or key is ever written there.
+    function chapterOwnerPath(id) {
+      return /databases/$(database)/documents/site_house_roman_queue/$(id);
+    }
+    function chapterReleasePath(id) {
+      return /databases/$(database)/documents/site_house_roman_release/$(id);
+    }
+    function validChapter(id, d) {
+      return id.matches('^vysotka-01-c[0-9]{4}$')
+        && d.keys().hasOnly(['book','ordinal','publishAt','approved','key','iv','ciphertext','digest'])
+        && d.book == 'vysotka-01' && d.ordinal is int && d.ordinal >= 2 && d.ordinal <= 100
+        && d.publishAt is timestamp && d.approved == true
+        && d.key is string && d.key.matches('^[A-Za-z0-9+/]{43}=$')
+        && d.iv is string && d.iv.matches('^[A-Za-z0-9+/]{16}$')
+        && d.ciphertext is string && d.ciphertext.size() > 0 && d.ciphertext.size() <= 300000
+        && d.digest is string && d.digest.matches('^[0-9a-f]{64}$');
+    }
+    match /site_house_roman_queue/{id} {
+      allow read: if siteOwner();
+      allow create: if siteOwner() && validChapter(id, request.resource.data)
+        && request.resource.data.publishAt > request.time
+        && existsAfter(chapterReleasePath(id))
+        && getAfter(chapterReleasePath(id)).data == request.resource.data;
+      allow update: if false;
+      allow delete: if siteOwner() && resource.data.publishAt > request.time
+        && !existsAfter(chapterReleasePath(id));
+    }
+    match /site_house_roman_release/{id} {
+      // Both the encryption key and sealed body stay inaccessible until the
+      // actual server request time, even with a forged local time or direct URL.
+      allow get: if siteOwner() || (houseOpen() && resource.data.approved == true
+        && resource.data.publishAt <= request.time);
+      allow list: if siteOwner();
+      allow create: if siteOwner() && validChapter(id, request.resource.data)
+        && request.resource.data.publishAt > request.time
+        && existsAfter(chapterOwnerPath(id))
+        && getAfter(chapterOwnerPath(id)).data == request.resource.data;
+      allow update: if false;
+      allow delete: if siteOwner() && resource.data.publishAt > request.time
+        && !existsAfter(chapterOwnerPath(id));
+    }
+
     match /site_img/{id} {
       allow read: if true;
       allow write: if siteOwner();

@@ -3,6 +3,7 @@ import { episodeStore, localEpisodes } from './episode-control.js';
 import { firebaseConfig } from '../../js/firebase-config.js';
 import { LOCAL, LS, loadLocal } from '../data.js';
 import { openHouseStore } from '../house-notes.js';
+import { openChapterQueue } from './chapter-queue.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
@@ -43,7 +44,7 @@ async function firebase() {
   const ref = (c, id) => F.doc(db, c, id);
   return {
     local: false, episodes:episodeStore(db,F,auth),
-    house: openHouseStore(db,F),
+    house: openHouseStore(db,F), chapters:openChapterQueue(db,F),
     onUser(cb) { A.onAuthStateChanged(auth, cb); },
     signIn: (email, pw) => A.signInWithEmailAndPassword(auth, email, pw),
     reset: (email) => A.sendPasswordResetEmail(auth, email),

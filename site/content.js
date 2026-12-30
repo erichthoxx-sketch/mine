@@ -1155,11 +1155,14 @@ export function renderHouse(c, imgs, note = '') {
     <small>Новые записки будут отмечены в библиотеке в этом браузере.</small></section>` };
 }
 
-export function renderReader(raw, imgs = {}, key = '', standalone = null) {
+export function renderReader(raw, imgs = {}, key = '', standalone = null, {catalog = false} = {}) {
   const c = normalize(raw);
-  const b = standalone || findBook(c, key);
-  const back = standalone ? './?vysotka' : b && bookHref(b);
-  const blocks = b ? fragBlocks(b.frag) : [];
+  const detached = standalone && !catalog;
+  const b = detached ? standalone : findBook(c, key);
+  const back = detached ? './?vysotka' : b && bookHref(b);
+  // Keep verified chapter text outside legacy metadata normalization; retain normal catalogue metadata and links.
+  const manuscript = catalog && b && standalone?.id === b.id ? standalone.frag : b?.frag;
+  const blocks = b ? fragBlocks(manuscript) : [];
   if (!blocks.length) return null;
   const authors = bookAuthors(b, c.name || 'Автор');
   const shown = new Set(renderSite(c, imgs).shown);
@@ -1171,7 +1174,7 @@ export function renderReader(raw, imgs = {}, key = '', standalone = null) {
     title: `${plain(b.title)} — ${houseNovel ? 'роман' : 'фрагмент'} · ${authors.join(' + ')}`,
     ...chrome(c, c.blocks.filter((x) => shown.has(x.id))),
     main: `<section class="rd"><div class="wrap rd-in">
-      <div class="rd-top"><a class="rd-back" aria-label="${standalone ? 'В Высотку' : 'К книге'}" href="${back}">←</a>
+      <div class="rd-top"><a class="rd-back" aria-label="${detached ? 'В Высотку' : 'К книге'}" href="${back}">←</a>
         <span>${esc(plain(b.title))}</span><button data-rd="mark" aria-label="Закладка" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5z"/></svg></button></div>
       <header class="rd-h"><div class="lbl">${houseNovel ? 'Роман' : 'Ознакомительный фрагмент'}${b.age ? ' · ' + esc(b.age) : ''}</div>
         ${blocks[0].h ? '' : `<h1>${fmt(b.title, false)}</h1>`}${authors.length > 1 ? `<div class="lbl">${esc(authors.join(' + '))}</div>` : ''}</header>
@@ -1183,7 +1186,7 @@ export function renderReader(raw, imgs = {}, key = '', standalone = null) {
       <div class="rd-end"><p class="rd-br" aria-hidden="true">* * *</p><div class="lbl">${houseNovel ? 'Вы дочитали доступный текст' : 'Конец фрагмента'}</div>
         <h2>${fmt(links.length ? c.rdTitle || DEFAULT_CONTENT.rdTitle : 'Продолжение *следует*', false)}</h2>
         ${links.length ? `<p>${fmt(rdEndText(c, b, links[0][0]), false)}</p><div class="buy">${links.map(([n, u], i) => `<a class="btn ${i ? 'btn-line' : 'btn-dark'}" href="${esc(u)}"${ext(u)}>${i ? esc(n) : esc(ctaText(b, links))}</a>`).join('')}</div>` : ''}
-        <a class="lnk" href="${back}">${standalone ? 'Вернуться в Высотку' : 'Вернуться к книге'}</a>
+        <a class="lnk" href="${back}">${detached ? 'Вернуться в Высотку' : 'Вернуться к книге'}</a>
       </div>
     </div></section><div class="rd-prog" aria-hidden="true"><i></i></div>`,
     colors: colors(c),
