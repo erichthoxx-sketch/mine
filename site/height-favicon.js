@@ -5,9 +5,10 @@ const catSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 48" fill
 </svg>`;
 // SVG встраивается в URI: зеркало сайта копирует JS, JPEG и PNG, но не SVG.
 export const heightCat = 'data:image/svg+xml,' + encodeURIComponent(catSvg);
-// Для вкладки та же линия с подложкой, читаемой и на светлой, и на темной теме.
-const svg = catSvg.replace('viewBox="0 0 42 48"', 'viewBox="-3 0 48 48"')
-  .replace('<path', '<rect x="-3" width="48" height="48" rx="9" fill="#faf8f3" stroke="none"/><path');
+// Та же форма без подложки: плотный квадратный кадр и более четкая линия для 16px.
+const svg = catSvg.replace('viewBox="0 0 42 48"', 'viewBox="-0.35 0.3 46.5 46.5"')
+  .replace('stroke-width="2.65"', 'stroke-width="3.5"')
+  .replace('<path', '<style>@media (prefers-color-scheme: dark){path{stroke:#f4eddf}}</style><path');
 export const heightFavicon = 'data:image/svg+xml,' + encodeURIComponent(svg);
 const contexts = new WeakMap();
 
