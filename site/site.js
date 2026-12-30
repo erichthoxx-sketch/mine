@@ -1,6 +1,7 @@
-import { mountEpisode, clearEpisode, previewEpisode } from './episode.js';
+import { sampleKey, storyOf, textAvailable } from './house-reading.js';
+import { mountEpisode, clearEpisode, previewEpisode, publicSample } from './episode.js';
 import { setHeightFavicon } from './height-favicon.js';
-import { housePreviewBooks, houseSlots, renderHousePreview } from './house-preview.js';
+import { housePreviewBooks, houseSlots, renderHousePreview, connectHouse } from './house-preview.js';
 import { reader, readingShelf, remember, readState } from './reading.js';
 // Сайт автора: главная или страница книги (?kniga=адрес). Сначала — сохранённое в браузере (мгновенно), потом свежее.
 import { publicContent } from './public.js';
@@ -28,6 +29,14 @@ let current = null; // что сейчас на экране — нужно фо
 let shownImgs = {};
 // Личный кабинет читателя (вход в шапке, ./?kabinet) — подгружается отдельно, основной сайт его не ждёт
 const qs = new URLSearchParams(location.search);
+if (!preview && qs.get('episode') === 'book' && !readKey) {
+  qs.delete('episode');
+  qs.set('chitat',sampleKey);
+  readKey = sampleKey;
+  history.replaceState(null,'','./?'+qs);
+}
+const samplePage = !preview && readKey === sampleKey;
+let readingRequest = 0;
 let cab = null;
 // кабинет грузится, только если он включён в админке («Кабинет» → «Показывать личный кабинет на сайте»)
 let cabLoading = false;
@@ -58,7 +67,7 @@ function metrika(c) {
 // Цели: «Читать» (переход на площадку), подписка, подарок, Telegram — видны в «Директе» → Аналитика → Сайт
 const goal = (name, params) => { if (ymId && window.ym) window.ym(Number(ymId), 'reachGoal', name, params); };
 
-function show(content, imgs) {
+function show(content, imgs, sample) {
   if (!preview) {
     content = publicContent(content, trustedHouse);
     housePage = content.houseOn && qs.has('vysotka') && !bookKey && !readKey && !privacyPage && !cabPage;
@@ -70,6 +79,17 @@ function show(content, imgs) {
   set('--day', day); set('--night', night); set('--soft', soft);
   if (!cabPage) metrika(current);
   let r = readKey ? renderReader(current, imgs || {}, readKey) : bookKey ? renderBook(current, imgs || {}, bookKey) : privacyPage ? renderPrivacy(current, imgs || {}) : null;
+  if (samplePage) {
+    if (sample) r = renderReader(current, imgs || {}, readKey, sample);
+    else {
+      r = renderSite(current, imgs || {});
+      const message = sample === null
+        ? 'Сейчас текст недоступен. <a class="lnk" href="./">На главную</a>'
+        : 'Открываем книгу…';
+      r.main = '<section class="wrap sec" role="status">'+message+'</section>';
+      r.title = 'Чтение · ' + c.name;
+    }
+  }
   if (housePage && c.houseOn) {
     r = renderHouse(c, imgs || {}, qs.get('vysotka'));
     if (preview) {
@@ -78,7 +98,7 @@ function show(content, imgs) {
       if (book) r = { ...book, main:'<div class="wrap"><button class="hp-back" type="button" data-hp-back>← К Высотке</button></div>' + book.main };
       else r.main = renderHousePreview(c, imgs || {}, housePreviewSlots);
     } else if (!c.houseNotes.some(n=>n.id===qs.get('vysotka'))) {
-      r.main = renderHousePreview(c, imgs || {}, housePreviewSlots, {publicView:true});
+      r.main = renderHousePreview(c, imgs || {}, housePreviewSlots, {publicView:true,state:readState()});
     }
   }
   if (preview && shelfPreview) {
@@ -89,7 +109,7 @@ function show(content, imgs) {
   }
   if (!r && readKey) r = renderBook(current, imgs || {}, readKey); // фрагмента нет — страница книги
   const isBook = !!r && !!bookKey && !readKey;
-  const visibleBook = (isBook || readKey) && findBook(c, readKey || bookKey);
+  const visibleBook = sample || ((isBook || readKey) && findBook(c, readKey || bookKey));
   // Выбор касается только реально доступной Высотки, не главной и не остальных книг.
   const heightBook = visibleBook && String(visibleBook.series || '').trim().toLowerCase() === 'высотка';
   setHeightFavicon('page', !!(c.houseOn && (housePage || heightBook)));
@@ -119,10 +139,22 @@ function show(content, imgs) {
     else $('top').insertAdjacentHTML('beforeend',r.housePromo);
   }
   $('foot').innerHTML = r.foot;
-  if (preview && episodeArt && (housePreviewHome || housePage)) previewEpisode($('top'),episodeArt);
-  if (!preview && !cabPage && !privacyPage && !readKey) mountEpisode($('top'),c,trustedHouse,bookKey,goal);
+  const renderStories = story => {
+    const hp = $('top').querySelector('.hp');
+    if (!hp) return;
+    const open = hp.querySelector('.hp-shelf')?.open;
+    const expanded = hp.querySelector('.hp-show-full');
+    hp.outerHTML = renderHousePreview(c, imgs || {}, housePreviewSlots,
+      { publicView:!preview, story, state:preview?{}:readState() });
+    connectHouse($('top'));
+    if (open) $('hp-komorka').open = true;
+    if (expanded) $('top').querySelector('[data-hp-toggle]')?.click();
+  };
+  if (housePage) connectHouse($('top'));
+  if (preview && episodeArt && (housePreviewHome || housePage)) previewEpisode($('top'),episodeArt,c,renderStories);
+  if (!preview && !cabPage && !privacyPage && !readKey) mountEpisode($('top'),c,trustedHouse,bookKey,goal,renderStories);
   // заголовок вкладки, собранный для поисковиков (scripts/site-seo.mjs), не перебиваем — он полнее
-  const bookCanonical = visibleBook ? canonicalBook(visibleBook, publishedRoutes) : '';
+  const bookCanonical = visibleBook && !sample ? canonicalBook(visibleBook, publishedRoutes) : '';
   const effectiveCanonical = housePage && c.houseOn ? ('?vysotka=' + encodeURIComponent(qs.get('vysotka') || '')) : bookCanonical || (privacyPage && c.privacy ? (publishedRoutes.privacy ? '/privacy/' : '/?privacy') : readKey || privacyPage || cabPage ? '' : '/');
   const isMatchingStatic = seoPage && !readKey && !privacyPage && !cabPage && !housePage && staticCanonical === location.origin + effectiveCanonical && location.pathname === effectiveCanonical;
   if (!isMatchingStatic) document.title = isBook && visibleBook && !preview ? seoTitle(visibleBook, c.name || 'Автор') : r.title;
@@ -139,7 +171,7 @@ function show(content, imgs) {
     const m = f.querySelector('.sub-msg'); m.hidden = false; m.innerHTML = done === 'wait' ? waitHtml(normalize(current)) : giftHtml(normalize(current));
   }
   pismoNote(normalize(current));
-  reader(findBook(c, readKey), preview, goal);
+  reader(sample || findBook(c, readKey), preview, goal);
   if (!preview) { enhance(c); if (housePage && c.houseOn) showHouseNewsletter(c); }
   if (cabPage && cp && location.hash === '#friday') document.getElementById('friday')?.scrollIntoView();
   setTimeout(popArm, 0);
@@ -220,8 +252,40 @@ function toHash() {
   document.getElementById(location.hash.slice(1))?.scrollIntoView();
 }
 
+// В админке читалка открывается внутри предпросмотра и не записывает личную закладку.
+let previewTextRequest = 0;
+function previewText(book) {
+  const result = renderReader(current,shownImgs,'',book);
+  if (!result) return;
+  const y = scrollY;
+  $('top').innerHTML = result.main;
+  reader(book,true,goal);
+  for (const a of $('top').querySelectorAll('.rd-back,.rd-end>.lnk')) a.onclick = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    show(current,shownImgs);
+    scrollTo({top:y,behavior:'instant'});
+  };
+  scrollTo({top:0,behavior:'instant'});
+}
+
 const SHOPS = /litnet|litres|litmarket|litgorod|author\.today|bookmate|ozon|wildberries/i;
 document.addEventListener('click', (e) => {
+  const shelf = document.querySelector('.hp-shelf[open]');
+  if (shelf && !shelf.contains(e.target)) shelf.open = false;
+  if (preview && (housePage || housePreviewHome)) {
+    const a = e.target.closest('a[href^="./?chitat="]');
+    if (a) {
+      e.preventDefault();
+      const key = new URL(a.href).searchParams.get('chitat');
+      const book = normalize(current).books.find(b => b.url === key || b.id === key);
+      if (textAvailable(book)) previewText(book);
+      else if (key === sampleKey && episodeArt) {
+        parent.postMessage({kind:'vn-text',request:++previewTextRequest}, location.origin);
+      }
+      return;
+    }
+  }
   const out = e.target.closest('a[href^="http"]');
   if (out && !preview) {
     const h = out.hostname || '';
@@ -252,7 +316,7 @@ document.addEventListener('click', (e) => {
     if (expand) {
       const open = expand.closest('.hp-building').classList.toggle('hp-show-full');
       expand.setAttribute('aria-expanded', String(open));
-      expand.textContent = open ? 'Свернуть Дом' : 'Показать весь Дом';
+      expand.textContent = open ? 'Свернуть Дом ↑' : 'Весь Дом ↓';
       return;
     }
   }
@@ -395,7 +459,15 @@ document.addEventListener('submit', async (e) => {
 if (preview) {
   // Предпросмотр в админке: содержимое и что показать (главную или книгу) приходят из окна админки
   addEventListener('message', (e) => {
-    if (e.source !== parent || e.origin !== location.origin || !e.data || e.data.kind !== 'site') return;
+    if (e.source !== parent || e.origin !== location.origin || !e.data) return;
+    if (e.data.kind==='vn-text' && episodeArt && e.data.request===previewTextRequest) {
+      if (typeof e.data.frag === 'string' && e.data.frag) {
+        previewText({...storyOf(normalize(current),episodeArt,true).entry, frag:e.data.frag});
+      } else alert('Не удалось открыть текст книги. Обновите предпросмотр.');
+      return;
+    }
+    if (e.data.kind !== 'site') return;
+    previewTextRequest++;
     const was = readKey + ':' + bookKey + ':' + housePage + ':' + shelfPreview;
     bookKey = e.data.book || '';
     readKey = e.data.reader ? bookKey : '';
@@ -411,7 +483,8 @@ if (preview) {
 } else {
   let cached = null;
   if (!LOCAL) try { cached = JSON.parse(localStorage.getItem(CACHE) || 'null'); } catch { /* нет кэша */ }
-  if (cached) { show(cached.content, cached.imgs); toHash(); }
+  if (samplePage) $('top').innerHTML = '<section class="wrap sec" role="status">Открываем книгу…</section>';
+  else if (cached) { show(cached.content, cached.imgs); toHash(); }
   const savePublicSnapshot = (d) => {
     if (LOCAL) return;
     const content = publicContent(d.content); // never cache authenticated note contents or visibility
@@ -422,6 +495,18 @@ if (preview) {
     trustedHouse = d.houseV1 || null;
     currentPublicBase = d.content;
     const visibleContent = publicContent(d.content, trustedHouse);
+    if (samplePage) {
+      const request = ++readingRequest;
+      const catalog = findBook(visibleContent,readKey);
+      if (textAvailable(catalog)) {
+        show(d.content,d.imgs,catalog);
+        return;
+      }
+      publicSample(visibleContent,trustedHouse).catch(()=>null).then(book => {
+        if (request === readingRequest) show(d.content,d.imgs,book);
+      });
+      return;
+    }
     if (force || !current || JSON.stringify(visibleContent) !== JSON.stringify(current) || JSON.stringify(d.imgs) !== JSON.stringify(shownImgs)) {
       show(d.content,d.imgs);
     }
@@ -434,12 +519,12 @@ if (preview) {
     cached = {imgs:d.imgs};
   }).catch(() => {
     if (n < 2) setTimeout(() => fresh(n + 1), 2500 * (n + 1));
-    else if (!cached) { show(null, {}); toHash(); }
+    else if (!cached || samplePage) { show(null, {}, null); toHash(); }
   });
   fresh(0);
   const withdraw=()=>{
     if(!trustedHouse?.visible)return;
-    clearEpisode();trustedHouse=null;show(currentPublicBase,shownImgs);
+    readingRequest++;clearEpisode();trustedHouse=null;show(currentPublicBase,shownImgs,null);
   };
   addEventListener('pagehide',withdraw);
   addEventListener('pageshow',event=>{if(event.persisted)fresh(0)});

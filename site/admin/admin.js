@@ -1,5 +1,5 @@
 import { episodeControls, changeEpisode } from './episode-control.js';
-import { closeEpisode, banner, matches } from '../episode.js';
+import { closeEpisode, banner, matches, episodeText } from '../episode.js';
 import { trialStore } from './trial.js';
 const params = new URLSearchParams(location.search);
 const trial = params.has('demo');
@@ -43,7 +43,17 @@ async function checkVersion() {
 }
 if (!trial && MY_V && MY_V !== '__V__') { setInterval(checkVersion, 120000); addEventListener('focus', checkVersion); }
 // «Мастерская» могла обновить книги сайта (аннотация, фрагмент) — при возвращении во вкладку берём свежее, если здесь ничего не правится
+// При возврате из iframe в панель событие focus опережает click. Если перерисовать
+// панель в этот момент, нажатая кнопка будет удалена до срабатывания.
+let fromHousePreview = false;
+addEventListener('blur', () => {
+  fromHousePreview = S.tab === 'house' && document.activeElement?.id === 'pv';
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) fromHousePreview = false;
+});
 addEventListener('focus', async () => {
+  if (fromHousePreview) { fromHousePreview = false; return; }
   if (trial || S.phase !== 'ready' || S.save !== 'ok' || document.activeElement?.matches?.('input,textarea')) return;
   if (S.tab === 'house') refreshHouse();
   try {
@@ -355,7 +365,7 @@ function houseTab() {
       <button type="button" class="btn line" data-act="houseAnnouncement"${disabled || (!h.ready?' disabled':'')}>Сохранить анонс</button>
     </fieldset>
     <fieldset><legend>Книги и порядок окон</legend>
-      ${bookRows?`<ol class="house-rail">${bookRows}</ol>`:'<p class="note">В цикле пока нет книг. Справа показаны демонстрационные окна.</p>'}
+      ${bookRows?`<ol class="house-rail">${bookRows}</ol>`:`<p class="note">В каталоге пока нет книг цикла. ${h.epCover?'Для первого окна используется начало из эпизода.':'В предпросмотре видны демонстрационные окна.'}</p>`}
       <div class="house-rail-actions"><label class="f"><span>Добавить из каталога</span><select id="house-book-choice"><option value="">Выберите книгу</option>${choices}</select></label><button type="button" class="btn line" data-act="houseBookAdd"${choices?'':' disabled'}>Добавить</button></div>
     </fieldset>
     <fieldset><legend>Записки</legend>
@@ -1062,8 +1072,16 @@ function preview(goto) {
 }
 addEventListener('message',e=>{
   if(e.origin!==location.origin || e.source!==document.getElementById('pv')?.contentWindow ||
-     e.data?.kind!=='vn-preview' || S.tab!=='house' || !S.house.epCover || !['margo','roman','book'].includes(e.data.role))return;
-  changeEpisode(S,renderEditor,e.data.role);
+     S.tab!=='house' || !S.house.epCover)return;
+  if(e.data?.kind==='vn-text' && Number.isSafeInteger(e.data.request)){
+    const house=S.house;
+    episodeText(house.episode.data).catch(()=>'').then(frag=>{
+      if(S.house===house && S.tab==='house' && e.source===document.getElementById('pv')?.contentWindow)
+        e.source.postMessage({kind:'vn-text',request:e.data.request,frag},location.origin);
+    });
+  }else if(e.data?.kind==='vn-preview' && ['margo','roman'].includes(e.data.role)){
+    changeEpisode(S,renderEditor,e.data.role);
+  }
 });
 addEventListener('message', (e) => { if (e.origin === location.origin && e.data?.kind === 'ready') { pvReady = true; preview(); } });
 

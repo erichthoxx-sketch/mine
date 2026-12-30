@@ -32,7 +32,7 @@ test('two first windows are in different halves and columns; no duplicate slots'
     assert.ok(slots[0]<6 && slots[1]>=6);
     assert.notEqual(slots[0]%3,slots[1]%3);
   }
-  assert.notDeepEqual(houseSlots(()=>0),houseSlots(()=>.99));
+  assert.deepEqual(houseSlots(),houseSlots());
 });
 
 test('the travelling cat is one clickable entrance in the launch preview; normal rendering stays gated', () => {
@@ -46,7 +46,9 @@ test('the travelling cat is one clickable entrance in the launch preview; normal
   assert.equal((publicView.match(/data:image\/svg\+xml,/g) || []).length, 1);
   assert.match(publicView, /<a class="lnk hp-home-entry" href="\.\/\?vysotka"><img/);
   assert.doesNotMatch(publicView, /data-hp-open/);
-  assert.doesNotMatch(renderHousePreview(c,{}), /M13%2025%20C7%2020/);
+  const height = renderHousePreview(c,{});
+  assert.equal((height.match(/M13%2025%20C7%2020/g) || []).length,1);
+  assert.doesNotMatch(height, /<svg|house-cat.png|hp-cat-mark|hp-roof-cat/);
   assert.doesNotMatch(houseCard(c), /M13%2025%20C7%2020/);
 });
 
@@ -64,6 +66,50 @@ test('Высотка: приглашение открыть окна обращ�
   const c=normalize(structuredClone(DEFAULT_CONTENT));
   c.books[0].series='Высотка';
   const page=renderHousePreview(c,{},houseSlots(),{publicView:true});
-  assert.match(page,/Загляните в светящиеся окна/);
+  assert.match(page,/Загляните в окно/);
   assert.doesNotMatch(page,/Загляни в светящиеся окна/);
+});
+
+import { storyOf, sampleText, sampleKey } from '../site/house-reading.js';
+import { renderReader } from '../site/content.js';
+const art={title:'Роман с проживанием',hook:'Издание'};
+const previewBook={id:'r',url:'book',title:'Роман *с проживанием*',series:'Высотка',seriesNo:1};
+test('Открытый выпуск без карточки получает ровно одно окно и штатную читалку',()=>{
+  const c = sample(), story=storyOf(c,art);
+  const view=renderHousePreview(c,{},houseSlots(),{publicView:true,story});
+  assert.equal((view.match(/hp-window hp-lit/g)||[]).length,1);
+  assert.equal((view.match(/href="\.\/\?chitat=vysotka-01"/g)||[]).length,2);
+  assert.doesNotMatch(view,/Демо|Следить|Коморка<\/h2>|место для обложки|episode=book|Записки/);
+  const book={...story.entry,frag:'Пролог\nТекст'};
+  const reader=renderReader(c,{},sampleKey,book);
+  assert.match(reader.main,/class="rd-txt"/);
+  assert.match(reader.main,/data-rd="contents"/);
+  assert.match(reader.main,/href="\.\/\?vysotka"/);
+  assert.doesNotMatch(reader.main,/\?kniga=|episode-player/);
+});
+test('Открытый текст каталога имеет приоритет. У скрытых книг нет окон и следов закладок',()=>{
+  const b = {...previewBook,frag:'Пролог\nМой текст',litnet:'https://litnet.com/'};
+  const c={...sample(),books:[{...b,id:'hidden',title:'Тайна',hidden:true},b]};
+  const story=storyOf(c,art);
+  assert.match(houseHomeCard({...c,houseOn:true}),/href="\.\/\?chitat=book">Читать/);
+  const view=renderHousePreview(c,{},houseSlots(),{publicView:true,story,state:{marks:{r:0,hidden:0}}});
+  assert.equal(story.href,'./?chitat=book');
+  assert.equal((view.match(/hp-window hp-lit/g)||[]).length,1);
+  assert.match(view,/href="\.\/\?chitat=book&amp;mark=1"/);
+  assert.doesNotMatch(view,/Тайна|https:\/\/litnet|episode=book/);
+  assert.equal(storyOf({books:[{...b,frag:'Пролог'}]},art).href,'./?chitat=vysotka-01');
+});
+test('Свое окно для каждой истории и сохранение порядка при повторном визите',()=>{
+  const c={...sample(),books:Array.from({length:19},(_,i)=>({...previewBook,id:'b'+i,url:'b'+i,title:'Книга '+i,frag:'Отрывок',seriesNo:19-i}))};
+  const render=()=>renderHousePreview(c,{},houseSlots(),{publicView:true});
+  const page=render();
+  assert.equal(page,render());
+  assert.equal((page.match(/hp-window hp-lit/g)||[]).length,19);
+  assert.ok(page.indexOf('?chitat=b18"')<page.indexOf('?chitat=b17"'));
+  for(const b of c.books) assert.equal(page.split('href="./?chitat='+b.url+'"').length-1,2);
+});
+test('При разборе выпуска в текст попадают только две книжные части, без игровых реплик',()=>{
+  const fixture=', book={"prologue":["А"],"chapter":["Б"],"bonus":"скрыто"};\n';
+  assert.equal(sampleText(fixture),'Пролог\nА\nГлава 1. Моя недвижимость\nНеделей раньше\nБ');
+  assert.throws(()=>sampleText(', book={"prologue":[]};\n'));
 });

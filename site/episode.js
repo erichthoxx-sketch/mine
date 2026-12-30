@@ -2,13 +2,13 @@
 import { release } from './episode-version.js';
 import { firebaseConfig } from '../js/firebase-config.js';
 import { mountLayout } from './episode-layout.js';
-import { fragBlocks, bookLinks, esc } from './content.js';
+import { storyOf, readLink, sampleText, textAvailable } from './house-reading.js';
 import { trackedEpisodeBlob, attachEpisodeGoals } from './episode-metrika.js';
 import { setHeightFavicon } from './height-favicon.js';
 import { formalEpisodeBlob } from './episode-copy.js';
 import { transparentEpisodeMarkBlob } from './episode-mark.js';
 
-const url = new URL(import.meta.url), roles = ['margo','roman','book'];
+const url = new URL(import.meta.url), roles = ['margo','roman'];
 const publicPath = 'https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
   '/databases/(default)/documents/site/episode01?key=' + encodeURIComponent(firebaseConfig.apiKey);
 const decode = s => Uint8Array.from(atob(s),c=>c.charCodeAt(0));
@@ -30,8 +30,12 @@ async function openPart(data,kind){
   if (!r.ok)throw Error('package');
   const raw=(await r.text()).trim();
   if(!raw.startsWith('//'))throw Error('format');
-  const sealed=decode(raw.slice(2));
-  await check(sealed,release.hashes[kind]);
+  return decryptPart(data,kind,raw.slice(2),release.hashes[kind]);
+}
+async function decryptPart(data,kind,payload,expected){
+  if(!matches(data))throw Error('version');
+  const sealed=decode(payload);
+  await check(sealed,expected);
   const key=await crypto.subtle.importKey('raw',decode(data.key),'AES-GCM',false,['decrypt']);
   return crypto.subtle.decrypt({name:'AES-GCM',iv:sealed.subarray(0,12),
     additionalData:new TextEncoder().encode(data.edition+'/'+kind)},key,sealed.subarray(12));
@@ -111,8 +115,33 @@ export async function playEpisode(data,role,preview=false,source='',goal){
     dialog.querySelector('p').textContent='Не удалось открыть историю. Проверьте соединение и обновите страницу.';
   }
 }
-const plain=s=>String(s||'').replaceAll('*','').trim().replace(/\s+/g,' ').toLowerCase();
-export async function mountEpisode(root,c,house,bookKey,goal){
+// Читалка не загружает снимки и плеер. В новом выпуске без отдельного текста
+// можно прочесть те же два раздела из проверенного пакета, не запуская игру.
+async function readingPart(data) {
+  const {packet} = await import('./episode-sample.js' + url.search);
+  if (packet.edition !== data.edition) {
+    const {title} = await banner(data);
+    return {title,frag:sampleText(await (await readerBlob(data)).text())};
+  }
+  const bytes = await decryptPart(data,'text',packet.payload,packet.hash);
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).json();
+}
+export async function episodeText(data) {
+  return (await readingPart(data)).frag;
+}
+export async function publicSample(c, house) {
+  if (!c.houseOn || house?.visible !== true) return null;
+  const data = await readKey();
+  if (!data) return null;
+  const {title,frag} = await readingPart(data);
+  const {book,entry} = storyOf(c,{title});
+  if (textAvailable(book)) return book;
+  if ((await readKey())?.key !== data.key) return null;
+  return {...entry, frag};
+}
+
+export async function mountEpisode(root,c,house,bookKey,goal,renderStories){
   const now=++epoch;
   if(!c.houseOn || house?.visible!==true){closeEpisode(false);return}
   const role=new URLSearchParams(location.search).get('episode');
@@ -121,16 +150,13 @@ export async function mountEpisode(root,c,house,bookKey,goal){
     const data=await readKey();
     if(now!==epoch)return;
     if(!data){closeEpisode(false);return}
-    const {title,photo,hook}=await banner(data);
+    const art=await banner(data);
     if(now!==epoch)return;
-    const book=c.books.find(b=>!b.hidden && plain(b.series)==='высотка' && plain(b.title)===plain(title));
-    const shop=book && bookLinks(book).find(([,href])=>href.startsWith('https://'));
-    const direct=book?.url && fragBlocks(book.frag).some(row=>row.p) ? './?chitat='+encodeURIComponent(book.url) : '';
-    const read=direct?'<a class="btn btn-dark" href="'+esc(direct)+'">Читать начало</a>':
-      shop?'<a class="btn btn-dark" target="_blank" rel="noopener" href="'+esc(shop[1])+'">Читать · '+esc(shop[0])+'</a>':'';
-    const play=(role,label)=>'<a class="btn '+(role==='book'?'btn-dark':'btn-line')+'" href="./?episode='+role+'" data-vn-pov="'+role+'">'+label+'</a>';
-    mountLayout(root,{book,photo,read,play,goal,title,hook},bookKey);
-    if(roles.includes(role) && !player && !failed) await playEpisode(data,role,false,direct,goal);
+    const story=storyOf(c,art);
+    const play=(role,label)=>'<a class="btn btn-line" href="./?episode='+role+'" data-vn-pov="'+role+'">'+label+'</a>';
+    if(root.querySelector('.hp-books'))renderStories(story);
+    mountLayout(root,{...art,book:story.book,read:readLink(story.href),play,goal},bookKey);
+    if(roles.includes(role) && !player && !failed) await playEpisode(data,role,false,story.href,goal);
   }catch{if(now===epoch)closeEpisode(false)}
 }
 export function clearEpisode(){
@@ -138,10 +164,12 @@ export function clearEpisode(){
   closeEpisode(false);
 }
 
-// В предпросмотр передается только обложка, без ключа и рукописи.
-export function previewEpisode(root,art){
+// В предпросмотр передается обложка. Текст запрашивается отдельно, ключ остается в админке.
+export function previewEpisode(root,art,c,renderStories){
   if(typeof art.photo!=='string' || !art.photo.startsWith('data:image/webp;base64,'))return;
-  const play=(role,label)=>'<button type="button" class="btn '+(role==='book'?'btn-dark':'btn-line')+'" data-vn-pov="'+role+'">'+label+'</button>';
-  mountLayout(root,{photo:art.photo,title:art.title,hook:art.hook,play,
+  const story=storyOf(c,art,true);
+  if(root.querySelector('.hp-books'))renderStories(story);
+  const play=(role,label)=>'<button type="button" class="btn btn-line" data-vn-pov="'+role+'">'+label+'</button>';
+  mountLayout(root,{...art,book:story.book,read:readLink(story.href),play,preview:true,
     goal:(_,opt)=>parent.postMessage({kind:'vn-preview',role:opt.pov},location.origin)});
 }

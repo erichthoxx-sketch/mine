@@ -1127,10 +1127,12 @@ export function houseHomeCard(c, { preview = false } = {}) {
   const action = preview
     ? '<button class="lnk hp-home-entry" type="button" data-hp-open>' + entry + '</button>'
     : '<a class="lnk hp-home-entry" href="./?vysotka">' + entry + '</a>';
+  const volume = seriesBooks(c,'Высотка').find(b => fragBlocks(b.frag).some(row => row.p));
+  const read = volume ? '<a class="btn btn-dark" href="./?chitat='+encodeURIComponent(volume.url || volume.id)+'">Читать</a>' : '';
   return `<section class="house-card hp-home-promo"><div class="wrap">
     <div class="lbl">${preview ? 'Цикл мини-романов · предпросмотр' : 'Из жизни Высотки'}</div>
-    ${preview ? '<h2>Высотка</h2>' : '<h2>Записки <span class="it">консьержки</span></h2>'}
-    <p>${fmt(c.houseText)}</p>${action}</div></section>`;
+    <h2>${volume ? fmt(volume.title) : !preview && c.houseNotes?.length ? 'Записки <span class="it">консьержки</span>' : 'Высотка'}</h2>
+    <p>${fmt(c.houseText)}</p><div class="hp-read">${read}${action}</div></div></section>`;
 }
 
 export function renderHouse(c, imgs, note = '') {
@@ -1153,9 +1155,10 @@ export function renderHouse(c, imgs, note = '') {
     <small>Новые записки будут отмечены в библиотеке в этом браузере.</small></section>` };
 }
 
-export function renderReader(raw, imgs = {}, key = '') {
+export function renderReader(raw, imgs = {}, key = '', standalone = null) {
   const c = normalize(raw);
-  const b = findBook(c, key);
+  const b = standalone || findBook(c, key);
+  const back = standalone ? './?vysotka' : b && bookHref(b);
   const blocks = b ? fragBlocks(b.frag) : [];
   if (!blocks.length) return null;
   const authors = bookAuthors(b, c.name || 'Автор');
@@ -1166,7 +1169,7 @@ export function renderReader(raw, imgs = {}, key = '') {
     title: `${plain(b.title)} — фрагмент · ${authors.join(' + ')}`,
     ...chrome(c, c.blocks.filter((x) => shown.has(x.id))),
     main: `<section class="rd"><div class="wrap rd-in">
-      <div class="rd-top"><a class="rd-back" aria-label="К книге" href="${bookHref(b)}">←</a>
+      <div class="rd-top"><a class="rd-back" aria-label="${standalone ? 'В Высотку' : 'К книге'}" href="${back}">←</a>
         <span>${esc(plain(b.title))}</span><button data-rd="mark" aria-label="Закладка" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5z"/></svg></button></div>
       <header class="rd-h"><div class="lbl">Ознакомительный фрагмент${b.age ? ' · ' + esc(b.age) : ''}</div>
         ${blocks[0].h ? '' : `<h1>${fmt(b.title, false)}</h1>`}${authors.length > 1 ? `<div class="lbl">${esc(authors.join(' + '))}</div>` : ''}</header>
@@ -1178,7 +1181,7 @@ export function renderReader(raw, imgs = {}, key = '') {
       <div class="rd-end"><p class="rd-br" aria-hidden="true">* * *</p><div class="lbl">Конец фрагмента</div>
         <h2>${fmt(links.length ? c.rdTitle || DEFAULT_CONTENT.rdTitle : 'Продолжение *следует*', false)}</h2>
         ${links.length ? `<p>${fmt(rdEndText(c, b, links[0][0]), false)}</p><div class="buy">${links.map(([n, u], i) => `<a class="btn ${i ? 'btn-line' : 'btn-dark'}" href="${esc(u)}"${ext(u)}>${i ? esc(n) : esc(ctaText(b, links))}</a>`).join('')}</div>` : ''}
-        <a class="lnk" href="${bookHref(b)}">Вернуться к книге</a>
+        <a class="lnk" href="${back}">${standalone ? 'Вернуться в Высотку' : 'Вернуться к книге'}</a>
       </div>
     </div></section><div class="rd-prog" aria-hidden="true"><i></i></div>`,
     colors: colors(c),

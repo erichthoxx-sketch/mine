@@ -2,7 +2,7 @@ import { heightCat } from './height-favicon.js';
 import { bookHref, esc } from './content.js';
 
 // Подставляем только доступные данные. Ссылка с котом ведет в тот же Дом в режиме предпросмотра.
-export function mountLayout(root, { book, photo, read, play, goal, title, hook }, bookKey) {
+export function mountLayout(root, { book, photo, read, play, goal, title, hook, preview }, bookKey) {
   if (root.querySelector('[data-vn]')) return;
   const promo = root.querySelector('.hp-home-promo');
   const books = root.querySelector('.hp-content > .hp-books');
@@ -16,14 +16,13 @@ export function mountLayout(root, { book, photo, read, play, goal, title, hook }
     ? '<button class="vn-cat hp-home-entry" type="button" data-hp-open>' + menu + '</button>'
     : '<a class="vn-cat hp-home-entry" href="./?vysotka">' + menu + '</a>';
   const top = withCat => '<div class="vn-kicker">' + (withCat ? cat : '') + '<span>Визуальная новелла</span></div>';
-  const start = read || play('book','Читать начало');
   const margo = play('margo','Играть за Марго'), roman = play('roman','Играть за Романа');
   const lead = hook ? '<p>' + esc(hook) + '</p>' : '';
   const sides = place => `<section class="vn-pair" data-vn="${place}">
-    ${top(place !== 'house')}
+    ${top(true)}
     <h2>По обе стороны <em>стойки</em></h2>
     <p>Марго за стойкой. Роман в машине у подъезда. С кого начнем?</p>
-    <div class="vn-actions">${place === 'house' ? start : ''}${margo}${roman}</div>
+    <div class="vn-actions">${place === 'home' ? read : ''}${margo}${roman}</div>
   </section>`;
   if (promo) {
     // Книга на первом экране уже есть — второй портрет не нужен.
@@ -42,7 +41,7 @@ export function mountLayout(root, { book, photo, read, play, goal, title, hook }
           <div class="vn-copy">
             <h2 id="vn-title">${target ? '<a href="' + target + '">' + heading + '</a>' : heading}</h2>
             ${lead}
-            <div class="vn-actions">${start}${margo}</div>
+            <div class="vn-actions">${read}${margo}</div>
           </div>
         </div>
       </section>`;
@@ -57,10 +56,29 @@ export function mountLayout(root, { book, photo, read, play, goal, title, hook }
       }
     }
   } else if (books) {
-    books.insertAdjacentHTML('beforebegin', sides('house'));
-    const stub = root.querySelector('#hp-komorka > p');
-    if (stub) stub.outerHTML = `<div data-vn="shelf"><p>Здесь можно вернуться к своей закладке на этом устройстве.</p>
-      <div class="vn-actions">${play('margo','Марго')}${play('roman','Роман')}</div></div>`;
+    const game = root.querySelector('.hp-episode');
+    if (!game) return;
+    const shot = photo ? '<img alt="" src="'+esc(photo)+'" decoding="async">' : '';
+    game.innerHTML = `<section class="hp-game" data-vn="house">
+      ${shot}
+      <div><div class="vn-kicker"><span>Визуальная новелла</span></div>
+      <h3>По обе стороны <i>стойки</i></h3>
+      <div class="hp-roles">${margo}${roman}</div></div></section>`;
+    const image = game.querySelector('img');
+    if (image) image.addEventListener('error', () => image.remove(), {once:true});
+    const marks = root.querySelector('.hp-game-marks');
+    if (!preview && marks) {
+      marks.dataset.vn = 'shelf';
+      for (const [role, who] of [['margo','Марго'],['roman','Романа']]) {
+        let trail;
+        try { trail = JSON.parse(localStorage.getItem('vysotka.visit.2.' + role))?.trail; } catch {}
+        if (!Array.isArray(trail) || !trail.length) continue;
+        const action = trail.at(-1)==='final' ? 'К финалу за ' : 'Продолжить за ';
+        marks.insertAdjacentHTML('beforeend',play(role,action+who));
+        marks.lastElementChild.removeAttribute('class');
+        marks.parentNode.querySelector('p')?.remove();
+      }
+    }
   } else if (card && book && bookKey && (bookKey === book.url || bookKey === book.id)) {
     card.insertAdjacentHTML('afterend', '<div class="wrap">' + sides('book') + '</div>');
   }
