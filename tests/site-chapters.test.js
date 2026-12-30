@@ -84,7 +84,7 @@ test('synthetic and real catalogue routes preserve the verified manuscript exact
   const literal='Глава 2\nПока история пишется, пока история пишется.\n— пишется сейчас';
   const a=await sealChapter(2,'2026-12-31',literal);
   const c={...structuredClone(DEFAULT_CONTENT),houseOn:true};
-  const actual={...baseBook,id:'real-book',url:'roman-s-prozhivaniem'};
+  const actual={...baseBook,id:'real-book',slug:'roman-s-prozhivaniem',url:'roman-s-prozhivaniem'};
   const visible={...c,books:[...c.books,actual]};
   const fromServer=async url=>{
     const id=new URL(url).pathname.split('/').at(-1);
@@ -109,7 +109,7 @@ test('synthetic and real catalogue routes preserve the verified manuscript exact
   assert.match(standalone.main,/Вернуться в Высотку/);
   assert.match(catalogue.main,/aria-label="К книге" href="\.\/\?kniga=roman-s-prozhivaniem"/);
   assert.match(catalogue.main,/Вернуться к книге/);
-  const ordinary={...actual,id:'other',url:'other-book',series:'Другой цикл',title:'Другая книга',frag:literal};
+  const ordinary={...actual,id:'other',slug:'other-book',url:'other-book',series:'Другой цикл',title:'Другая книга',frag:literal};
   const mixed={...visible,books:[...visible.books,ordinary]};
   const regular=renderReader(mixed,{},ordinary.url);
   assert.match(regular.main,/Ознакомительный фрагмент/);
