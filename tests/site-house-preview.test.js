@@ -38,14 +38,24 @@ test('two first windows are in different halves and columns; no duplicate slots'
 test('the travelling cat is one clickable entrance in the launch preview; normal rendering stays gated', () => {
   const c = sample();
   const hidden = publicContent(c);
-  assert.doesNotMatch(renderSite(hidden).main, /hp-home-entry|vysotka-cat/);
+  assert.doesNotMatch(renderSite(hidden).main, /hp-home-entry|M13%2025%20C7%2020/);
   const preview = houseHomeCard(hidden, { preview:true });
-  assert.match(preview, /<button class="lnk hp-home-entry" type="button" data-hp-open><img[^>]*vysotka-cat\.svg[^>]*alt=""[^>]*><span>/);
+  assert.match(preview, /<button class="lnk hp-home-entry" type="button" data-hp-open><img[^>]*data:image\/svg\+xml,[^>]*alt=""[^>]*><span>/);
   assert.match(preview, /В Высотку/);
   const publicView = renderSite(publicContent(c, {visible:true})).main;
-  assert.equal((publicView.match(/vysotka-cat\.svg/g) || []).length, 1);
+  assert.equal((publicView.match(/data:image\/svg\+xml,/g) || []).length, 1);
   assert.match(publicView, /<a class="lnk hp-home-entry" href="\.\/\?vysotka"><img/);
   assert.doesNotMatch(publicView, /data-hp-open/);
-  assert.doesNotMatch(renderHousePreview(c,{}), /vysotka-cat/);
-  assert.doesNotMatch(houseCard(c), /vysotka-cat/);
+  assert.doesNotMatch(renderHousePreview(c,{}), /M13%2025%20C7%2020/);
+  assert.doesNotMatch(houseCard(c), /M13%2025%20C7%2020/);
+});
+
+
+test('Высотка: котик навигации — точно одобренный SVG, независимо от наличия файла на зеркале', async () => {
+  const { heightCat } = await import('../site/height-favicon.js');
+  const { readFileSync } = await import('node:fs');
+  assert.equal(decodeURIComponent(heightCat.split(',').slice(1).join(',')), readFileSync(new URL('../site/vysotka-cat.svg',import.meta.url),'utf8').trim());
+  const layout = readFileSync(new URL('../site/episode-layout.js',import.meta.url),'utf8');
+  assert.doesNotMatch(layout, /src="\.\/vysotka-cat\.svg"/);
+  assert.match(layout,/src="' \+ heightCat \+ '"/);
 });
