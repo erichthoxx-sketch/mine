@@ -364,3 +364,57 @@ test('пробный редактор читает только копию, не
   assert.deepEqual(ops,[{readOnly:true}]);
   assert.equal((await trialStore({load: async () => ({owner:'other'})}).load()).owner,'other');
 });
+
+test('Высотка: котик только в активной вкладке цикла/игры, прежние favicon возвращаются', async () => {
+  const { setHeightFavicon, heightFavicon } = await import('../site/height-favicon.js');
+  // Минимальный DOM head: проверяет узлы, а не подменяет глобальный document.
+  function fixture() {
+    const nodes = [];
+    const mk = (tag, rel='', href='') => ({
+      tag, rel, href,
+      setAttribute(k, v) { this[k] = v; },
+      replaceWith(n) { const at=nodes.indexOf(this); assert.notEqual(at,-1); nodes.splice(at,1,n); },
+      remove() { const at=nodes.indexOf(this); assert.notEqual(at,-1); nodes.splice(at,1); },
+    });
+    const old = [mk('link','icon','bear-32.png?13'),mk('link','icon','data:image/svg+xml,bear'),mk('link','apple-touch-icon','bear-180.png'),mk('link','stylesheet','site.css')];
+    nodes.push(...old);
+    const icons=()=>nodes.filter(n=>n.tag==='link' && n.rel.split(' ').includes('icon'));
+    return {doc:{ head:{querySelectorAll:icons,append:n=>nodes.push(n)},createElement:mk,createComment:()=>mk('comment')},old,icons,nodes};
+  }
+  const {doc,old,icons,nodes}=fixture();
+  setHeightFavicon('page',false,doc);
+  assert.deepEqual(nodes,old);
+  setHeightFavicon('page',true,doc);
+  assert.equal(icons().length,1);
+  const cat=icons()[0];
+  assert.equal(cat.href,heightFavicon);
+  assert.equal(cat.type,'image/svg+xml');
+  assert.equal(cat.sizes,'any');
+  assert.match(decodeURIComponent(heightFavicon), /M13 25 C7 20 7 15 13 10/);
+  assert.ok(nodes.includes(old[2]) && nodes.includes(old[3]),'иконка установки и CSS остаются');
+  setHeightFavicon('page',true,doc);
+  setHeightFavicon('player',true,doc);
+  assert.deepEqual(icons(),[cat]);
+  setHeightFavicon('player',false,doc);
+  assert.deepEqual(icons(),[cat],'закрытие игры на странице Высотки оставляет котика');
+  setHeightFavicon('page',false,doc);
+  assert.deepEqual(nodes,old,'исходные узлы и порядок восстановлены');
+  setHeightFavicon('player',true,doc);
+  assert.equal(icons()[0].href,heightFavicon);
+  setHeightFavicon('player',false,doc);
+  assert.deepEqual(nodes,old,'закрытие игры с главной возвращает исходный favicon');
+  const second=fixture();
+  setHeightFavicon('player',true,second.doc);
+  assert.deepEqual(nodes,old,'отдельный документ проигрывателя не меняет главную');
+  setHeightFavicon('player',false,second.doc);
+  assert.deepEqual(second.nodes,second.old);
+});
+
+test('Высотка: смена favicon подключена к видимому разделу и жизненному циклу проигрывателя', () => {
+  const site=readFileSync(new URL('../site/site.js',import.meta.url),'utf8');
+  const game=readFileSync(new URL('../site/episode.js',import.meta.url),'utf8');
+  assert.match(site,/setHeightFavicon\('page', !!\(c\.houseOn && \(housePage \|\| heightBook\)\)\)/);
+  assert.match(game,/dialog\.showModal\(\);\s*setHeightFavicon\('player',true\)/);
+  assert.match(game,/classList\.remove\('vn-playing'\);\s*setHeightFavicon\('player',false\)/);
+  assert.match(game,/setHeightFavicon\('player',true,frame\.contentDocument\)/);
+});
