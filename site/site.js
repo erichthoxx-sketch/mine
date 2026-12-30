@@ -80,9 +80,8 @@ function show(content, imgs, sample) {
   set('--day', day); set('--night', night); set('--soft', soft);
   if (!cabPage) metrika(current);
   // Released chapter text lives only in this rendering pass, never in currentPublicBase or the site cache.
-  const readerContent = sample && !samplePage && readKey && scheduledNovel(sample)
-    ? {...c, books:c.books.map(b=>b.id===sample.id?{...b,frag:sample.frag}:b)} : current;
-  let r = readKey ? renderReader(readerContent, imgs || {}, readKey) : bookKey ? renderBook(current, imgs || {}, bookKey) : privacyPage ? renderPrivacy(current, imgs || {}) : null;
+  const catalogueSample = sample && !samplePage && readKey && scheduledNovel(sample) ? sample : null;
+  let r = readKey ? renderReader(current, imgs || {}, readKey, catalogueSample, {catalog:!!catalogueSample}) : bookKey ? renderBook(current, imgs || {}, bookKey) : privacyPage ? renderPrivacy(current, imgs || {}) : null;
   if (samplePage) {
     if (sample) r = renderReader(current, imgs || {}, readKey, sample);
     else {
