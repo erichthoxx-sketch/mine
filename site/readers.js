@@ -60,6 +60,6 @@ export function readerError(e) {
   if (/invalid-email/.test(c)) return 'Проверьте почту — в адресе ошибка.';
   if (/weak-password/.test(c)) return 'Пароль слишком короткий — нужно от 6 знаков.';
   if (/too-many-requests/.test(c)) return 'Слишком много попыток. Подождите пару минут.';
-  if (/network/.test(c)) return 'Нет интернета — попробуйте ещё раз.';
-  return 'Не получилось. Попробуйте ещё раз.';
+  if (/network/.test(c)) return 'Нет интернета — попробуйте еще раз.';
+  return 'Не получилось. Попробуйте еще раз.';
 }
