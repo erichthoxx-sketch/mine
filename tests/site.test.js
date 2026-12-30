@@ -468,3 +468,23 @@ test('Высотка: favicon крупный, прозрачный, сохран
   const paths = svg => [...svg.matchAll(/<path d="([^"]+)"/g)].map(m=>m[1]);
   assert.deepEqual(paths(icon),paths(approved),'утолщение линии не меняет ее траекторию');
 });
+
+test('Высотка: шапка новеллы — прозрачная подложка, линия и сглаживание сохранены', async () => {
+  const { removeMarkMatte, transparentEpisodeMarkBlob } = await import('../site/episode-mark.js');
+  const rgba=new Uint8ClampedArray([246,246,244,255,20,21,23,255,133,134,134,255]);
+  assert.equal(removeMarkMatte(rgba),rgba);
+  assert.deepEqual(Array.from(rgba.slice(0,4)),[20,21,23,0]);
+  assert.deepEqual(Array.from(rgba.slice(4,8)),[20,21,23,255]);
+  assert.deepEqual(Array.from(rgba.slice(8,11)),[20,21,23]);
+  assert.ok(Math.abs(rgba[11]-128)<=1,'антиалиас сохраняет частичную прозрачность');
+  for(const html of ['unfamiliar','{"mark":"data:image/png;base64,AAAA"};ui.mark.src=embeddedArt.mark;',
+    '{"mark":"data:image/png;base64,AAAA","mark":"data:image/png;base64,BBBB"};ui.mark.src=embeddedArt.mark;']){
+    const old=new Blob([html]);
+    assert.equal(await transparentEpisodeMarkBlob(old,()=>{throw new Error('do not touch unknown logo')}),old);
+  }
+  const game=readFileSync(new URL('../site/episode.js',import.meta.url),'utf8');
+  const play=game.slice(game.indexOf('export async function playEpisode'));
+  assert.ok(play.indexOf('await readerBlob(data)') < play.indexOf('await transparentEpisodeMarkBlob(blob)'));
+  assert.ok(play.indexOf('await transparentEpisodeMarkBlob(blob)') < play.indexOf('URL.createObjectURL(blob)'));
+  assert.ok(play.indexOf('await transparentEpisodeMarkBlob(blob)') < play.indexOf('await trackedEpisodeBlob(blob)'));
+});
