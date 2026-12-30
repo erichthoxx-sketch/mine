@@ -1,3 +1,4 @@
+import { heightCat } from './height-favicon.js';
 import { bookHref, esc } from './content.js';
 
 // Подставляем только доступные данные. Ссылка с котом ведет в тот же Дом в режиме предпросмотра.
@@ -10,7 +11,7 @@ export function mountLayout(root, { book, photo, read, play, goal, title, hook }
   const [first, ...rest] = clean.split(' ');
   const heading = esc(first) + (rest.length ? ' <em>' + esc(rest.join(' ')) + '</em>' : '');
   const target = book && (book.url || book.id) ? esc(bookHref(book)) : '';
-  const menu = '<img src="./vysotka-cat.svg" alt="" width="42" height="48"><span>В Высотку</span><span aria-hidden="true">→</span>';
+  const menu = '<img src="' + heightCat + '" alt="" width="42" height="48"><span>В Высотку</span><span aria-hidden="true">→</span>';
   const cat = promo?.querySelector('[data-hp-open]')
     ? '<button class="vn-cat hp-home-entry" type="button" data-hp-open>' + menu + '</button>'
     : '<a class="vn-cat hp-home-entry" href="./?vysotka">' + menu + '</a>';
