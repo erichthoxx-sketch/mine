@@ -453,3 +453,18 @@ test('Высотка: обращения к читательнице на вы, 
   assert.ok(play.indexOf('await formalEpisodeBlob(blob)') < play.indexOf('URL.createObjectURL(blob)'));
   assert.ok(play.indexOf('await formalEpisodeBlob(blob)') < play.indexOf('await trackedEpisodeBlob(blob)'));
 });
+
+test('Высотка: favicon крупный, прозрачный, сохраняет точный контур кота', async () => {
+  const { heightCat, heightFavicon } = await import('../site/height-favicon.js');
+  const decode = uri => decodeURIComponent(uri.slice(uri.indexOf(',')+1));
+  const approved = readFileSync(new URL('../site/vysotka-cat.svg',import.meta.url),'utf8').trim();
+  assert.equal(decode(heightCat),approved,'навигационный кот не меняется');
+  const icon = decode(heightFavicon);
+  assert.match(icon,/viewBox="-0\.35 0\.3 46\.5 46\.5"/);
+  assert.match(icon,/fill="none"/);
+  assert.match(icon,/stroke-width="3\.5"/);
+  assert.doesNotMatch(icon,/<(?:rect|circle|image)\b|background/);
+  assert.match(icon,/prefers-color-scheme: dark/,'линия хорошо читается на темной теме');
+  const paths = svg => [...svg.matchAll(/<path d="([^"]+)"/g)].map(m=>m[1]);
+  assert.deepEqual(paths(icon),paths(approved),'утолщение линии не меняет ее траекторию');
+});
