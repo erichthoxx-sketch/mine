@@ -488,3 +488,23 @@ test('Высотка: шапка новеллы — прозрачная под�
   assert.ok(play.indexOf('await transparentEpisodeMarkBlob(blob)') < play.indexOf('URL.createObjectURL(blob)'));
   assert.ok(play.indexOf('await transparentEpisodeMarkBlob(blob)') < play.indexOf('await trackedEpisodeBlob(blob)'));
 });
+
+
+test('Читательские системные подписи используют е, авторский текст и имена не нормализуются', async () => {
+  const { renderHousePreview } = await import('../site/house-preview.js');
+  const { readerError } = await import('../site/readers.js');
+  const c=normalize(structuredClone(DEFAULT_CONTENT));
+  for(const key of ['houseText','subText','privacy']) assert.doesNotMatch(c[key],/[Ёё]/,key);
+  assert.doesNotMatch(renderHousePreview(c,{},undefined,{publicView:true}),/[Ёё]/);
+  assert.equal(readerError({code:'auth/network-request-failed'}),'Нет интернета — попробуйте еще раз.');
+  assert.equal(readerError({code:'other'}),'Не получилось. Попробуйте еще раз.');
+  c.books[0].series='';
+  const book=renderBook(c,{},c.books[0].url);
+  assert.match(book.main,/Еще книги/);
+  assert.doesNotMatch(book.main,/Ещё книги/);
+  const edited={...c,houseText:'Авторский текст: всё ещё.',books:[{...c.books[0],title:'Ёлка',ann:'Реплика: всё ещё.'}]};
+  const preserved=normalize(edited);
+  assert.equal(preserved.houseText,edited.houseText);
+  assert.equal(preserved.books[0].title,'Ёлка');
+  assert.equal(preserved.books[0].ann,'Реплика: всё ещё.');
+});
