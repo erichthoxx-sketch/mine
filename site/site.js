@@ -1,4 +1,5 @@
 import { mountEpisode, clearEpisode, previewEpisode } from './episode.js';
+import { setHeightFavicon } from './height-favicon.js';
 import { housePreviewBooks, houseSlots, renderHousePreview } from './house-preview.js';
 import { reader, readingShelf, remember, readState } from './reading.js';
 // Сайт автора: главная или страница книги (?kniga=адрес). Сначала — сохранённое в браузере (мгновенно), потом свежее.
@@ -89,6 +90,9 @@ function show(content, imgs) {
   if (!r && readKey) r = renderBook(current, imgs || {}, readKey); // фрагмента нет — страница книги
   const isBook = !!r && !!bookKey && !readKey;
   const visibleBook = (isBook || readKey) && findBook(c, readKey || bookKey);
+  // Выбор касается только реально доступной Высотки, не главной и не остальных книг.
+  const heightBook = visibleBook && String(visibleBook.series || '').trim().toLowerCase() === 'высотка';
+  setHeightFavicon('page', !!(c.houseOn && (housePage || heightBook)));
   if (!r) r = renderSite(content || DEFAULT_CONTENT, imgs || {}); // книги нет (скрыли, сменили адрес) — главная
   if (preview && housePreviewHome && !housePage && !bookKey) {
     const promo = houseHomeCard(c, { preview:true });
