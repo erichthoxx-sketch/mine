@@ -1,4 +1,5 @@
 import { episodeControls, changeEpisode } from './episode-control.js';
+import { chapterControls, scheduleChapter, cancelChapter } from './chapter-queue.js';
 import { closeEpisode, banner, matches, episodeText } from '../episode.js';
 import { trialStore } from './trial.js';
 const params = new URLSearchParams(location.search);
@@ -324,8 +325,10 @@ async function refreshHouse(force = false) {
   if (S.tab === 'house' && S.phase === 'ready') renderEditor();
   try {
     const ep = S.store.episodes?.read().catch(()=>({error:true}));
+    const chapters = !trial && S.store.chapters ? S.store.chapters.list().then(rows=>({rows})).catch(()=>({error:true})) : null;
     const [settings,notes] = S.store.house ? await Promise.all([S.store.house.getSettings(),S.store.house.listNotes()]) : [h.settings || emptyHouseSettings(),h.notes];
     h.episode = await ep; h.episodeFeedback='';
+    h.chapterState = await chapters; h.chapterFeedback='';
     h.epCover=matches(h.episode?.data)?await banner(h.episode.data).catch(()=>null):null;
     if (S.house !== h) return;
     h.settings = settings; h.announcement = settings.announcement; h.notes = notes; h.ready = true;
@@ -359,6 +362,7 @@ function houseTab() {
       <div class="links"><button type="button" class="btn ${visible?'line':''}" data-act="houseVisibility"${disabled || (!h.ready?' disabled':'')}>${visible?'Скрыть раздел':'Открыть раздел'}</button></div>
     </fieldset>
     ${trial?'':episodeControls(h)}
+    ${trial?'':chapterControls(h,!!S.store.chapters)}
     <fieldset><legend>Анонс</legend>
       <label class="f"><span>Текст на главной и в «Высотке»</span><textarea data-house-ann rows="3" maxlength="1600"${disabled}>${esc(h.announcement)}</textarea></label>
       <p class="note">Пустое поле оставляет исходный текст. Пока раздел скрыт, сохранённый анонс виден только вам.</p>
@@ -844,6 +848,8 @@ const acts = {
   vnMargo: () => changeEpisode(S,renderEditor,'margo'),
   vnRoman: () => changeEpisode(S,renderEditor,'roman'),
   vnToggle: () => changeEpisode(S,renderEditor,'toggle'),
+  chapterSchedule: (d) => scheduleChapter(S,renderEditor,Number(d.id)),
+  chapterCancel: (d) => cancelChapter(S,renderEditor,Number(d.id)),
   houseVisibility: () => saveHouseSettings(true),
   houseAnnouncement: () => saveHouseSettings(false),
   houseDraftSave: () => saveHouseDraft(),
