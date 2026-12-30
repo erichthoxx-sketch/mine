@@ -1,0 +1,52 @@
+name: Vysotka isolated Firestore gate
+
+on:
+  pull_request:
+    branches: [mira/vysotka-server-chapter-timer-20261230]
+
+permissions:
+  contents: read
+
+jobs:
+  firestore-emulator:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'mira/vysotka-chapter-emulator-qa-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CI: 'true'
+      FIREBASE_CLI_DISABLE_TELEMETRY: 'true'
+      GCLOUD_PROJECT: demo-vysotka-chapter-timer
+      GOOGLE_CLOUD_PROJECT: demo-vysotka-chapter-timer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Prepare isolated emulator-only source
+        shell: bash
+        run: |
+          set -euo pipefail
+          QA="$RUNNER_TEMP/vysotka-emulator-only"
+          mkdir -p "$QA/site/admin" "$QA/js" "$QA/tests"
+          cp firestore.rules "$QA/"
+          cp site/admin/rules.js "$QA/site/admin/"
+          cp site/house-chapters.js "$QA/site/"
+          cp tests/site-chapter-rules.test.js "$QA/tests/"
+          printf '%s\n' "export const firebaseConfig={projectId:'demo-vysotka-chapter-timer',apiKey:'fake-local-key'};" > "$QA/js/firebase-config.js"
+          printf '%s\n' '{"private":true,"type":"module"}' > "$QA/package.json"
+          printf '%s\n' '{"firestore":{"rules":"firestore.rules"},"emulators":{"firestore":{"host":"127.0.0.1","port":8080},"ui":{"enabled":false},"singleProjectMode":true}}' > "$QA/firebase.json"
+          cd "$QA"
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund firebase@10.12.2 @firebase/rules-unit-testing@3.0.3 firebase-tools@16.0.1
+      - name: Run real local Firestore Security Rules acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset FIREBASE_TOKEN GOOGLE_APPLICATION_CREDENTIALS GOOGLE_OAUTH_ACCESS_TOKEN
+          cd "$RUNNER_TEMP/vysotka-emulator-only"
+          ./node_modules/.bin/firebase emulators:exec --only firestore --project demo-vysotka-chapter-timer --config firebase.json --non-interactive 'test -n "$FIRESTORE_EMULATOR_HOST" && node --test tests/site-chapter-rules.test.js'
