@@ -59,3 +59,11 @@ test('Высотка: котик навигации — точно одобре�
   assert.doesNotMatch(layout, /src="\.\/vysotka-cat\.svg"/);
   assert.match(layout,/src="' \+ heightCat \+ '"/);
 });
+
+test('Высотка: приглашение открыть окна обращается к читательнице на вы', () => {
+  const c=normalize(structuredClone(DEFAULT_CONTENT));
+  c.books[0].series='Высотка';
+  const page=renderHousePreview(c,{},houseSlots(),{publicView:true});
+  assert.match(page,/Загляните в светящиеся окна/);
+  assert.doesNotMatch(page,/Загляни в светящиеся окна/);
+});
