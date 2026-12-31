@@ -77,7 +77,13 @@ const approvedOrigin = async (origin) => {
     'b16fd6933b04c76149a30dae5eff97baf5f2773f0a7759471db7d88409158d3b';
 };
 
+// Кабинет считает закрытые дни по Москве независимо от часового пояса устройства.
+const moscowDay = ms => new Date(ms + 3 * 3600000).toISOString().slice(0, 10);
+
 export function startAiAutoSync(store, sections = ['income']) {
+  // При запуске приложения подписки ещё не созданы. Только после подтверждения
+  // загрузки с сервера можно досрочно повторить выгрузку за новый день.
+  const openedOn = moscowDay(Date.now());
   const wanted = new Set(sections);
   let timer = null, busy = false;
   async function run() {
@@ -91,11 +97,13 @@ export function startAiAutoSync(store, sections = ['income']) {
       !!store.data.settings?.aiLastSyncedAt && validWorker(store.data.settings?.bookAiWorker) === base;
     if (!allowed() || !await approvedOrigin(base) || !allowed()) return;
     const cases = [];
+    const incomeNames = ['sales', 'books', 'campaigns', 'reports'];
+    const incomeRows = incomeNames.map(name => store.data[name]);
     const complete = (...names) => names.every((name) => !store.pending?.[name] && store.loaded?.[name] && Array.isArray(store.data[name]));
     if (wanted.has('marketing') && complete('w_books', 'w_ideas', 'w_contests', 'w_reviews', 'w_promolinks', 'w_blog')) {
       cases.push(['marketing', marketingSnapshot(store.data, '')]);
     }
-    if (wanted.has('income') && complete('sales', 'books', 'campaigns', 'reports')) {
+    if (wanted.has('income') && complete(...incomeNames)) {
       try {
         const snapshot = incomeForSync(store.data, '');
         if (snapshot) cases.push(['income', snapshot]);
@@ -113,15 +121,26 @@ export function startAiAutoSync(store, sections = ['income']) {
         if (!navigator.onLine || !allowed()) break;
         const key = 'ai.sections:' + store.user.uid + ':' + section;
         const contentKey = fnv(JSON.stringify(snapshot));
-        const last = getMark(key);
-        const elapsed = Date.now() - (last?.at || 0);
-        if (last?.hash === contentKey && elapsed < 12 * 3600000) continue;
-        if (last && elapsed < MIN_GAP) { schedule(MIN_GAP - elapsed + 1000); continue; }
-        try {
-          // Время указывается при отправке, поэтому контроль изменений не зависит от timestamp.
-          snapshot.generatedAt = new Date().toISOString();
+        const income = section === 'income';
+        const stillReady = () => navigator.onLine && allowed() && (!income ||
+          (complete(...incomeNames) && incomeNames.every((name, i) => store.data[name] === incomeRows[i])));
+        const send = async () => {
+          if (!stillReady()) return;
+          const last = getMark(key);
+          const now = Date.now();
+          const elapsed = now - (last?.at || 0);
+          if (last?.hash === contentKey && elapsed < 12 * 3600000) {
+            // Старую вкладку и дни без строк не выдаём за новую проверку.
+            if (!income || !Number.isSafeInteger(last.at) || last.at > now ||
+                openedOn !== moscowDay(now) || moscowDay(last.at) === openedOn) return;
+            const yesterday = moscowDay(now - 86400000);
+            if (!snapshot.sales.some(row => row.date === yesterday)) return;
+          }
+          if (last && elapsed < MIN_GAP) { schedule(MIN_GAP - elapsed + 1000); return; }
+          const sentAt = Date.now();
+          snapshot.generatedAt = new Date(sentAt).toISOString();
           const token = await user.getIdToken();
-          if (!allowed() || !navigator.onLine) break;
+          if (!stillReady()) return;
           const res = await fetch(base + '/sync/section/' + section, {
             method: 'PUT', redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
             headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -129,7 +148,14 @@ export function startAiAutoSync(store, sections = ['income']) {
           });
           const answer = await res.json().catch(() => ({}));
           if (!res.ok || answer.ok !== true) throw Error(answer.error || 'HTTP ' + res.status);
-          setMark(key, { hash: contentKey, at: Date.now() });
+          setMark(key, { hash: contentKey, at: income ? sentAt : Date.now() });
+        };
+        try {
+          // Если несколько приложений открыты одновременно, проверяем отметку
+          // предыдущей вкладки под общей блокировкой этого браузера.
+          if (income && navigator.locks?.request) {
+            await navigator.locks.request('income-snapshot', { ifAvailable: true }, lock => lock ? send() : schedule(RETRY));
+          } else await send();
         } catch (e) {
           console.warn('Обновление не подтверждено');
           schedule(RETRY);
