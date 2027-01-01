@@ -157,3 +157,58 @@ test('Google Search Console verification file persists through normal SEO build'
   assert.equal(files[name],'google-site-verification: '+name);
   assert.ok(!files['sitemap.xml'].includes(name));
 });
+
+test('GEO: official public author profiles are linked without coupling coauthors or other identities', () => {
+  const shell=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+  const pages=buildSeo(DEFAULT_CONTENT,shell);
+  const parse=html=>JSON.parse(html.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)[1]);
+  const home=parse(pages['index.html'])['@graph'];
+  const person=home.find(n=>n['@type']==='Person');
+  assert.deepEqual(person.sameAs,[
+    'https://litnet.com/ru/lana-freitag-u11343252',
+    'https://www.litres.ru/author/lana-freytag/',
+    'https://t.me/lanafreitag'
+  ]);
+  assert.equal(home.find(n=>n['@type']==='WebSite').publisher['@id'],person['@id']);
+  const tropa=parse(pages['kniga/zverinaya-tropa-dlya-dvoih/index.html']);
+  assert.equal(tropa.author[0]['@id'],person['@id']);
+  assert.deepEqual(tropa.author[0].sameAs,person.sameAs);
+  assert.equal(tropa.author[1].name,'РАЗИАЙКЕ');
+  assert.equal(tropa.author[1].sameAs,undefined);
+  assert.equal(tropa.author[1]['@id'],undefined);
+  assert.equal(tropa.mainEntityOfPage,tropa.url);
+  const other=parse(buildSeo({...DEFAULT_CONTENT,name:'Другой автор'},shell)['index.html'])['@graph'].find(n=>n['@type']==='Person');
+  assert.equal(other.sameAs,undefined);
+  const preview=parse(buildSeo(DEFAULT_CONTENT,shell,{origin:'https://test.example'})['index.html'])['@graph'].find(n=>n['@type']==='Person');
+  assert.equal(preview.sameAs,undefined);
+});
+
+test('GEO: catalogue references exactly the public canonical book entities, not hidden books', () => {
+  const shell=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+  const raw=structuredClone(DEFAULT_CONTENT);
+  raw.books.push({...raw.books[0],id:'geo-hidden-fixture',slug:'geo-hidden-fixture',url:'geo-hidden-fixture',title:'GEO_HIDDEN_FIXTURE',hidden:true});
+  const pages=buildSeo(raw,shell);
+  const parse=html=>JSON.parse(html.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)[1]);
+  const list=parse(pages['index.html'])['@graph'].find(n=>n['@type']==='ItemList');
+  const books=Object.entries(pages).filter(([key])=>key.startsWith('kniga/')).map(([,html])=>parse(html));
+  assert.equal(list.numberOfItems,books.length);
+  assert.equal(list.itemListElement.length,books.length);
+  assert.deepEqual(list.itemListElement.map(x=>x.item['@id']).sort(),books.map(b=>b['@id']).sort());
+  assert.deepEqual(list.itemListElement.map(x=>x.position),books.map((_,i)=>i+1));
+  assert.doesNotMatch(JSON.stringify(list),/geo-hidden-fixture|GEO_HIDDEN_FIXTURE/);
+  for(const entry of list.itemListElement) {
+    const book=books.find(b=>b['@id']===entry.item['@id']);
+    assert.equal(entry.item.name,book.name);
+    assert.equal(entry.item.url,book.url);
+  }
+});
+
+test('GEO: training opt-out leaves search defaults, private route disallows and sitemap intact', () => {
+  const shell=readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+  const { 'robots.txt':robots }=buildSeo(DEFAULT_CONTENT,shell);
+  assert.match(robots,/User-agent: \*\nDisallow: \/admin\/\nDisallow: \/\*\?preview\nDisallow: \/\*\?kabinet\n/);
+  assert.match(robots,/User-agent: GPTBot\nDisallow: \/\n/);
+  assert.match(robots,/User-agent: ClaudeBot\nDisallow: \/\n/);
+  assert.doesNotMatch(robots,/User-agent: (OAI-SearchBot|Claude-SearchBot|PerplexityBot|Googlebot|YandexBot|bingbot)/i);
+  assert.match(robots,/Sitemap: https:\/\/lanafreitag\.ru\/sitemap\.xml/);
+});
