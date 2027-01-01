@@ -53,12 +53,25 @@ export function buildSeo(raw, shell, { origin = ORIGIN, today = new Date().toISO
   const books = c.books.filter((b) => !b.hidden && findBook(c, b.url || b.id));
   const privacy = renderPrivacy(c, {});
   const manifest = buildManifest(books, !!privacy);
-  const person = { '@type': 'Person', '@id': origin + '/#author', name, url: origin + '/', jobTitle: 'Писательница', description: cut(`${name} — любовные романы: ${books.map(T).join(', ')}.`, 300) };
+  // Only public, unambiguous profiles of this author. Do not infer identity
+  // from arbitrary social links or attach these profiles to other names/origins.
+  const officialAuthor = origin === ORIGIN && name === 'Лана Фрейтаг';
+  const profiles = [
+    'https://litnet.com/ru/lana-freitag-u11343252',
+    'https://www.litres.ru/author/lana-freytag/',
+    'https://t.me/lanafreitag',
+  ];
+  const person = { '@type': 'Person', '@id': origin + '/#author', name, url: origin + '/', jobTitle: 'Писательница', description: cut(`${name} — любовные романы: ${books.map(T).join(', ')}.`, 300),
+    ...(officialAuthor ? { sameAs: profiles } : {}) };
+  const website = { '@type': 'WebSite', '@id': origin + '/#website', name, url: origin + '/', inLanguage: 'ru', publisher: { '@id': person['@id'] }, about: { '@id': person['@id'] } };
+  // Derive the catalogue only from the same public manifest as the sitemap.
+  const catalogue = { '@type': 'ItemList', '@id': origin + '/#catalogue', name: `Книги · ${name}`, numberOfItems: books.length,
+    itemListElement: books.map((b, i) => ({ '@type': 'ListItem', position: i + 1, item: { '@id': origin + bookPath(b) + '#book', url: origin + bookPath(b), name: T(b) } })) };
   // главная: в <base> не нуждается — пути и так от корня
   const home = renderSite(c, {});
   const homeDesc = cut(`${name} — любовные романы: ${books.map((b) => `«${T(b)}»`).join(', ')}. Читать онлайн на Литнете, новости о новых книгах.`);
   files['index.html'] = pageHtml(shell, { title: `${name} — любовные романы, читать онлайн`, description: homeDesc, canonical: origin + '/',
-    jsonld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name, url: origin + '/', inLanguage: 'ru' }, person] }, r: home, manifest, image: origin + '/hero-freitag.jpg' });
+    jsonld: { '@context': 'https://schema.org', '@graph': [website, person, catalogue] }, r: home, manifest, image: origin + '/hero-freitag.jpg' });
   // страницы книг: от корня через <base href="/">, чтобы site.css, site.js и картинки нашлись из /kniga/…/
   const bookShell = shell.replace('<head>', '<head>\n<base href="/">');
   const urls = [{ loc: origin + '/', pri: '1.0' }];
@@ -72,7 +85,7 @@ export function buildSeo(raw, shell, { origin = ORIGIN, today = new Date().toISO
     const path = bookPath(b);
     files[path.slice(1) + 'index.html'] = pageHtml(bookShell, {
       title: seoTitle(b, name), description: desc, canonical: origin + path, isBook: true, r, manifest,
-      jsonld: { '@context': 'https://schema.org', '@type': 'Book', '@id': origin + path + '#book', name: T(b), url: origin + path, inLanguage: 'ru', author,
+      jsonld: { '@context': 'https://schema.org', '@type': 'Book', '@id': origin + path + '#book', name: T(b), url: origin + path, mainEntityOfPage: origin + path, inLanguage: 'ru', author,
         ...(g.length ? { genre: g } : {}), ...(plain(b.ann) ? { description: cut(b.ann, 500) } : {}),
         ...(b.series ? { isPartOf: { '@type': 'BookSeries', name: b.series } } : {}), ...(b.age ? { typicalAgeRange: String(b.age).replace(/\D/g, '') + '-' } : {}) },
     });
@@ -89,7 +102,7 @@ export function buildSeo(raw, shell, { origin = ORIGIN, today = new Date().toISO
   // artifact on every normal site build; it is not an indexable content page.
   files['google51fb54de2fbd4a1b.html'] = readFileSync(new URL('../site/google51fb54de2fbd4a1b.html', import.meta.url), 'utf8');
   files['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${esc(u.loc)}</loc><priority>${u.pri}</priority></url>`).join('\n')}\n</urlset>\n`;
-  files['robots.txt'] = `User-agent: *\nDisallow: /admin/\nDisallow: /*?preview\nDisallow: /*?kabinet\n\nSitemap: ${origin}/sitemap.xml\n`;
+  files['robots.txt'] = `User-agent: *\nDisallow: /admin/\nDisallow: /*?preview\nDisallow: /*?kabinet\n\n# Model-training crawlers only; search crawlers keep the default public policy.\nUser-agent: GPTBot\nDisallow: /\n\nUser-agent: ClaudeBot\nDisallow: /\n\nSitemap: ${origin}/sitemap.xml\n`;
   validateSeo(files, manifest, origin);
   return files;
 }
