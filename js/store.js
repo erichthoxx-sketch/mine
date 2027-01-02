@@ -124,9 +124,17 @@ class FirebaseStore extends Base {
   }
   _listen(uid) {
     const { collection, doc, onSnapshot } = this.F;
+    // Для источников расходов важна именно текущая версия, а не первый ответ сервера.
+    const confirmed = new WeakSet();
+    const remember = (rows, meta) => {
+      if (meta?.fromCache === false && meta.hasPendingWrites === false) confirmed.add(rows);
+    };
+    this.serverRows = (...names) => this.user?.uid === uid && this.sync !== 'error' &&
+      names.every(k => confirmed.has(this.data[k]) && !this.pending?.[k]);
     for (const c of this.colls) {
       this.unsubs.push(onSnapshot(collection(this.db, 'users', uid, c), { includeMetadataChanges: true }, (snap) => {
         this.data[c] = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+        remember(this.data[c], snap.metadata);
         if (!snap.metadata.fromCache) (this.loaded ||= {})[c] = true; // пришло с сервера — данные полные
         // «сохраняется…», пока хотя бы в одной коллекции есть неподтверждённые записи
         (this.pending ||= {})[c] = snap.metadata.hasPendingWrites;
@@ -136,6 +144,7 @@ class FirebaseStore extends Base {
     }
     this.unsubs.push(onSnapshot(doc(this.db, 'users', uid, 'meta', 'settings'), { includeMetadataChanges: true }, (d) => {
       this.data.settings = { ...DEFAULT_SETTINGS, ...(d.exists() ? d.data() : {}) };
+      if (d.exists()) remember(this.data.settings, d.metadata);
       this.settingsLoaded = !d.metadata?.fromCache || d.exists();
       if (!d.metadata?.fromCache) this.settingsServerLoaded = true;
       this.emit();

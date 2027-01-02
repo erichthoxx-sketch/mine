@@ -5,12 +5,43 @@ import { marketingSnapshot, incomeSnapshot, directSnapshot } from '../writer/js/
 import { financialLedger } from './sales-integrity.js';
 import { saleId } from './calc.js';
 
-// Сохраняем прежний формат предварительного просмотра. Учитываем ровно те
-// продажи, которые попали в расчёт приложения. Суммы и исходные строки не правим.
 const channels = new Map(['Литнет', 'Литгород', 'Литмаркет', 'Литрес', 'Автор.Тудей', 'Букривер']
   .map(name => [name.toLowerCase(), name]));
 const normalize = s => String(s ?? '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
-export function incomeForSync(data, at) {
+// В снимке сохраняем только происхождение по позиции кампании.
+// Привязки, контакты, идентификаторы подрядчиков и настройки не передаём.
+function campaignOrigins(data) {
+  const { campaigns, reports, w_links: contacts } = data;
+  if (!Array.isArray(campaigns) || campaigns.length >= 200 || !Array.isArray(reports) ||
+      reports.length >= 1500 || !Array.isArray(contacts)) return null;
+  const config = data.settings?.direct;
+  if (config != null && (typeof config !== 'object' || Array.isArray(config))) return null;
+  const links = config?.links ?? {};
+  if (typeof links !== 'object' || Array.isArray(links) ||
+      !Object.values(links).every(x => x == null || typeof x === 'string' || Number.isSafeInteger(x))) return null;
+  const direct = new Set(Object.values(links).filter(x => x != null).map(String));
+  const uncertain = new Set();
+  const own = x => x.src === 'direct' || x.source === 'direct' || x.directCampaignId != null;
+  for (const r of reports) {
+    if (!r || typeof r.campaignId !== 'string' || !r.campaignId) return null;
+    if (own(r)) direct.add(r.campaignId);
+    if (r.src != null || r.source != null || r.cid != null) uncertain.add(r.campaignId);
+    if (r.cid != null) uncertain.add(String(r.cid));
+  }
+  const ids = campaigns.map(c => c?.id);
+  if (ids.some(id => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) return null;
+  return campaigns.map(c => {
+    if (/^direct_/i.test(c.id) || own(c) || direct.has(c.id)) return 'direct';
+    if (uncertain.has(c.id) || c.src != null || c.source != null ||
+        typeof c.partnerId !== 'string' || !c.partnerId.trim()) return null;
+    const matches = contacts.filter(p => p?.id === c.partnerId);
+    return matches.length === 1 && matches[0].kind === 'target' && matches[0].showIncome === true ? 'separate' : null;
+  });
+}
+
+// Учитываем ровно те продажи, которые попали в расчёт приложения.
+// Суммы и исходные строки не правим.
+export function incomeForSync(data, at, confirmedOrigins = false) {
   const raw = data.sales;
   if (!Array.isArray(raw) || !raw.length || raw.some(r => !r || typeof r !== 'object')) return null;
   const ledger = financialLedger(raw);
@@ -38,6 +69,11 @@ export function incomeForSync(data, at) {
     labels.add(label);
     seen.set(key, labels);
     groups.set(group, !!r.manual);
+  }
+  if (confirmedOrigins === true) {
+    const origins = campaignOrigins(data);
+    if (origins?.some(Boolean) && origins.length === out.campaigns.length &&
+        out.campaigns.every((c, i) => c.id === data.campaigns[i].id)) out.campaignOrigins = origins;
   }
   return out;
 }
@@ -100,12 +136,14 @@ export function startAiAutoSync(store, sections = ['income']) {
     const incomeNames = ['sales', 'books', 'campaigns', 'reports'];
     const incomeRows = incomeNames.map(name => store.data[name]);
     const complete = (...names) => names.every((name) => !store.pending?.[name] && store.loaded?.[name] && Array.isArray(store.data[name]));
+    const confirmedOrigins = () => complete('w_links') &&
+      store.serverRows?.('settings', 'campaigns', 'reports', 'w_links') === true;
     if (wanted.has('marketing') && complete('w_books', 'w_ideas', 'w_contests', 'w_reviews', 'w_promolinks', 'w_blog')) {
       cases.push(['marketing', marketingSnapshot(store.data, '')]);
     }
     if (wanted.has('income') && complete(...incomeNames)) {
       try {
-        const snapshot = incomeForSync(store.data, '');
+        const snapshot = incomeForSync(store.data, '', confirmedOrigins());
         if (snapshot) cases.push(['income', snapshot]);
         else console.warn('Снимок доходов требует сверки');
       } catch { console.warn('Снимок доходов не сформирован'); }
@@ -122,8 +160,11 @@ export function startAiAutoSync(store, sections = ['income']) {
         const key = 'ai.sections:' + store.user.uid + ':' + section;
         const contentKey = fnv(JSON.stringify(snapshot));
         const income = section === 'income';
+        // Пока ждём разрешение, привязку или видимость контакта могли изменить.
+        const originsReady = () => !snapshot.campaignOrigins || (confirmedOrigins() &&
+          JSON.stringify(campaignOrigins(store.data)) === JSON.stringify(snapshot.campaignOrigins));
         const stillReady = () => navigator.onLine && allowed() && (!income ||
-          (complete(...incomeNames) && incomeNames.every((name, i) => store.data[name] === incomeRows[i])));
+          (complete(...incomeNames) && incomeNames.every((name, i) => store.data[name] === incomeRows[i]) && originsReady()));
         const send = async () => {
           if (!stillReady()) return;
           const last = getMark(key);
