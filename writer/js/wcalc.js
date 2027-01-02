@@ -182,9 +182,20 @@ export function gainOf(now, old) {
 
 // Word (.docx): word/document.xml → число знаков (текст в <w:t>, табуляция = 1 знак)
 export function charsFromDocxXml(xml) {
-  const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&amp;/g, '&');
+  const decode = (s) =>
+    s.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(lt|gt|quot|apos|amp));/g, (m, hex, dec, name) => {
+      if (name) return { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[name];
+      const cp = hex !== undefined ? parseInt(hex, 16) : parseInt(dec, 10);
+      const valid =
+        cp === 0x9 || cp === 0xa || cp === 0xd ||
+        (cp >= 0x20 && cp <= 0xd7ff) ||
+        (cp >= 0xe000 && cp <= 0xfffd) ||
+        (cp >= 0x10000 && cp <= 0x10ffff);
+      if (!valid) return m;
+      return String.fromCodePoint(cp);
+    });
   let n = 0;
-  const re = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>/g;
+  const re = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\s*\/>/g;
   let m;
   while ((m = re.exec(xml))) n += m[1] !== undefined ? countChars(decode(m[1])) : 1;
   return n;
