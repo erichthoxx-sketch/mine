@@ -84,7 +84,19 @@ export function fromSimplenoteJson(json) {
 }
 export const fromText = (name, text, at = new Date().toISOString()) => ({ sid: 'txt:' + name, text: String(text || '').replace(/\r\n/g, '\n'), tags: [], pinned: false, createdAt: at, updatedAt: at });
 // уже перенесённые (по id Simplenote или имени файла) второй раз не добавляем
-export const newOnly = (incoming, existing) => { const had = new Set((existing || []).map((n) => n.sid).filter(Boolean)); return incoming.filter((n) => !n.sid || !had.has(n.sid)); };
+export const newOnly = (incoming, existing) => {
+  const seen = new Set((existing || []).map((n) => n.sid).filter(Boolean));
+  const result = [];
+  for (const n of incoming) {
+    if (!n.sid) {
+      result.push(n);
+    } else if (!seen.has(n.sid)) {
+      seen.add(n.sid);
+      result.push(n);
+    }
+  }
+  return result;
+};
 
 // ---------- промты ----------
 // где промт пригодится: он сам появляется в этом месте Легенды или редактора
